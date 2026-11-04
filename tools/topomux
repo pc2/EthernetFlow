@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Pinned topomux launcher, ETHERNET_FLOW_TOPOMUX_SPEC selects another source, for example a local checkout.
+set -euo pipefail
+
+: "${ETHERNET_FLOW_TOPOMUX_SPEC:=topomux @ git+https://github.com/pc2/topomux.git@242529998ac1ed8f622f7fa6a91fc7a72b7bbbdf}"
+exec uv tool run --from "$ETHERNET_FLOW_TOPOMUX_SPEC" topomux "$@"

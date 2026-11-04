@@ -1,0 +1,111 @@
+using Test
+include("results.jl")
+
+const RESULT_HEADER = [string(c) for c in RESULT_COLUMNS]
+
+function result_row(; rank=0, role="recv", size=1500, packets=1000, expected=1000, received=1000, lost=0,
+                    stall=0, active=0, device=98.4, ok=1, oversize=0)
+    values = Dict(
+        "label" => "incast", "mode" => "incast", "ranks" => 3, "rank" => rank, "role" => role, "size" => size,
+        "packets" => packets, "iterations" => 1, "expected_frames" => expected, "sent_frames" => packets,
+        "send_stall_cycles" => stall, "send_active_cycles" => active, "send_timeout" => 0,
+        "recv_frames" => received, "recv_bytes" => received * size, "foreign_frames" => 0,
+        "header_errors" => 0, "payload_errors" => 0, "length_errors" => 0, "lost" => lost, "reordered" => 0,
+        "recv_timeout" => 0, "host_elapsed_s" => 0.01, "host_gbps" => 50.0, "device_gbps" => device,
+        "ok" => ok, "cmac_tx_good_packets" => packets, "cmac_rx_good_packets" => received,
+        "cmac_rx_oversize" => oversize, "cmac_rx_toolong" => 0, "cmac_rx_bad_fcs" => 0,
+        "cmac_rx_pause" => 0, "cmac_tx_pause" => 0,
+    )
+    join([string(values[column]) for column in RESULT_HEADER], ",")
+end
+
+function write_collection(directory; stale=true)
+    run = joinpath(directory, "hw-run", "incast-3")
+    mkpath(run)
+    header = stale ? RESULT_HEADER[1:16] ∪ ["stale_frames"] ∪ RESULT_HEADER[17:end] : RESULT_HEADER
+    rows = [
+        result_row(rank=0, role="recv", expected=2000, received=1500, lost=500),
+        result_row(rank=1, role="send", expected=0, received=0, stall=50, active=100, device=0.0),
+        result_row(rank=2, role="send", expected=0, received=0, stall=25, active=100, device=0.0),
+    ]
+    stale && (rows = [replace(row, r"^((?:[^,]*,){16})" => s"\g<1>7,") for row in rows])
+    open(joinpath(run, "results.csv"), "w") do io
+        println(io, join(header, ","))
+        foreach(row -> println(io, row), rows)
+    end
+    open(joinpath(run, "link.csv"), "w") do io
+        println(io, join(string.(LINK_COLUMNS), ","))
+        println(io, "0,0,1,1,0,0,0,0,0,0,0")
+        println(io, "1,0,1,1,0,0,0,1,0,0,0")
+    end
+    snapshot = Dict(
+        "schema" => "hpc-ci/result-set",
+        "results" => [
+            Dict("job_name" => "hw-run", "content_key" => "a", "producer" => Dict("job" => Dict("url" => "job-a")),
+                 "matrix" => Dict("TEST" => "incast", "RUN_RANKS" => "3", "SIZES" => "1500", "PKTS" => "1000",
+                                  "ITERATIONS" => "1", "STRICT" => "1"),
+                 "local" => Dict("kind" => "success", "result_path" => "hw-run/incast-3")),
+            Dict("job_name" => "hw-run", "content_key" => "b",
+                 "matrix" => Dict("TEST" => "soak", "RUN_RANKS" => "2", "STRICT" => "0"),
+                 "local" => Dict("kind" => "unavailable", "result_path" => nothing)),
+            Dict("job_name" => "emu-run", "content_key" => "c", "matrix" => Dict("MODE" => "bidir"),
+                 "local" => Dict("kind" => "success", "result_path" => "emu-run/bidir")),
+            Dict("job_name" => "hw-build", "content_key" => "d", "matrix" => Dict(), "local" => nothing),
+        ])
+    path = joinpath(directory, "hpc-ci-results.json")
+    write(path, JSON3.write(snapshot))
+    path
+end
+
+@testset "Hardware results become rank rows, link rows and source rows" begin
+    mktempdir() do directory
+        result = load_results(write_collection(directory))
+        @test nrow(result.results) == 3
+        @test all(result.results.strict)
+        @test result.results.stale_frames == [7, 7, 7]
+        @test result.results.job_url == fill("job-a", 3)
+        @test nrow(result.links) == 2
+        @test result.links.test == ["incast", "incast"] && result.links.ranks == [3, 3]
+        @test result.links.rx_remote_fault == [0, 1]
+        @test result.sources.kind == ["hw-run", "hw-run", "emu-run"]
+        @test result.sources.test == ["incast", "soak", "bidir"]
+        @test result.sources.state == ["success", "unavailable", "success"]
+        @test result.sources.results == [true, false, false]
+    end
+end
+
+@testset "A result CSV without the stale column loads with zero stale frames" begin
+    mktempdir() do directory
+        result = load_results(write_collection(directory, stale=false))
+        @test result.results.stale_frames == [0, 0, 0]
+    end
+end
+
+@testset "The case summary totals the receivers and keeps the worst sender stall" begin
+    mktempdir() do directory
+        summary = case_summary(load_results(write_collection(directory)).results)
+        @test nrow(summary) == 1
+        row = summary[1, :]
+        @test row.senders == 2 && row.receivers == 1
+        @test row.expected == 2000 && row.received == 1500 && row.lost == 500 && row.not_received == 500
+        @test row.stale == 21 && row.errors == 0 && row.foreign == 0
+        @test row.device_gbps_min == 98.4 && row.stall_percent == 50.0
+        @test row.strict && row.ok
+        @test lost_percent(summary) == [25.0]
+        @test absorbed_bytes(summary) == [1000 * 1504 - 500 * 1504]
+    end
+end
+
+@testset "A lossless case reports no absorbed bytes and an empty table summarizes to nothing" begin
+    @test isnan(absorbed_bytes(DataFrame(senders=[2], packets=[10], iterations=[1], size=[64], not_received=[0]))[1])
+    @test nrow(case_summary(DataFrame())) == 0
+    @test line_rate(1500) ≈ 98.425 atol=0.001
+end
+
+@testset "A result path outside the collection is rejected" begin
+    mktempdir() do directory
+        mkpath(joinpath(directory, "collection"))
+        result = Dict("local" => Dict("kind" => "success", "result_path" => ".."))
+        @test_throws ErrorException result_directory(joinpath(directory, "collection"), result)
+    end
+end

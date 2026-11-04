@@ -1,0 +1,151 @@
+#pragma once
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <iostream>
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include <cxxopts.hpp>
+
+#include "protocol.hpp"
+
+struct MacAddress {
+  uint32_t hi = 0; // bytes zero and one
+  uint32_t lo = 0; // bytes two to five
+
+  // The emulated port of a rank registers under the same address.
+  static MacAddress unicast(uint32_t rank) { return {0x0200u, rank}; }
+  static MacAddress group() { return {0x0300u, 1u}; }
+  static MacAddress broadcast() { return {0xffffu, 0xffffffffu}; }
+
+  std::string to_string() const {
+    char text[18];
+    std::snprintf(text, sizeof text, "%02X:%02X:%02X:%02X:%02X:%02X", (hi >> 8) & 0xff, hi & 0xff,
+                  (lo >> 24) & 0xff, (lo >> 16) & 0xff, (lo >> 8) & 0xff, lo & 0xff);
+    return text;
+  }
+};
+
+inline void fail_configuration(const std::string &message) {
+  std::cerr << "host_ethernet_flow_test: " << message << std::endl;
+  std::exit(EXIT_FAILURE);
+}
+
+inline std::vector<uint32_t> parse_list(const std::string &text, const char *name) {
+  std::vector<uint32_t> values;
+  std::stringstream stream(text);
+  std::string item;
+  while (std::getline(stream, item, ',')) {
+    if (item.empty()) continue;
+    char *end = nullptr;
+    unsigned long value = std::strtoul(item.c_str(), &end, 10);
+    if (*end != '\0' || value > 0xfffffffful) fail_configuration(std::string("invalid ") + name + ": " + item);
+    values.push_back(uint32_t(value));
+  }
+  if (values.empty()) fail_configuration(std::string("empty ") + name + " list");
+  return values;
+}
+
+class Configuration {
+public:
+  std::string xclbin_path;
+  std::string device;
+  std::string mode = "unicast";
+  std::string label = "run";
+  std::string csv_path = "results.csv";
+  std::string link_csv_path = "link.csv";
+  std::vector<uint32_t> sizes{1500};
+  std::vector<uint32_t> packets{1000};
+  uint32_t iterations = 1;
+  uint32_t ethertype = 0x88B5;
+  uint32_t idle_timeout_ms = 2000;
+  uint32_t drain_idle_ms = 50;
+  uint32_t timeout_ms = 120000;
+  uint32_t capture_beats = 8;
+  uint32_t warmup_frames = 16;
+  uint32_t warmup_timeout_ms = 30000;
+  bool strict = false;
+  bool check_link = false;
+  int rs_fec = -1; // RS-FEC at link up, a negative value keeps the image default.
+
+  Configuration(int argc, char **argv) {
+    cxxopts::Options options("host_ethernet_flow_test", "EthernetFlow validation");
+    options.add_options()
+        ("p,xclbin", "Path to the xclbin", cxxopts::value<std::string>())
+        ("d,device", "XRT device index or PCI address", cxxopts::value<std::string>()->default_value(""))
+        ("m,mode", "Traffic pattern: unicast, bidir, multicast or incast",
+         cxxopts::value<std::string>()->default_value("unicast"))
+        ("s,sizes", "Comma separated frame sizes in bytes including the Ethernet header",
+         cxxopts::value<std::string>()->default_value("1500"))
+        ("n,packets", "Comma separated frame counts per burst", cxxopts::value<std::string>()->default_value("1000"))
+        ("i,iterations", "Bursts per case", cxxopts::value<uint32_t>()->default_value("1"))
+        ("l,label", "Case label written to the CSV", cxxopts::value<std::string>()->default_value("run"))
+        ("ethertype", "Ethertype in hexadecimal", cxxopts::value<std::string>()->default_value("0x88B5"))
+        ("idle-timeout-ms", "Receiver exits after this idle time", cxxopts::value<uint32_t>()->default_value("2000"))
+        ("drain-idle-ms", "Idle time of the receiver that empties the stream before each case",
+         cxxopts::value<uint32_t>()->default_value("50"))
+        ("timeout-ms", "Host wait limit per kernel", cxxopts::value<uint32_t>()->default_value("120000"))
+        ("capture-beats", "Received beats copied to the host for inspection",
+         cxxopts::value<uint32_t>()->default_value("8"))
+        ("warmup-frames", "Frames per rank and warmup round that teach the switch the MAC addresses",
+         cxxopts::value<uint32_t>()->default_value("16"))
+        ("warmup-timeout-ms", "Upper bound for repeating the warmup until the switch forwards every broadcast",
+         cxxopts::value<uint32_t>()->default_value("30000"))
+        ("strict", "Exit with status 2 when any rank reports loss, errors or timeouts",
+         cxxopts::value<bool>()->default_value("false"))
+        ("check-link", "Report the CMAC link state and exit", cxxopts::value<bool>()->default_value("false"))
+        ("rs-fec", "RS-FEC at link up, 0 or 1, unset keeps the image default", cxxopts::value<std::string>()->default_value(""))
+        ("csv", "Result CSV written by rank zero", cxxopts::value<std::string>()->default_value("results.csv"))
+        ("link-csv", "Link CSV written by rank zero", cxxopts::value<std::string>()->default_value("link.csv"))
+        ("h,help", "Print usage");
+
+    auto result = options.parse(argc, argv);
+    if (result.count("help")) {
+      std::cout << options.help() << std::endl;
+      std::exit(EXIT_SUCCESS);
+    }
+    if (!result.count("xclbin")) fail_configuration("--xclbin is required");
+
+    xclbin_path = result["xclbin"].as<std::string>();
+    device = result["device"].as<std::string>();
+    mode = result["mode"].as<std::string>();
+    label = result["label"].as<std::string>();
+    csv_path = result["csv"].as<std::string>();
+    link_csv_path = result["link-csv"].as<std::string>();
+    sizes = parse_list(result["sizes"].as<std::string>(), "frame size");
+    packets = parse_list(result["packets"].as<std::string>(), "frame count");
+    iterations = result["iterations"].as<uint32_t>();
+    ethertype = uint32_t(std::stoul(result["ethertype"].as<std::string>(), nullptr, 0));
+    idle_timeout_ms = result["idle-timeout-ms"].as<uint32_t>();
+    drain_idle_ms = result["drain-idle-ms"].as<uint32_t>();
+    timeout_ms = result["timeout-ms"].as<uint32_t>();
+    capture_beats = result["capture-beats"].as<uint32_t>();
+    warmup_frames = result["warmup-frames"].as<uint32_t>();
+    warmup_timeout_ms = result["warmup-timeout-ms"].as<uint32_t>();
+    strict = result["strict"].as<bool>();
+    check_link = result["check-link"].as<bool>();
+    const std::string rs_fec_text = result["rs-fec"].as<std::string>();
+    if (!rs_fec_text.empty()) {
+      if (rs_fec_text != "0" && rs_fec_text != "1") fail_configuration("rs-fec must be 0 or 1");
+      rs_fec = rs_fec_text == "1" ? 1 : 0;
+    }
+
+    static const std::set<std::string> modes = {"unicast", "bidir", "multicast", "incast"};
+    if (!modes.count(mode)) fail_configuration("unknown mode " + mode);
+    for (uint32_t size : sizes)
+      if (size < ethernet_flow_test::MIN_FRAME_BYTES || size > ethernet_flow_test::MAX_FRAME_BYTES)
+        fail_configuration("frame size " + std::to_string(size) + " is outside 64 to 16384 bytes");
+    for (uint32_t count : packets)
+      if (count == 0 || uint64_t(count) * iterations > 0xffffffffull)
+        fail_configuration("frame count times iterations must fit 32 bits and be positive");
+    if (iterations == 0 || idle_timeout_ms == 0 || drain_idle_ms == 0 || timeout_ms == 0)
+      fail_configuration("iterations, timeouts and the drain idle time must be positive");
+    if (ethertype > 0xffffu || ethertype < 0x0600u) fail_configuration("ethertype must be a 16 bit type value");
+    if (capture_beats > ethernet_flow_test::CAPTURE_BEATS) capture_beats = ethernet_flow_test::CAPTURE_BEATS;
+    if (warmup_frames == 0) fail_configuration("warmup frames must be positive");
+  }
+};

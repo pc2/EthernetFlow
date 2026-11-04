@@ -1,0 +1,270 @@
+# EthernetFlow
+
+Ready to link 100G Ethernet kernel for Xilinx Alveo cards, with pause based flow control, monitoring and full software/hardware emulation support.
+Usable as a library in any Vitis project via Make or CMake, validated by the layer 2 microbenchmarks in [`test/`](./test).
+
+The [CI evaluation](analysis/) renders the measured frame loss, throughput and link state of every validation run into a book.
+
+## What you get
+
+- A packaged RTL kernel (`ethernet_flow_hw_0.xo`, `ethernet_flow_hw_1.xo`) per QSFP port around the UltraScale+ Integrated 100G Ethernet Subsystem with RS-FEC, running on four lanes at 25.78 Gb/s each.
+- Two 512 bit AXI-Stream interfaces at the kernel clock, the kernel pads short frames, buffers whole frames in front of the MAC and crosses into the MAC clocks.
+- Flow control in both directions, a received pause frame stops the transmitter between frames, and the RX FIFO thresholds request pause frames from the link partner.
+- A frame guard at the RX FIFO, a frame that does not fit is dropped as a whole and counted, so the stream stays framed.
+- A monitoring module with the MAC statistics (packets, bytes, FCS and code errors, size classes, pause frames) and the kernel counters (frames, dropped frames, pause requests, paused cycles).
+- A header only host API (`include/EthernetFlow.hpp`) that wraps the AXI-Lite control register interface.
+- Full emulation support through two replacement kernels and a software switch:
+  - `ethernet_flow_sw_emu.xo`: HLS kernel that tunnels the streams through named pipes (fast, for HLS/host-code verification)
+  - `ethernet_flow_hw_emu_{0,1}.xo`: same RTL as hw, but the MAC is replaced by a DPI-C pipe stub (cycle-accurate FIFO, pause and padding behavior, runs in xsim)
+  - `ethernet_switch`: learns addresses and forwards between any number of emulated ports like the real switch, direct and loopback connections need no switch
+- Build integration fragments for both Make (`ethernet_flow.mk`) and CMake (`cmake/FindEthernetFlow.cmake`).
+
+Tested on the Alveo U280 with XRT 2.16.
+
+## Repository layout
+
+```
+EthernetFlow/
+├── rtl/
+│   ├── ethernet_flow.v.template.v  kernel top, one copy per QSFP port
+│   ├── core/                    MAC independent modules, register block, FIFOs, padding, pause gate, counters
+│   ├── mac/cmac_usplus/         bring up and reset of the UltraScale+ CMAC
+│   ├── mac/stub/                DPI-C pipe stub that replaces the CMAC in hw_emu
+│   └── tb/                      Verilog testbenches, register block, padding, pause, link, hw_emu loopback
+├── boards/
+│   └── u280/                    part, platform, MAC sites, GT quads, clocks and constraints of the Alveo U280
+├── tcl/                         IP creation, kernel packaging and testbench scripts
+├── hls/                         HLS kernel replacing the MAC in sw_emu
+├── tools/
+│   ├── ethernet_switch/         software switch between emulated ports
+│   └── topomux                  pinned launcher of the topology tool
+├── include/
+│   ├── EthernetFlow.hpp         header only host API
+│   └── ethernet_flow_pipe.h     pipe transport shared by the stubs and the switch
+├── cmake/
+│   └── FindEthernetFlow.cmake   CMake integration (find_package)
+├── Makefile                     library build, produces the .xo kernels
+├── ethernet_flow.mk             Make fragment to include from your Makefile
+├── env.sh                       Noctua 2 software modules
+├── test/                        layer 2 microbenchmarks, the validation application (see test/README.md)
+├── ci/                          CI command files and matrices
+└── analysis/                    Quarto book of the collected results
+```
+
+## Building the library standalone
+
+```bash
+source env.sh
+make ethernet_hw      # builds build/ethernet_flow_hw_0.xo, build/ethernet_flow_hw_1.xo
+make ethernet_hw_emu  # builds build/ethernet_flow_hw_emu_0.xo, build/ethernet_flow_hw_emu_1.xo
+make ethernet_sw_emu  # builds build/ethernet_flow_sw_emu.xo
+make ethernet_switch  # builds build/ethernet_switch
+make all              # everything
+```
+
+The design creates one CMAC IP and one kernel per QSFP port, because the MAC site and the GT quad differ per port.
+All artifacts are written under `$(BUILD_DIR)`, which defaults to `./build`.
+You can override it with `make BUILD_DIR=/somewhere/else ethernet_hw` to keep builds out of the source tree.
+
+### Configuration parameters
+
+```bash
+make ethernet_hw PADDING_MODE=2           # pad short frames to 64 bytes
+make ethernet_hw RS_FEC=0                 # start without RS-FEC
+make ethernet_hw RX_FIFO_SIZE=131072      # larger receive buffer
+```
+
+All parameters are also forwarded automatically when the library is built through `ethernet_flow.mk` or `FindEthernetFlow.cmake`.
+
+| Variable             | Default | Meaning |
+| -------------------- | ------- | ------- |
+| `BOARD`              | `u280`  | Board file under `boards/` with the part, the platform, the MAC sites, the GT quads and the clocks |
+| `PADDING_MODE`       | `1`     | Short frames, `0` unchanged, `1` padded to 60 bytes, `2` padded to 64 bytes |
+| `RS_FEC`             | `1`     | RS-FEC at reset, the host can switch it at runtime |
+| `PAUSE_QUANTA`       | `65535` | Pause time a sent pause frame asks for, in units of 512 bit times |
+| `PAUSE_REFRESH`      | `32767` | Quanta after which a pause frame is repeated while the request holds |
+| `RX_FIFO_SIZE`       | `65536` | RX FIFO size in bytes, 64 bytes per beat |
+| `RX_FIFO_PROG_FULL`  | depth / 2 | RX FIFO fill in beats that requests a pause |
+| `RX_FIFO_PROG_EMPTY` | depth / 8 | RX FIFO fill in beats that releases the pause |
+| `TX_FIFO_SIZE`       | `32768` | TX FIFO size in bytes, it must hold a whole maximum frame |
+| `PART`               | `xcu280-fsvh2892-2L-e` | Target device part |
+| `PLATFORM`           | `xilinx_u280_gen3x16_xdma_1_202211_1` | Target platform |
+| `INIT_CLK`           | `100`   | Free running clock of the platform in MHz |
+| `GT_REF_CLK`         | `156.25` | Reference clock of the QSFP cages in MHz |
+| `CMAC_CORE_<n>`, `GT_GROUP_<n>` | U280 values | MAC site and GT quad of QSFP port `n` |
+| `CMAC_VERSION`       | `3.1`   | CMAC IP core version |
+
+### Flow control
+
+The kernel enables both pause directions of the MAC.
+A received pause frame raises the pause request of the MAC for the requested time, the kernel closes the gate between the TX FIFO and the MAC at the next frame boundary and reopens it when the request expires.
+The RX FIFO raises a global pause request when its fill reaches `RX_FIFO_PROG_FULL` beats and releases it below `RX_FIFO_PROG_EMPTY` beats, the MAC sends the pause frames, repeats them every `PAUSE_REFRESH` quanta and sends a zero quanta frame on release.
+A request holds for at least 16 MAC cycles as the MAC requires.
+The counters record the pause frames in both directions, the number of requests, the beats that arrived while the FIFO was above the request threshold, and the cycles the transmitter was paused.
+Both directions can be switched off at runtime through the control register.
+A switch forwards pause frames only when flow control is enabled on its port, otherwise the frames are consumed there.
+
+### Receive frame guard
+
+The MAC receiver has no ready signal.
+The RX FIFO accepts a frame only when a maximum frame of 9600 bytes fits at its first beat, otherwise the whole frame is dropped and counted.
+A frame that loses a beat after others entered the FIFO is closed with a last beat, so the receiver never sees two frames merged.
+
+### Emulation
+
+Both emulation kernels replace the MAC by an emulated port that exchanges stream beats through named pipes laid out by [topomux](https://github.com/pc2/topomux), the same tool that configures the optical switch for the hardware.
+The port of instance `i` on MPI rank `r` owns the FIFO `rank{r}/link_i{i}_tx` under `ETHERNET_FLOW_PIPE_DIR` and reads `rank{r}/link_i{i}_rx`, a link to the FIFO of its peer, so a topology is a set of links between these files and `tools/topomux <loopback|direct|switch> N --links-per-fpga 1 --backend emulation --base-dir DIR | bash -e` creates it.
+A record carries one beat, 64 data bytes, 8 keep bytes and 4 last bytes, the format is defined in `include/ethernet_flow_pipe.h` for the stubs, the switch and your own tools.
+
+The Ethernet switch is the device `eth` of topomux, the `switch` topology connects link 0 of every rank to its own port of the device, and `ethernet_switch DIR/eth` serves these ports.
+The software switch learns the source address of every frame on the port it arrived on, delivers a learned unicast address to its port, floods unknown and group addresses to every other port, and lets a frame wait in front of a slow port instead of dropping it, so it behaves like the real switch without its buffer limit.
+The launcher `tools/topomux` pins a topomux revision and runs it through `uv`, `ETHERNET_FLOW_TOPOMUX_SPEC` selects another source such as a local checkout.
+
+The hw_emu image links the DPI source, pass `ETHERNET_FLOW_DPI_SRC` to `v++` as `--vivado.prop "fileset.sim_1.{xsim.compile.xsc.more_options}={<path>}"`.
+The host API starts the sw_emu kernel itself and ends it when the `EthernetFlow` object is destroyed, in hw_emu it talks to the kernel registers as on hardware.
+`test/scripts/run_emu.sh` shows the complete flow for the validation, loopback, direct and switch topologies in both emulation targets.
+
+### Testbenches
+
+```bash
+make run_control_s_axi_tb  # AXI-Lite control protocol and register map
+make run_padding_tb        # padding of short frames
+make run_pause_tb          # pause request thresholds and the transmit gate
+make run_link_tb           # link bring up sequence
+make run_hw_emu_tb         # hw_emu kernel top through the pipe stub in loopback
+```
+
+Interactive variants with `_gui` suffix are also available.
+
+## Using the library from a Make project
+
+Add two lines to your Makefile:
+
+```make
+ETHERNET_FLOW_DIR := /path/to/EthernetFlow
+include $(ETHERNET_FLOW_DIR)/ethernet_flow.mk
+```
+
+You now have these variables available:
+
+| Variable                   | Use |
+| -------------------------- | --- |
+| `ETHERNET_FLOW_XOS_HW`     | `.xo` paths for hw kernels (both ports). Pass the ones you link to `v++ --link`. |
+| `ETHERNET_FLOW_XOS_HW_EMU` | `.xo` paths for hw_emu kernels |
+| `ETHERNET_FLOW_XO_SW_EMU`  | `.xo` path for the sw_emu kernel |
+| `ETHERNET_FLOW_SWITCH`     | Path of the software switch binary |
+| `ETHERNET_FLOW_TOPOMUX`    | Pinned topomux launcher that lays out emulated and hardware links |
+| `ETHERNET_FLOW_DPI_SRC`    | Path to `ethernet_flow_dpi.c`. Required for hw_emu xclbin linking via `--vivado.prop`. |
+| `ETHERNET_FLOW_INCLUDE`    | `-I` flag pointing at `EthernetFlow.hpp`. Add to your host `CXXFLAGS`. |
+| `ETHERNET_FLOW_HEADER`     | Full path to `EthernetFlow.hpp`. List as a prerequisite of your host build rule. |
+
+And these phony targets: `ethernet_flow_hw`, `ethernet_flow_hw_emu`, `ethernet_flow_sw_emu`, `ethernet_flow_switch`.
+Each delegates to the library Makefile and forwards configuration overrides (`PADDING_MODE`, `RS_FEC`, `PLATFORM`, `PART`, ...) automatically.
+
+The link configuration connects the kernel streams and the QSFP pins of the port, on the U280 port 0 uses reference clock a of cage 0 and port 1 the same names with `qsfp1`:
+
+```
+[connectivity]
+nk=ethernet_flow_0:1:ethernet_flow_0
+stream_connect=my_sender.tx:ethernet_flow_0.tx_axis
+stream_connect=ethernet_flow_0.rx_axis:my_receiver.rx
+connect=io_clk_qsfp0_refclka_00:ethernet_flow_0/gt_refclk_0
+connect=ethernet_flow_0/gt_port:io_gt_qsfp0_00
+connect=ethernet_flow_0/init_clk:ii_level0_wire/ulp_m_aclk_freerun_ref_00
+```
+
+Minimal application Makefile:
+
+```make
+ETHERNET_FLOW_DIR := /path/to/EthernetFlow
+include $(ETHERNET_FLOW_DIR)/ethernet_flow.mk
+
+CXXFLAGS += -std=c++17 -I$(XILINX_XRT)/include $(ETHERNET_FLOW_INCLUDE)
+LDFLAGS  += -L$(XILINX_XRT)/lib -lxrt_coreutil -luuid
+
+my_host: my_host.cpp $(ETHERNET_FLOW_HEADER)
+	$(CXX) -o $@ $< $(CXXFLAGS) $(LDFLAGS)
+
+my_design.xclbin: $(ETHERNET_FLOW_XOS_HW) my_kernel.xo link.cfg
+	v++ --link --target hw --platform $(PLATFORM) --config link.cfg --output $@ \
+	    $(firstword $(ETHERNET_FLOW_XOS_HW)) my_kernel.xo
+```
+
+## Using the library from a CMake project
+
+```cmake
+set(ETHERNET_FLOW_DIR "/path/to/EthernetFlow")
+list(APPEND CMAKE_MODULE_PATH "${ETHERNET_FLOW_DIR}/cmake")
+find_package(EthernetFlow REQUIRED)
+
+target_link_libraries(my_host PRIVATE EthernetFlow::host)
+ethernet_flow_build_hw()
+```
+
+`find_package(EthernetFlow)` defines `EthernetFlow::host`, `ETHERNET_FLOW_XOS_HW`, `ETHERNET_FLOW_XOS_HW_EMU`, `ETHERNET_FLOW_XO_SW_EMU`, `ETHERNET_FLOW_SWITCH`, `ETHERNET_FLOW_TOPOMUX`, `ETHERNET_FLOW_DPI_SRC` and the functions `ethernet_flow_build_hw()`, `ethernet_flow_build_hw_emu()`, `ethernet_flow_build_sw_emu()` and `ethernet_flow_build_switch()`, which add the custom targets `ethernet_flow_hw_kernels`, `ethernet_flow_hw_emu_kernels`, `ethernet_flow_sw_emu_kernel` and `ethernet_flow_switch`.
+Set `ETHERNET_FLOW_BOARD`, `ETHERNET_FLOW_PLATFORM`, `ETHERNET_FLOW_PADDING_MODE`, `ETHERNET_FLOW_RS_FEC` or `ETHERNET_FLOW_BUILD_DIR` before `find_package`, every build parameter is forwarded with the `ETHERNET_FLOW_` prefix.
+The consumer links XRT itself.
+
+## Host API
+
+```cpp
+#include <EthernetFlow.hpp>
+
+ethernet_flow::EthernetFlow mac(0, device, uuid);
+if (!mac.wait_for_link(20000)) throw std::runtime_error("link down");
+mac.reset_counters();
+// run kernels
+ethernet_flow::Counters counters = mac.counters();
+```
+
+A link counts as up once two reads half a second apart show it aligned and transmitting without local or remote fault.
+In sw_emu the object runs the pipe kernel, the link is up while the pipes of the port exist, the counters read as zero and the controls are kept in the object, in hw_emu everything works as on hardware.
+The counters run since the last counter reset, 64 bit counters are read with a stable high word.
+`set_rs_fec` changes RS-FEC with a core reset, so the link comes up again afterwards, `set_rx_pause` and `set_tx_pause` switch the two flow control directions and `set_pause_timing` the quanta of sent pause frames.
+
+### Register map
+
+| Address | Register        | Content |
+| ------- | --------------- | ------- |
+| `0x010` | core reset      | Bit 0 holds the MAC, the FIFOs and the link logic in reset |
+| `0x014` | counter reset   | Bit 0 clears every counter |
+| `0x018` | configuration   | Padding mode, FIFO depths, RS-FEC default, emulation flag |
+| `0x01c` | fifo thresholds | RX FIFO request and release thresholds in beats |
+| `0x020` | link status     | Receiver state, faults, reset done, GT power good, enables, pause state |
+| `0x024` | control         | RS-FEC, loopback, honor received pause, request pause |
+| `0x028` | pause timing    | Pause quanta and refresh |
+| `0x02c` | fifo status     | FIFO threshold flags |
+| `0x030` | counters        | 39 words, see `CounterWord` in the host header |
+
+## Validation
+
+[`test/`](./test) holds the layer 2 microbenchmarks.
+Two HLS kernels drive and drain the kernel of port 0 with pattern frames, the host measures loss, reordering, corruption and throughput for unicast, bidirectional, multicast and incast traffic.
+The test is also the reference for using the library from CMake and for running the emulation topologies.
+
+## CI
+
+The pipeline uses the PC2 `hpc-ci-component`, every step is content addressed and a cached result skips its Slurm job.
+`check:host` builds the validation host, runs the kernel C simulation, compiles the switch and the sw_emu kernel, dry runs the library Makefile, runs the five testbenches in xsim and validates the scripts and matrices on the shell runner.
+`emu-build` builds the sw_emu and hw_emu images, `emu-run` runs loopback, direct and switch topologies on them, the small hw_emu cases in the simulator.
+`hw-build` packages the kernels and synthesizes the validation image, `hw-run` executes the hardware matrix with Slurm parameters from `ci/slurm-hw-run.sh`.
+The hardware jobs share one Slurm job name with a singleton dependency, so they run one at a time on the switch.
+`eval` collects the CSV extracts and renders the evaluation book into `public`, which `pages` publishes.
+Hardware stages skip on `SKIP_HW=true` or a `[skip hw]` commit message.
+
+## Evaluation
+
+Quarto renders the collected results into a book with its Julia engine.
+The chapters are Markdown in `analysis/*.qmd`, their Julia cells load the CSV extracts through `analysis/results.jl` and plot them with CairoMakie through `analysis/plots.jl`.
+One chapter answers one question, link state, frame sizes, traffic patterns, incast with burst depth, and the soak, the overview lists every indexed combination and links the data as CSV.
+`ci/render-analysis.sh` loads the Quarto and Julia modules, instantiates the pinned environment in `analysis`, runs `analysis/test_results.jl` and writes the book to `analysis/_book`.
+Run it locally with a collected `hpc-ci-results.json`, `ETHERNET_FLOW_RESULTS_FILE` selects the snapshot and `ETHERNET_FLOW_JULIA_DEPOT` the Julia depot, a colon separated list reads packages from further depots.
+
+## Roadmap
+
+- Priority flow control per class, the kernel currently stops on any received pause class and requests global pause only.
+- Pause frames in emulation, the switch and the stubs forward data only.
+
+## License
+
+EthernetFlow is available under the MIT license, see `LICENSE`.

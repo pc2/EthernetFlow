@@ -1,0 +1,36 @@
+# Frame sizes
+
+The size sweep sends one rank to another through the switch at every frame size, the direct case pairs two cards through the optical switch without it.
+Receiver throughput comes from the first and last beat seen by the receive kernel, so a lossless case sits on the line rate curve of its frame size.
+The plot shows the cases whose frames all arrived intact, the table lists every case.
+A size that the switch does not forward shows no received frames and no CMAC packets, a size above the CMAC limit arrives truncated, counts as oversize and fails the length check.
+
+```{julia}
+#| output: false
+include("results.jl")
+include("plots.jl")
+result = load_results(ENV["ETHERNET_FLOW_RESULTS_FILE"])
+summary = case_summary(result.results)
+sweep = nrow(summary) == 0 ? summary : summary[in.(summary.label, Ref(["sizes", "direct"])), :]
+```
+
+```{julia}
+nrow(sweep) == 0 && println("No size sweep was collected.")
+```
+
+```{julia}
+#| fig-alt: "Receiver throughput over the frame size for the switched and the direct path against the line rate."
+if nrow(sweep) > 0
+    plot_throughput_over_size(sweep)
+end
+```
+
+```{julia}
+if nrow(sweep) > 0
+    rows = sort(select(sweep, :label, :ranks, :size, :expected, :received, :not_received, :errors, :oversize,
+                       :device_gbps_min => ByRow(round3) => :device_gbps,
+                       :stall_percent => ByRow(round1) => :stall_percent, :ok), [:label, :size])
+    rows.line_rate = round3.(line_rate.(rows.size))
+    table(rows)
+end
+```

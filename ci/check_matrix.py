@@ -1,0 +1,101 @@
+"""Validate the CI matrix files against the host limits and the cluster layout."""
+import itertools
+import sys
+from pathlib import Path
+
+TESTS = {'check_link', 'check_direct', 'unicast', 'direct', 'bidir', 'incast', 'multicast', 'sizes', 'depth', 'soak'}
+MODES = {'unicast', 'bidir', 'multicast', 'incast'}
+TARGETS = {'sw_emu', 'hw_emu'}
+TOPOLOGIES = {'loopback', 'direct', 'switch'}
+MIN_FRAME, MAX_FRAME, MAX_RANKS = 64, 16384, 10
+
+
+def groups(path):
+    """Yield one dictionary per matrix combination of one file."""
+    for block in path.read_text().split('\n\n'):
+        lines = [line.strip() for line in block.splitlines()]
+        lines = [line for line in lines if line and not line.startswith('#')]
+        if not lines:
+            continue
+        keys = [line.split('=', 1)[0] for line in lines]
+        values = [line.split('=', 1)[1].split(',') for line in lines]
+        for combination in itertools.product(*values):
+            yield dict(zip(keys, combination))
+
+
+def numbers(text, name, low, high):
+    for item in text.split('+'):
+        if not item.isdigit() or not low <= int(item) <= high:
+            raise ValueError('{} {} is outside {} to {}'.format(name, item, low, high))
+    return [int(item) for item in text.split('+')]
+
+
+def check_run(combination, keys):
+    if set(combination) != keys:
+        raise ValueError('unexpected keys {}'.format(sorted(combination)))
+    sizes = numbers(combination['SIZES'], 'frame size', MIN_FRAME, MAX_FRAME)
+    packets = numbers(combination['PKTS'], 'frame count', 1, 2**32 - 1)
+    iterations = numbers(combination['ITERATIONS'], 'iterations', 1, 2**32 - 1)[0]
+    if max(packets) * iterations > 2**32 - 1:
+        raise ValueError('frames per sender exceed 32 bits')
+    return sizes, packets
+
+
+def main(directory):
+    directory = Path(directory)
+    count = 0
+    for combination in groups(directory / 'hw-run.txt'):
+        check_run(combination, {'TEST', 'RUN_RANKS', 'SIZES', 'PKTS', 'ITERATIONS', 'STRICT'})
+        test, ranks = combination['TEST'], int(combination['RUN_RANKS'])
+        if test not in TESTS:
+            raise ValueError('unknown TEST {}'.format(test))
+        if not 1 <= ranks <= MAX_RANKS:
+            raise ValueError('RUN_RANKS {} is outside 1 to {}'.format(ranks, MAX_RANKS))
+        if test in ('direct', 'check_direct') and ranks % 2:
+            raise ValueError('direct links need an even rank count')
+        if test in ('unicast', 'sizes', 'depth', 'direct', 'check_direct', 'incast', 'multicast', 'bidir', 'soak') and ranks < 2:
+            raise ValueError('{} needs at least two ranks'.format(test))
+        if combination['STRICT'] not in ('0', '1'):
+            raise ValueError('STRICT must be 0 or 1')
+        count += 1
+    print('hw-run: {} jobs'.format(count))
+    count = 0
+    for combination in groups(directory / 'emu-run.txt'):
+        check_run(combination, {'TARGET', 'TOPOLOGY', 'RUN_RANKS', 'MODE', 'SIZES', 'PKTS', 'ITERATIONS'})
+        topology, ranks = combination['TOPOLOGY'], int(combination['RUN_RANKS'])
+        if combination['TARGET'] not in TARGETS:
+            raise ValueError('unknown TARGET {}'.format(combination['TARGET']))
+        if topology not in TOPOLOGIES:
+            raise ValueError('unknown TOPOLOGY {}'.format(topology))
+        if combination['MODE'] not in MODES:
+            raise ValueError('unknown MODE {}'.format(combination['MODE']))
+        if not 1 <= ranks <= MAX_RANKS:
+            raise ValueError('RUN_RANKS {} is outside 1 to {}'.format(ranks, MAX_RANKS))
+        if topology == 'direct' and (ranks % 2 or combination['MODE'] not in ('unicast', 'bidir')):
+            raise ValueError('direct links take an even rank count with unicast or bidir traffic')
+        if topology == 'switch' and ranks < 2:
+            raise ValueError('the switch needs at least two ranks')
+        if topology == 'loopback' and (ranks != 1 or combination['MODE'] not in ('unicast', 'bidir')):
+            raise ValueError('loopback runs one rank with unicast or bidir traffic')
+        count += 1
+    print('emu-run: {} jobs'.format(count))
+    builds = list(groups(directory / 'emu-build.txt'))
+    for combination in builds:
+        if set(combination) != {'TARGET'} or combination['TARGET'] not in TARGETS:
+            raise ValueError('unexpected emulation build combination {}'.format(sorted(combination.items())))
+    print('emu-build: {} jobs'.format(len(builds)))
+    builds = list(groups(directory / 'hw-build.txt'))
+    for combination in builds:
+        if set(combination) != {'PADDING_MODE'}:
+            raise ValueError('unexpected build keys {}'.format(sorted(combination)))
+    if len(builds) != 1:
+        raise ValueError('hardware runs expect exactly one build combination')
+    print('hw-build: {} jobs'.format(len(builds)))
+
+
+if __name__ == '__main__':
+    try:
+        main(sys.argv[1] if len(sys.argv) > 1 else 'scripts/matrix')
+    except ValueError as error:
+        print('invalid matrix: {}'.format(error), file=sys.stderr)
+        sys.exit(1)

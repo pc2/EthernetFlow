@@ -1,0 +1,72 @@
+#pragma once
+// Frame layout and kernel status words shared by the HLS kernels and the host.
+#include <cstdint>
+
+namespace ethernet_flow_test {
+
+constexpr unsigned DATA_BYTES = 64;
+constexpr unsigned ETH_HEADER_BYTES = 14;
+// The benchmark header occupies lanes four to seven of the first beat, bytes 14 and 15 stay zero.
+constexpr unsigned BENCH_HEADER_OFFSET = 16;
+constexpr unsigned PAYLOAD_OFFSET = 32;
+constexpr unsigned MIN_FRAME_BYTES = 64;
+constexpr unsigned MAX_FRAME_BYTES = 16384;
+constexpr unsigned MAX_SOURCES = 16;
+constexpr unsigned CAPTURE_BEATS = 512;
+constexpr uint32_t MAGIC = 0x45465454u;
+
+// 32 bit little endian lanes of the first beat.
+enum BenchHeader : unsigned { HDR_MAGIC = 4, HDR_SEQUENCE = 5, HDR_SIZE = 6, HDR_SOURCE = 7 };
+
+enum SendStatus : unsigned {
+  TX_FRAMES = 0,
+  TX_BEATS,
+  TX_STALL_CYCLES_LO,
+  TX_STALL_CYCLES_HI,
+  TX_FIRST_CYCLE_LO,
+  TX_FIRST_CYCLE_HI,
+  TX_LAST_CYCLE_LO,
+  TX_LAST_CYCLE_HI,
+  TX_TOTAL_CYCLES_LO,
+  TX_TOTAL_CYCLES_HI,
+  TX_WORDS = 16
+};
+
+enum RecvStatus : unsigned {
+  RX_FRAMES = 0,
+  RX_BEATS,
+  RX_BYTES_LO,
+  RX_BYTES_HI,
+  RX_FOREIGN,
+  RX_HEADER_ERRORS,
+  RX_PAYLOAD_ERRORS,
+  RX_LENGTH_ERRORS,
+  RX_LOST,
+  RX_REORDERED,
+  RX_FIRST_LOST,
+  RX_FIRST_CYCLE_LO,
+  RX_FIRST_CYCLE_HI,
+  RX_LAST_CYCLE_LO,
+  RX_LAST_CYCLE_HI,
+  RX_TOTAL_CYCLES_LO,
+  RX_TOTAL_CYCLES_HI,
+  RX_IDLE_TIMEOUT,
+  RX_SOURCES,
+  RX_CAPTURED_BEATS,
+  RX_WORDS = 32
+};
+
+constexpr uint32_t NO_SEQUENCE = 0xffffffffu;
+
+// Every payload lane is a function of the frame sequence, the beat index and the lane.
+// Shifts and xors keep the pattern logic off the multipliers and short in the receive path.
+inline uint32_t mix(uint32_t value) {
+  return value ^ (value << 13) ^ (value >> 17) ^ (value << 5);
+}
+
+inline uint32_t pattern_word(uint32_t seed, uint32_t sequence, uint32_t beat, uint32_t lane) {
+  const uint32_t beat_term = mix(beat);
+  return mix(sequence) ^ ((beat_term << 16) | (beat_term >> 16)) ^ ((lane + 1u) * 0xC2B2AE3Du) ^ seed;
+}
+
+} // namespace ethernet_flow_test

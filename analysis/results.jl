@@ -1,0 +1,161 @@
+using CSV
+using DataFrames
+using JSON3
+
+# Columns every result CSV must carry, the stale frame column is optional.
+const RESULT_COLUMNS = [
+    :label, :mode, :ranks, :rank, :role, :size, :packets, :iterations, :expected_frames,
+    :sent_frames, :send_stall_cycles, :send_active_cycles, :send_timeout, :recv_frames, :recv_bytes,
+    :foreign_frames, :header_errors, :payload_errors, :length_errors, :lost, :reordered, :recv_timeout,
+    :host_elapsed_s, :host_gbps, :device_gbps, :ok, :cmac_tx_good_packets, :cmac_rx_good_packets,
+    :cmac_rx_oversize, :cmac_rx_toolong, :cmac_rx_bad_fcs, :cmac_rx_pause, :cmac_tx_pause,
+]
+const LINK_COLUMNS = [
+    :rank, :rs_fec, :rx_status, :rx_aligned, :rx_misaligned, :rx_aligned_err, :rx_hi_ber,
+    :rx_remote_fault, :rx_local_fault, :rx_got_signal_os, :tx_local_fault,
+]
+# One case is one burst configuration of one test.
+const CASE = [:label, :ranks, :size, :packets, :iterations]
+# Preamble, start of frame, frame check sequence and the inter frame gap.
+const WIRE_OVERHEAD_BYTES = 24
+const FCS_BYTES = 4
+
+read_json(path) = JSON3.read(read(path, String), Dict{String, Any})
+
+# The share of 100 Gbit/s that frames of one size can carry.
+line_rate(size) = 100 * size / (size + WIRE_OVERHEAD_BYTES)
+
+receiver(role) = role in ("recv", "both")
+sender(role) = role in ("send", "both")
+
+# A result directory must stay inside the collection.
+function result_directory(root, result)
+    local_result = get(result, "local", nothing)
+    local_result isa AbstractDict || return nothing
+    get(local_result, "kind", "") == "success" || return nothing
+    path = get(local_result, "result_path", nothing)
+    isnothing(path) && return nothing
+    directory = realpath(joinpath(root, path))
+    relative = relpath(directory, root)
+    (relative == ".." || startswith(relative, "../") || relative == ".") && error("Result directory escapes the collection.")
+    directory
+end
+
+function matrix_value(matrix, key, default="")
+    value = get(matrix, key, default)
+    isnothing(value) ? default : string(value)
+end
+
+function job_url(result)
+    producer = get(result, "producer", nothing)
+    producer isa AbstractDict || return ""
+    job = get(producer, "job", nothing)
+    job isa AbstractDict ? string(get(job, "url", "")) : ""
+end
+
+function result_state(result)
+    local_result = get(result, "local", nothing)
+    local_result isa AbstractDict ? string(get(local_result, "kind", "unavailable")) : "unavailable"
+end
+
+function case_rows(path, matrix, url, key)
+    data = CSV.read(path, DataFrame)
+    nrow(data) > 0 || error("Empty result CSV $path.")
+    absent = setdiff(RESULT_COLUMNS, propertynames(data))
+    isempty(absent) || error("Result CSV $path lacks $(join(absent, ", ")).")
+    hasproperty(data, :stale_frames) || (data.stale_frames = zeros(Int, nrow(data)))
+    data.strict .= matrix_value(matrix, "STRICT", "0") == "1"
+    data.job_url .= url
+    data.content_key .= key
+    data
+end
+
+function link_rows(path, matrix, url, key)
+    data = CSV.read(path, DataFrame)
+    absent = setdiff(LINK_COLUMNS, propertynames(data))
+    isempty(absent) || error("Link CSV $path lacks $(join(absent, ", ")).")
+    data.test .= matrix_value(matrix, "TEST")
+    data.ranks .= parse(Int, matrix_value(matrix, "RUN_RANKS", "0"))
+    data.job_url .= url
+    data.content_key .= key
+    data
+end
+
+# Hardware results become rank rows and link rows, every indexed result becomes a source row.
+function load_results(path)
+    root = dirname(abspath(path))
+    snapshot = read_json(path)
+    get(snapshot, "schema", "") == "hpc-ci/result-set" || error("Expected a collected HPC result set.")
+    results = DataFrame()
+    links = DataFrame()
+    sources = NamedTuple[]
+    for result in snapshot["results"]
+        kind = string(get(result, "job_name", ""))
+        kind in ("hw-run", "emu-run") || continue
+        matrix = get(result, "matrix", Dict{String, Any}())
+        key = string(get(result, "content_key", ""))
+        url = job_url(result)
+        directory = kind == "hw-run" ? result_directory(root, result) : nothing
+        result_file = isnothing(directory) ? "" : joinpath(directory, "results.csv")
+        link_file = isnothing(directory) ? "" : joinpath(directory, "link.csv")
+        has_results = isfile(result_file)
+        has_links = isfile(link_file)
+        has_results && append!(results, case_rows(result_file, matrix, url, key), cols=:union)
+        has_links && append!(links, link_rows(link_file, matrix, url, key), cols=:union)
+        push!(sources, (
+            kind=kind, test=matrix_value(matrix, kind == "hw-run" ? "TEST" : "MODE"),
+            ranks=matrix_value(matrix, "RUN_RANKS"), sizes=matrix_value(matrix, "SIZES"),
+            packets=matrix_value(matrix, "PKTS"), iterations=matrix_value(matrix, "ITERATIONS"),
+            strict=matrix_value(matrix, "STRICT"), state=result_state(result),
+            results=has_results, links=has_links, job_url=url))
+    end
+    (results=results, links=links, sources=DataFrame(sources))
+end
+
+# One row per case with the receiver totals, the sender stall share and the CMAC error counters.
+function case_summary(results)
+    nrow(results) == 0 && return DataFrame()
+    combine(groupby(results, CASE)) do rows
+        rx = rows[receiver.(rows.role), :]
+        active = rx[rx.recv_frames .> 0, :]
+        tx = rows[sender.(rows.role) .& (rows.send_active_cycles .> 0), :]
+        (
+            senders=count(sender.(rows.role)), receivers=nrow(rx),
+            expected=sum(rx.expected_frames), received=sum(rx.recv_frames),
+            not_received=sum(rx.expected_frames) - sum(rx.recv_frames), lost=sum(rx.lost),
+            reordered=sum(rx.reordered),
+            errors=sum(rx.header_errors) + sum(rx.payload_errors) + sum(rx.length_errors),
+            foreign=sum(rx.foreign_frames), stale=sum(rows.stale_frames),
+            timeouts=sum(rows.send_timeout) + sum(rows.recv_timeout),
+            device_gbps_min=nrow(active) == 0 ? NaN : minimum(active.device_gbps),
+            device_gbps_max=nrow(active) == 0 ? NaN : maximum(active.device_gbps),
+            host_gbps_max=nrow(active) == 0 ? NaN : maximum(active.host_gbps),
+            stall_percent=nrow(tx) == 0 ? NaN : maximum(100 .* tx.send_stall_cycles ./ tx.send_active_cycles),
+            bad_fcs=sum(rows.cmac_rx_bad_fcs), pause=sum(rows.cmac_rx_pause) + sum(rows.cmac_tx_pause),
+            oversize=sum(rows.cmac_rx_oversize) + sum(rows.cmac_rx_toolong),
+            strict=any(rows.strict), ok=all(rows.ok .== 1), job_url=first(rows.job_url),
+        )
+    end
+end
+
+# The kernel counts a lost frame only when a later frame arrives, so the share uses the frames that never arrived.
+lost_percent(summary) = 100 .* summary.not_received ./ max.(summary.expected, 1)
+
+# Bytes one switch port absorbed before it dropped frames, from the missing frames of a case where
+# every sender bursts at line rate into the same port.
+function absorbed_bytes(summary)
+    wire = summary.size .+ FCS_BYTES
+    excess = (summary.senders .- 1) .* summary.packets .* summary.iterations .* wire
+    missing_bytes = summary.not_received .* wire
+    [n > 0 ? Float64(max(e - m, 0)) : NaN for (n, e, m) in zip(summary.not_received, excess, missing_bytes)]
+end
+
+round3(x) = isnan(x) ? NaN : round(x, digits=3)
+round1(x) = isnan(x) ? NaN : round(x, digits=1)
+
+# Tables render every row and cell without the DataFrame summary and type rows.
+function table(df)
+    io = IOBuffer()
+    show(IOContext(io, :limit => false), MIME("text/html"), df; summary=false, eltypes=false)
+    HTML(String(take!(io)))
+end

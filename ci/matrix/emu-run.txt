@@ -1,0 +1,45 @@
+# Lists inside one value use plus signs, commas separate matrix combinations.
+
+# Every rank talks to itself through a looped port.
+TARGET=sw_emu
+TOPOLOGY=loopback
+RUN_RANKS=1
+MODE=unicast,bidir
+SIZES=64+65+1500+9000
+PKTS=1+10+100
+ITERATIONS=1
+
+# Two ranks over a direct connection without a switch.
+TARGET=sw_emu
+TOPOLOGY=direct
+RUN_RANKS=2
+MODE=unicast,bidir
+SIZES=64+1500+9000
+PKTS=1+100
+ITERATIONS=1
+
+# Three ranks behind the software switch.
+TARGET=sw_emu
+TOPOLOGY=switch
+RUN_RANKS=3
+MODE=bidir,multicast,incast
+SIZES=64+1500
+PKTS=1+100
+ITERATIONS=1
+
+# The RTL kernel in the simulator, small cases only.
+TARGET=hw_emu
+TOPOLOGY=direct
+RUN_RANKS=2
+MODE=unicast,bidir
+SIZES=64+1500
+PKTS=1+10
+ITERATIONS=1
+
+TARGET=hw_emu
+TOPOLOGY=switch
+RUN_RANKS=3
+MODE=multicast
+SIZES=64
+PKTS=10
+ITERATIONS=1

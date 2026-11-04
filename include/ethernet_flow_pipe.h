@@ -1,0 +1,158 @@
+/*
+ * Copyright (c) 2026 Gerrit Pape (gerrit.pape@uni-paderborn.de)
+ * SPDX-License-Identifier: MIT
+ */
+
+// Emulated ports exchange stream beats through named pipes laid out by topomux.
+// The port of instance i on rank r owns the FIFO rank{r}/link_i{i}_tx under ETHERNET_FLOW_PIPE_DIR and reads
+// rank{r}/link_i{i}_rx, a link to the tx FIFO of its peer, or to its own FIFO for a loopback.
+// A device such as the software switch owns a directory named after it with the same layout, eth/link_i{p}_tx.
+// A record carries one beat, 64 data bytes, 8 keep bytes and 4 last bytes in little endian order.
+
+#ifndef ETHERNET_FLOW_PIPE_H
+#define ETHERNET_FLOW_PIPE_H
+
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define ETHERNET_FLOW_PIPE_DATA_BYTES 64
+#define ETHERNET_FLOW_PIPE_KEEP_BYTES 8
+#define ETHERNET_FLOW_PIPE_LAST_BYTES 4
+#define ETHERNET_FLOW_PIPE_RECORD_BYTES 76
+#define ETHERNET_FLOW_PIPE_PATH_BYTES 4096
+
+// Byte zero carries stream data bits seven through zero.
+static inline void ethernet_flow_pipe_encode(uint8_t record[ETHERNET_FLOW_PIPE_RECORD_BYTES],
+                                             const uint8_t data[ETHERNET_FLOW_PIPE_DATA_BYTES],
+                                             uint64_t keep, bool last) {
+  memcpy(record, data, ETHERNET_FLOW_PIPE_DATA_BYTES);
+  for (unsigned i = 0; i < ETHERNET_FLOW_PIPE_KEEP_BYTES; ++i)
+    record[ETHERNET_FLOW_PIPE_DATA_BYTES + i] = (uint8_t)(keep >> (8 * i));
+  record[ETHERNET_FLOW_PIPE_DATA_BYTES + ETHERNET_FLOW_PIPE_KEEP_BYTES] = last ? 1 : 0;
+  memset(record + ETHERNET_FLOW_PIPE_DATA_BYTES + ETHERNET_FLOW_PIPE_KEEP_BYTES + 1, 0,
+         ETHERNET_FLOW_PIPE_LAST_BYTES - 1);
+}
+
+static inline uint64_t ethernet_flow_pipe_keep(const uint8_t record[ETHERNET_FLOW_PIPE_RECORD_BYTES]) {
+  uint64_t keep = 0;
+  for (unsigned i = 0; i < ETHERNET_FLOW_PIPE_KEEP_BYTES; ++i)
+    keep |= (uint64_t)record[ETHERNET_FLOW_PIPE_DATA_BYTES + i] << (8 * i);
+  return keep;
+}
+
+static inline uint32_t ethernet_flow_pipe_last(const uint8_t record[ETHERNET_FLOW_PIPE_RECORD_BYTES]) {
+  uint32_t last = 0;
+  for (unsigned i = 0; i < ETHERNET_FLOW_PIPE_LAST_BYTES; ++i)
+    last |= (uint32_t)record[ETHERNET_FLOW_PIPE_DATA_BYTES + ETHERNET_FLOW_PIPE_KEEP_BYTES + i] << (8 * i);
+  return last;
+}
+
+// The rank comes from the MPI launcher or from ETHERNET_FLOW_RANK, a single process is rank zero.
+static inline int ethernet_flow_pipe_rank(void) {
+  const char *value = getenv("OMPI_COMM_WORLD_RANK");
+  if (!value) value = getenv("PMIX_RANK");
+  if (!value) value = getenv("ETHERNET_FLOW_RANK");
+  if (!value) return 0;
+  char *end;
+  long rank = strtol(value, &end, 10);
+  return *value && !*end && rank >= 0 && rank <= 65535 ? (int)rank : -1;
+}
+
+typedef struct {
+  int rx, tx;
+  size_t received, sent;
+  uint8_t input[ETHERNET_FLOW_PIPE_RECORD_BYTES], output[ETHERNET_FLOW_PIPE_RECORD_BYTES];
+  char input_path[ETHERNET_FLOW_PIPE_PATH_BYTES], output_path[ETHERNET_FLOW_PIPE_PATH_BYTES];
+} ethernet_flow_port;
+
+#define ETHERNET_FLOW_PORT_INIT {-1, -1, 0, 0, {0}, {0}, {0}, {0}}
+
+static inline bool ethernet_flow_pipe_is_fifo(const char *path) {
+  struct stat info;
+  return stat(path, &info) == 0 && S_ISFIFO(info.st_mode);
+}
+
+// Points the port at link_i{link}_rx and link_i{link}_tx of a directory.
+static inline int ethernet_flow_port_locate(ethernet_flow_port *port, const char *directory, unsigned link) {
+  if (snprintf(port->input_path, sizeof(port->input_path), "%s/link_i%u_rx", directory, link) >=
+          (int)sizeof(port->input_path) ||
+      snprintf(port->output_path, sizeof(port->output_path), "%s/link_i%u_tx", directory, link) >=
+          (int)sizeof(port->output_path))
+    return -1;
+  return 0;
+}
+
+// Points the port of an instance at the rank directory of this process under ETHERNET_FLOW_PIPE_DIR.
+static inline int ethernet_flow_port_locate_rank(ethernet_flow_port *port, unsigned instance) {
+  const char *directory = getenv("ETHERNET_FLOW_PIPE_DIR");
+  int rank = ethernet_flow_pipe_rank();
+  char path[ETHERNET_FLOW_PIPE_PATH_BYTES];
+  if (!directory || rank < 0) return -1;
+  if (snprintf(path, sizeof(path), "%s/rank%d", directory, rank) >= (int)sizeof(path)) return -1;
+  return ethernet_flow_port_locate(port, path, instance);
+}
+
+// Both pipes of a located port exist, the receive side resolves to the FIFO of the peer.
+static inline bool ethernet_flow_port_present(const ethernet_flow_port *port) {
+  return port->input_path[0] && ethernet_flow_pipe_is_fifo(port->input_path) &&
+         ethernet_flow_pipe_is_fifo(port->output_path);
+}
+
+// Returns 1 once both pipes are open, 0 while the peer has not opened its receive end, -1 on failure.
+static inline int ethernet_flow_port_open(ethernet_flow_port *port) {
+  if (!port->input_path[0]) return -1;
+  if (port->rx >= 0 && port->tx >= 0) return 1;
+  signal(SIGPIPE, SIG_IGN);
+  if (port->rx < 0) port->rx = open(port->input_path, O_RDONLY | O_NONBLOCK);
+  if (port->rx < 0) return -1;
+  if (port->tx < 0) port->tx = open(port->output_path, O_WRONLY | O_NONBLOCK);
+  if (port->tx < 0 && errno != ENXIO) return -1;
+  return port->tx >= 0;
+}
+
+// Returns 1 with a complete record, 0 while the record is incomplete, -1 when the other side went away.
+static inline int ethernet_flow_port_read(ethernet_flow_port *port, uint8_t record[ETHERNET_FLOW_PIPE_RECORD_BYTES]) {
+  ssize_t count = read(port->rx, port->input + port->received, ETHERNET_FLOW_PIPE_RECORD_BYTES - port->received);
+  if (count < 0) return errno == EAGAIN || errno == EINTR ? 0 : -1;
+  if (count == 0 && port->received != 0) return -1;
+  port->received += (size_t)count;
+  if (port->received != ETHERNET_FLOW_PIPE_RECORD_BYTES) return 0;
+  memcpy(record, port->input, ETHERNET_FLOW_PIPE_RECORD_BYTES);
+  port->received = 0;
+  return 1;
+}
+
+// The caller retains its record until the complete record is accepted.
+static inline int ethernet_flow_port_write(ethernet_flow_port *port,
+                                           const uint8_t record[ETHERNET_FLOW_PIPE_RECORD_BYTES]) {
+  if (port->tx < 0) return 0;
+  if (port->sent == 0) memcpy(port->output, record, ETHERNET_FLOW_PIPE_RECORD_BYTES);
+  ssize_t count = write(port->tx, port->output + port->sent, ETHERNET_FLOW_PIPE_RECORD_BYTES - port->sent);
+  if (count < 0) return errno == EAGAIN || errno == EINTR ? 0 : -1;
+  port->sent += (size_t)count;
+  if (port->sent != ETHERNET_FLOW_PIPE_RECORD_BYTES) return 0;
+  port->sent = 0;
+  return 1;
+}
+
+static inline void ethernet_flow_port_close(ethernet_flow_port *port) {
+  if (port->rx >= 0) close(port->rx);
+  if (port->tx >= 0) close(port->tx);
+  port->rx = port->tx = -1;
+  port->received = port->sent = 0;
+}
+
+#endif

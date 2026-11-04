@@ -1,0 +1,227 @@
+#include "common.hpp"
+
+using namespace ethernet_flow_test;
+
+namespace {
+
+// Frame end information handed to the accounting one cycle later.
+struct FrameEnd {
+  bool fire = false;
+  bool valid = false;
+  bool length_error = false;
+  unsigned sequence = 0;
+  unsigned source = 0;
+  unsigned expected = 0;
+};
+
+// Loss increment of one frame applied one cycle later.
+struct Deferred {
+  bool lost = false;
+  unsigned gap = 0;
+  unsigned expected = 0;
+};
+
+struct Accounting {
+  unsigned next_sequence[MAX_SOURCES];
+  unsigned header_errors = 0, length_errors = 0, lost = 0, reordered = 0, first_lost = NO_SEQUENCE;
+  ap_uint<MAX_SOURCES> sources = 0;
+};
+
+// Advances the per source sequence state and leaves the loss increment for the next cycle.
+void account(Accounting &acc, const FrameEnd &end, Deferred &deferred) {
+#pragma HLS INLINE
+  if (!end.fire) return;
+  if (!end.valid) {
+    acc.header_errors++;
+    return;
+  }
+  if (end.length_error) acc.length_errors++;
+  acc.sources |= ap_uint<MAX_SOURCES>(1) << end.source;
+  const bool equal = end.sequence == end.expected;
+  const bool ahead = end.sequence > end.expected;
+  for (unsigned i = 0; i < MAX_SOURCES; i++) {
+#pragma HLS UNROLL
+    if (end.source == i && (equal || ahead)) acc.next_sequence[i] = end.sequence + 1;
+  }
+  if (!equal && !ahead) acc.reordered++;
+  deferred.lost = ahead;
+  deferred.gap = end.sequence - end.expected;
+  deferred.expected = end.expected;
+}
+
+void apply(Accounting &acc, const Deferred &deferred) {
+#pragma HLS INLINE
+  if (deferred.lost) {
+    acc.lost += deferred.gap;
+    if (acc.first_lost == NO_SEQUENCE) acc.first_lost = deferred.expected;
+  }
+}
+
+} // namespace
+
+extern "C" {
+
+// Receives frames until the expected count arrives or the stream stays idle, checking
+// addresses, headers, lengths, per source sequence numbers and the payload pattern.
+void eth_recv(hls::stream<axis_word_t> &rx_axis, data_t *capture_mem, unsigned *status, unsigned local_mac_hi,
+              unsigned local_mac_lo, unsigned group_mac_hi, unsigned group_mac_lo, unsigned ethertype,
+              unsigned packet_size, unsigned expected_frames, unsigned capture_beats, unsigned idle_timeout_cycles,
+              unsigned pattern_seed) {
+#pragma HLS INTERFACE axis port = rx_axis
+#pragma HLS INTERFACE m_axi port = capture_mem offset = slave bundle = gmem0
+#pragma HLS INTERFACE m_axi port = status offset = slave bundle = gmem1
+#pragma HLS INTERFACE s_axilite port = local_mac_hi
+#pragma HLS INTERFACE s_axilite port = local_mac_lo
+#pragma HLS INTERFACE s_axilite port = group_mac_hi
+#pragma HLS INTERFACE s_axilite port = group_mac_lo
+#pragma HLS INTERFACE s_axilite port = ethertype
+#pragma HLS INTERFACE s_axilite port = packet_size
+#pragma HLS INTERFACE s_axilite port = expected_frames
+#pragma HLS INTERFACE s_axilite port = capture_beats
+#pragma HLS INTERFACE s_axilite port = idle_timeout_cycles
+#pragma HLS INTERFACE s_axilite port = pattern_seed
+#pragma HLS INTERFACE s_axilite port = return
+
+  const unsigned beats_per_frame = (packet_size + DATA_WIDTH_BYTES - 1) / DATA_WIDTH_BYTES;
+  const unsigned last_bytes = packet_size - (beats_per_frame - 1) * DATA_WIDTH_BYTES;
+  const keep_t full_keep = ~keep_t(0);
+  const keep_t last_keep = keep_for_bytes(last_bytes);
+  const ap_uint<48> local_mac = mac_address(local_mac_hi, local_mac_lo);
+  const ap_uint<48> group_mac = mac_address(group_mac_hi, group_mac_lo);
+  const ap_uint<48> broadcast_mac = ~ap_uint<48>(0);
+  // The first beat carries the Ethernet and benchmark headers in front of the pattern.
+  const data_t first_beat_mask = ~byte_mask(keep_for_bytes(PAYLOAD_OFFSET));
+  const unsigned capture_limit = capture_beats < CAPTURE_BEATS ? capture_beats : CAPTURE_BEATS;
+
+  Accounting acc;
+#pragma HLS ARRAY_PARTITION variable = acc.next_sequence complete
+  for (unsigned i = 0; i < MAX_SOURCES; i++) {
+#pragma HLS UNROLL
+    acc.next_sequence[i] = 0;
+  }
+  data_t capture[CAPTURE_BEATS];
+
+  unsigned frames = 0, beats = 0, foreign = 0, payload_errors = 0, captured = 0, idle = 0;
+  ap_uint<64> bytes = 0, cycle = 0, first_cycle = 0, last_cycle = 0;
+  unsigned beat_in_frame = 0, frame_sequence = 0, frame_source = 0;
+  bool frame_accepted = false, frame_valid = false, frame_length_error = false;
+  FrameEnd end;
+  Deferred deferred;
+  unsigned frames_before = 0, idle_before = 0;
+  bool stop = false, reached = false, expired = false;
+
+recv_loop:
+  while (!stop) {
+#pragma HLS PIPELINE II = 1
+    // The exit flags trail the counters by two iterations, so the loop ends a few cycles after its condition holds.
+    stop = reached || expired;
+    reached = expected_frames != 0 && frames_before == expected_frames;
+    expired = idle_before >= idle_timeout_cycles;
+    frames_before = frames;
+    idle_before = idle;
+    if (!stop) {
+      apply(acc, deferred);
+      deferred = Deferred();
+      account(acc, end, deferred);
+      end.fire = false;
+      axis_word_t word;
+      if (rx_axis.read_nb(word)) {
+        idle = 0;
+        if (beats == 0) first_cycle = cycle;
+        last_cycle = cycle;
+        beats++;
+        const keep_t keep = word.last ? keep_t(word.keep) : full_keep;
+        bytes += count_keep(keep);
+
+        bool accepted = frame_accepted, valid = frame_valid, length_error = frame_length_error;
+        unsigned sequence = frame_sequence, source = frame_source;
+        if (beat_in_frame == 0) {
+          const ap_uint<48> dst = get_mac(word.data, 0);
+          accepted = (dst == local_mac || dst == group_mac || dst == broadcast_mac) &&
+                     get_ethertype(word.data) == ap_uint<16>(ethertype);
+          sequence = get_lane(word.data, HDR_SEQUENCE);
+          source = get_lane(word.data, HDR_SOURCE);
+          valid = accepted && get_lane(word.data, HDR_MAGIC) == MAGIC &&
+                  get_lane(word.data, HDR_SIZE) == packet_size && source < MAX_SOURCES &&
+                  keep.bit(PAYLOAD_OFFSET - 1);
+          length_error = false;
+        }
+        if (accepted) {
+          const data_t expected = pattern_beat(pattern_seed, sequence, beat_in_frame);
+          const data_t mask = byte_mask(keep) & (beat_in_frame == 0 ? first_beat_mask : ~data_t(0));
+          if (valid && ((word.data ^ expected) & mask) != 0) payload_errors++;
+          if (captured < capture_limit) {
+            capture[captured] = word.data;
+            captured++;
+          }
+          if (word.last ? (beat_in_frame + 1 != beats_per_frame || keep != last_keep)
+                        : (beat_in_frame + 1 >= beats_per_frame))
+            length_error = true;
+        }
+        if (word.last) {
+          if (accepted) {
+            frames++;
+          } else {
+            foreign++;
+          }
+          end.fire = accepted;
+          end.valid = valid;
+          end.length_error = length_error;
+          end.sequence = sequence;
+          end.source = source;
+          end.expected = acc.next_sequence[source & (MAX_SOURCES - 1)];
+          beat_in_frame = 0;
+        } else {
+          beat_in_frame++;
+        }
+        frame_accepted = accepted;
+        frame_valid = valid;
+        frame_length_error = length_error;
+        frame_sequence = sequence;
+        frame_source = source;
+      } else {
+        idle++;
+      }
+      cycle++;
+    }
+  }
+  const bool timed_out = !reached;
+  apply(acc, deferred);
+  deferred = Deferred();
+  account(acc, end, deferred);
+  apply(acc, deferred);
+  if (beat_in_frame != 0) acc.length_errors++;
+
+capture_loop:
+  for (unsigned i = 0; i < captured; i++) {
+#pragma HLS PIPELINE II = 1
+    capture_mem[i] = capture[i];
+  }
+
+  status[RX_FRAMES] = frames;
+  status[RX_BEATS] = beats;
+  status[RX_BYTES_LO] = bytes.range(31, 0);
+  status[RX_BYTES_HI] = bytes.range(63, 32);
+  status[RX_FOREIGN] = foreign;
+  status[RX_HEADER_ERRORS] = acc.header_errors;
+  status[RX_PAYLOAD_ERRORS] = payload_errors;
+  status[RX_LENGTH_ERRORS] = acc.length_errors;
+  status[RX_LOST] = acc.lost;
+  status[RX_REORDERED] = acc.reordered;
+  status[RX_FIRST_LOST] = acc.first_lost;
+  status[RX_FIRST_CYCLE_LO] = first_cycle.range(31, 0);
+  status[RX_FIRST_CYCLE_HI] = first_cycle.range(63, 32);
+  status[RX_LAST_CYCLE_LO] = last_cycle.range(31, 0);
+  status[RX_LAST_CYCLE_HI] = last_cycle.range(63, 32);
+  status[RX_TOTAL_CYCLES_LO] = cycle.range(31, 0);
+  status[RX_TOTAL_CYCLES_HI] = cycle.range(63, 32);
+  status[RX_IDLE_TIMEOUT] = timed_out ? 1u : 0u;
+  status[RX_SOURCES] = acc.sources;
+  status[RX_CAPTURED_BEATS] = captured;
+status_loop:
+  for (unsigned i = RX_CAPTURED_BEATS + 1; i < RX_WORDS; i++) {
+#pragma HLS PIPELINE II = 1
+    status[i] = 0;
+  }
+}
+}

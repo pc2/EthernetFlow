@@ -1,0 +1,147 @@
+#pragma once
+
+#include <cstdint>
+#include <iomanip>
+#include <iostream>
+#include <ostream>
+#include <string>
+
+#include <EthernetFlow.hpp>
+#include "protocol.hpp"
+
+using ethernet_flow::Counters;
+using ethernet_flow::LinkStatus;
+
+enum RoleBits : uint32_t { ROLE_SEND = 1, ROLE_RECV = 2 };
+
+// One rank's measurement of one case, gathered to rank zero as plain bytes.
+struct RankRecord {
+  uint32_t rank = 0;
+  uint32_t role = 0;
+  uint32_t size = 0;
+  uint32_t packets = 0;
+  uint32_t iterations = 0;
+  uint32_t expected_frames = 0;
+  uint32_t clock_hz = 0;
+  uint32_t send_timeout = 0;
+  uint32_t recv_timeout = 0;
+  uint32_t stale_frames = 0;
+  uint32_t mac_present = 0;
+  uint32_t tx[ethernet_flow_test::TX_WORDS] = {};
+  uint32_t rx[ethernet_flow_test::RX_WORDS] = {};
+  Counters mac;
+  LinkStatus link;
+  double host_elapsed_s = 0.0;
+
+  static uint64_t pair(const uint32_t *words, unsigned lo) {
+    return uint64_t(words[lo]) | (uint64_t(words[lo + 1]) << 32);
+  }
+  uint32_t frames() const { return packets * iterations; }
+  uint64_t recv_bytes() const { return pair(rx, ethernet_flow_test::RX_BYTES_LO); }
+  uint64_t recv_active_cycles() const {
+    return rx[ethernet_flow_test::RX_BEATS] ? pair(rx, ethernet_flow_test::RX_LAST_CYCLE_LO) - pair(rx, ethernet_flow_test::RX_FIRST_CYCLE_LO) + 1 : 0;
+  }
+  uint64_t send_active_cycles() const {
+    return tx[ethernet_flow_test::TX_BEATS] ? pair(tx, ethernet_flow_test::TX_LAST_CYCLE_LO) - pair(tx, ethernet_flow_test::TX_FIRST_CYCLE_LO) + 1 : 0;
+  }
+  double device_gbps() const {
+    uint64_t cycles = recv_active_cycles();
+    return cycles && clock_hz ? recv_bytes() * 8.0 / (double(cycles) / clock_hz) / 1e9 : 0.0;
+  }
+  double host_gbps() const { return host_elapsed_s > 0.0 ? recv_bytes() * 8.0 / host_elapsed_s / 1e9 : 0.0; }
+  bool ok() const {
+    if (send_timeout || recv_timeout) return false;
+    if ((role & ROLE_SEND) && tx[ethernet_flow_test::TX_FRAMES] != frames()) return false;
+    if (role & ROLE_RECV)
+      return rx[ethernet_flow_test::RX_FRAMES] == expected_frames && rx[ethernet_flow_test::RX_LOST] == 0 && rx[ethernet_flow_test::RX_HEADER_ERRORS] == 0 &&
+             rx[ethernet_flow_test::RX_PAYLOAD_ERRORS] == 0 && rx[ethernet_flow_test::RX_LENGTH_ERRORS] == 0 && rx[ethernet_flow_test::RX_REORDERED] == 0;
+    return true;
+  }
+};
+
+inline std::string role_name(uint32_t role) {
+  switch (role) {
+  case ROLE_SEND: return "send";
+  case ROLE_RECV: return "recv";
+  case ROLE_SEND | ROLE_RECV: return "both";
+  default: return "idle";
+  }
+}
+
+inline void print_csv_header(std::ostream &out) {
+  out << "label,mode,ranks,rank,role,size,packets,iterations,expected_frames,"
+         "sent_frames,sent_beats,send_stall_cycles,send_active_cycles,send_total_cycles,send_timeout,"
+         "recv_frames,recv_beats,recv_bytes,foreign_frames,stale_frames,header_errors,payload_errors,length_errors,"
+         "lost,reordered,first_lost,recv_active_cycles,recv_total_cycles,recv_idle_timeout,recv_timeout,"
+         "recv_sources,clock_hz,host_elapsed_s,host_gbps,device_gbps,ok,"
+         "cmac_tx_packets,cmac_tx_good_packets,cmac_tx_bytes,cmac_tx_good_bytes,cmac_tx_bad_fcs,"
+         "cmac_tx_pause,cmac_tx_user_pause,cmac_tx_frame_error,cmac_rx_packets,cmac_rx_good_packets,"
+         "cmac_rx_bytes,cmac_rx_good_bytes,cmac_rx_small,cmac_rx_large,cmac_rx_undersize,cmac_rx_fragmented,"
+         "cmac_rx_oversize,cmac_rx_toolong,cmac_rx_jabber,cmac_rx_bad_fcs,cmac_rx_stomped_fcs,cmac_rx_bad_code,"
+         "cmac_rx_pause,cmac_rx_user_pause,cmac_rx_dropped,cmac_tx_paused_count,cmac_tx_paused_cycles,"
+         "cmac_pause_requests,cmac_pause_inflight_max,"
+         "link_rx_status,link_rx_aligned,link_rx_misaligned,link_rx_aligned_err,link_rx_hi_ber,"
+         "link_rx_remote_fault,link_rx_local_fault,link_rx_got_signal_os,link_tx_local_fault\n";
+}
+
+inline void print_csv_row(std::ostream &out, const std::string &label, const std::string &mode, int ranks,
+                          const RankRecord &r) {
+  using namespace ethernet_flow_test;
+  out << label << ',' << mode << ',' << ranks << ',' << r.rank << ',' << role_name(r.role) << ',' << r.size << ','
+      << r.packets << ',' << r.iterations << ',' << r.expected_frames << ',' << r.tx[TX_FRAMES] << ','
+      << r.tx[TX_BEATS] << ',' << RankRecord::pair(r.tx, TX_STALL_CYCLES_LO) << ',' << r.send_active_cycles()
+      << ',' << RankRecord::pair(r.tx, TX_TOTAL_CYCLES_LO) << ',' << r.send_timeout << ',' << r.rx[RX_FRAMES]
+      << ',' << r.rx[RX_BEATS] << ',' << r.recv_bytes() << ',' << r.rx[RX_FOREIGN] << ',' << r.stale_frames << ','
+      << r.rx[RX_HEADER_ERRORS]
+      << ',' << r.rx[RX_PAYLOAD_ERRORS] << ',' << r.rx[RX_LENGTH_ERRORS] << ',' << r.rx[RX_LOST] << ','
+      << r.rx[RX_REORDERED] << ',' << r.rx[RX_FIRST_LOST] << ',' << r.recv_active_cycles() << ','
+      << RankRecord::pair(r.rx, RX_TOTAL_CYCLES_LO) << ',' << r.rx[RX_IDLE_TIMEOUT] << ',' << r.recv_timeout << ','
+      << r.rx[RX_SOURCES] << ',' << r.clock_hz << ',' << std::fixed << std::setprecision(6) << r.host_elapsed_s
+      << ',' << std::setprecision(3) << r.host_gbps() << ',' << r.device_gbps() << ',' << (r.ok() ? 1 : 0) << ','
+      << r.mac.tx_packets << ',' << r.mac.tx_good_packets << ',' << r.mac.tx_bytes << ',' << r.mac.tx_good_bytes
+      << ',' << r.mac.tx_bad_fcs << ',' << r.mac.tx_pause_frames << ',' << r.mac.tx_user_pause << ','
+      << r.mac.tx_frame_error << ',' << r.mac.rx_packets << ',' << r.mac.rx_good_packets << ',' << r.mac.rx_bytes
+      << ',' << r.mac.rx_good_bytes << ',' << r.mac.rx_small << ',' << r.mac.rx_large << ',' << r.mac.rx_undersize
+      << ',' << r.mac.rx_fragment << ',' << r.mac.rx_oversize << ',' << r.mac.rx_toolong << ','
+      << r.mac.rx_jabber << ',' << r.mac.rx_bad_fcs << ',' << r.mac.rx_stomped_fcs << ',' << r.mac.rx_bad_code
+      << ',' << r.mac.rx_pause_frames << ',' << r.mac.rx_user_pause << ',' << r.mac.rx_dropped_frames << ','
+      << r.mac.tx_paused_count << ',' << r.mac.tx_paused_cycles << ',' << r.mac.pause_request_count << ','
+      << r.mac.pause_inflight_max << ',' << r.link.rx_status << ','
+      << r.link.rx_aligned << ',' << r.link.rx_misaligned << ',' << r.link.rx_aligned_err << ',' << r.link.rx_hi_ber
+      << ',' << r.link.rx_remote_fault << ',' << r.link.rx_local_fault << ',' << r.link.rx_got_signal_os << ','
+      << r.link.tx_local_fault << '\n';
+}
+
+inline void print_summary(std::ostream &out, const std::string &label, const RankRecord &r) {
+  using namespace ethernet_flow_test;
+  out << "[rank " << r.rank << "] " << label << " size=" << r.size << " packets=" << r.packets
+      << " iterations=" << r.iterations << " role=" << role_name(r.role) << " sent=" << r.tx[TX_FRAMES]
+      << " stalls=" << RankRecord::pair(r.tx, TX_STALL_CYCLES_LO) << " recv=" << r.rx[RX_FRAMES] << "/"
+      << r.expected_frames << " lost=" << r.rx[RX_LOST] << " reordered=" << r.rx[RX_REORDERED]
+      << " header_errors=" << r.rx[RX_HEADER_ERRORS] << " payload_errors=" << r.rx[RX_PAYLOAD_ERRORS]
+      << " length_errors=" << r.rx[RX_LENGTH_ERRORS] << " foreign=" << r.rx[RX_FOREIGN] << " stale=" << r.stale_frames
+      << std::fixed
+      << std::setprecision(3) << " device=" << r.device_gbps() << " Gbit/s host=" << r.host_gbps()
+      << " Gbit/s mac_tx=" << r.mac.tx_good_packets << " mac_rx=" << r.mac.rx_good_packets
+      << " bad_fcs=" << r.mac.rx_bad_fcs << " dropped=" << r.mac.rx_dropped_frames << " pause_rx="
+      << r.mac.rx_pause_frames << " pause_tx=" << r.mac.tx_pause_frames
+      << (r.send_timeout || r.recv_timeout ? " TIMEOUT" : "") << (r.ok() ? " ok" : " FAILED") << std::endl;
+}
+
+struct LinkRecord {
+  uint32_t rank = 0;
+  uint32_t rs_fec = 0;
+  LinkStatus link;
+};
+
+inline void print_link_csv(std::ostream &out, const LinkRecord *records, int count) {
+  out << "rank,rs_fec,rx_status,rx_aligned,rx_misaligned,rx_aligned_err,rx_hi_ber,rx_remote_fault,"
+         "rx_local_fault,rx_got_signal_os,tx_local_fault\n";
+  for (int i = 0; i < count; i++) {
+    const LinkRecord &r = records[i];
+    out << r.rank << ',' << r.rs_fec << ',' << r.link.rx_status << ',' << r.link.rx_aligned << ','
+        << r.link.rx_misaligned << ',' << r.link.rx_aligned_err << ',' << r.link.rx_hi_ber << ','
+        << r.link.rx_remote_fault << ',' << r.link.rx_local_fault << ',' << r.link.rx_got_signal_os << ','
+        << r.link.tx_local_fault << '\n';
+  }
+}

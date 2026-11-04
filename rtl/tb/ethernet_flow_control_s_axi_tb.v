@@ -1,0 +1,265 @@
+/*
+ * Copyright (c) 2026 Gerrit Pape (gerrit.pape@uni-paderborn.de)
+ * SPDX-License-Identifier: MIT
+ */
+`timescale 1ns/1ps
+`default_nettype none
+`include "ethernet_flow_define.v"
+
+// Verifies the register map, the reset values and the AXI-Lite protocol of the control block.
+module ethernet_flow_control_s_axi_tb();
+    localparam real CLK_PERIOD_NS = 3.333;
+    localparam integer TIMEOUT_CYCLES = 8;
+    localparam integer COUNTER_WORDS = 39;
+
+    reg ACLK = 1'b0;
+    reg ARESETn = 1'b0;
+    reg [11:0] AWADDR = 12'b0;
+    reg AWVALID = 1'b0;
+    wire AWREADY;
+    reg [31:0] WDATA = 32'b0;
+    reg [3:0] WSTRB = 4'b0;
+    reg WVALID = 1'b0;
+    wire WREADY;
+    wire [1:0] BRESP;
+    wire BVALID;
+    reg BREADY = 1'b0;
+    reg [11:0] ARADDR = 12'b0;
+    reg ARVALID = 1'b0;
+    wire ARREADY;
+    wire [31:0] RDATA;
+    wire [1:0] RRESP;
+    wire RVALID;
+    reg RREADY = 1'b0;
+    wire core_reset;
+    wire counter_reset;
+    wire [3:0] control;
+    wire [31:0] pause_timing;
+
+    reg [31:0] configuration = 32'h00002a55;
+    reg [31:0] fifo_thresholds = 32'h02000080;
+    reg [31:0] link_status = 32'h00035303;
+    reg [7:0] fifo_status = 8'ha5;
+    reg [COUNTER_WORDS*32-1:0] counters;
+
+    integer cycles;
+    integer i;
+    reg [31:0] held_rdata;
+
+    always #(CLK_PERIOD_NS / 2.0) ACLK = ~ACLK;
+
+    initial begin
+        for (i = 0; i < COUNTER_WORDS; i = i + 1) begin
+            counters[i*32 +: 32] = (i + 1) * 32'h01010101;
+        end
+    end
+
+    ethernet_flow_control_s_axi #(.COUNTER_WORDS(COUNTER_WORDS)) dut (
+        .ACLK(ACLK),
+        .ARESETn(ARESETn),
+        .AWADDR(AWADDR),
+        .AWVALID(AWVALID),
+        .AWREADY(AWREADY),
+        .WDATA(WDATA),
+        .WSTRB(WSTRB),
+        .WVALID(WVALID),
+        .WREADY(WREADY),
+        .BRESP(BRESP),
+        .BVALID(BVALID),
+        .BREADY(BREADY),
+        .ARADDR(ARADDR),
+        .ARVALID(ARVALID),
+        .ARREADY(ARREADY),
+        .RDATA(RDATA),
+        .RRESP(RRESP),
+        .RVALID(RVALID),
+        .RREADY(RREADY),
+        .core_reset(core_reset),
+        .counter_reset(counter_reset),
+        .control(control),
+        .pause_timing(pause_timing),
+        .configuration(configuration),
+        .fifo_thresholds(fifo_thresholds),
+        .link_status(link_status),
+        .fifo_status(fifo_status),
+        .counters(counters)
+    );
+
+    task automatic axi_read;
+        input [11:0] address;
+        input [31:0] expected;
+        input integer backpressure_cycles;
+        begin
+            @(negedge ACLK);
+            ARADDR = address;
+            ARVALID = 1'b1;
+            RREADY = 1'b0;
+
+            cycles = 0;
+            while (!ARREADY && cycles < TIMEOUT_CYCLES) begin
+                @(negedge ACLK);
+                cycles = cycles + 1;
+            end
+            if (!ARREADY)
+                $fatal(1, "ARREADY timeout at 0x%03h", address);
+
+            @(posedge ACLK);
+            #0.001;
+            ARVALID = 1'b0;
+
+            cycles = 0;
+            while (!RVALID && cycles < TIMEOUT_CYCLES) begin
+                @(posedge ACLK);
+                #0.001;
+                cycles = cycles + 1;
+            end
+            if (!RVALID)
+                $fatal(1, "RVALID timeout at 0x%03h", address);
+            if (RRESP !== 2'b00)
+                $fatal(1, "RRESP at 0x%03h was %02b", address, RRESP);
+            if (RDATA !== expected)
+                $fatal(1, "read 0x%03h returned 0x%08h, expected 0x%08h",
+                       address, RDATA, expected);
+
+            held_rdata = RDATA;
+            repeat (backpressure_cycles) begin
+                @(posedge ACLK);
+                #0.001;
+                if (!RVALID || RDATA !== held_rdata)
+                    $fatal(1, "read response changed under backpressure at 0x%03h",
+                           address);
+            end
+
+            @(negedge ACLK);
+            RREADY = 1'b1;
+            @(posedge ACLK);
+            #0.001;
+            @(negedge ACLK);
+            RREADY = 1'b0;
+            ARADDR = 12'b0;
+
+            @(posedge ACLK);
+            #0.001;
+            if (RVALID)
+                $fatal(1, "read response did not retire at 0x%03h", address);
+        end
+    endtask
+
+    task automatic axi_write;
+        input [11:0] address;
+        input [31:0] data;
+        input [3:0] strobe;
+        begin
+            @(negedge ACLK);
+            AWADDR = address;
+            AWVALID = 1'b1;
+            cycles = 0;
+            while (!AWREADY && cycles < TIMEOUT_CYCLES) begin
+                @(negedge ACLK);
+                cycles = cycles + 1;
+            end
+            if (!AWREADY)
+                $fatal(1, "AWREADY timeout at 0x%03h", address);
+            @(posedge ACLK);
+            #0.001;
+            AWVALID = 1'b0;
+
+            @(negedge ACLK);
+            WDATA = data;
+            WSTRB = strobe;
+            WVALID = 1'b1;
+            cycles = 0;
+            while (!WREADY && cycles < TIMEOUT_CYCLES) begin
+                @(negedge ACLK);
+                cycles = cycles + 1;
+            end
+            if (!WREADY)
+                $fatal(1, "WREADY timeout at 0x%03h", address);
+            @(posedge ACLK);
+            #0.001;
+            WVALID = 1'b0;
+
+            cycles = 0;
+            while (!BVALID && cycles < TIMEOUT_CYCLES) begin
+                @(posedge ACLK);
+                #0.001;
+                cycles = cycles + 1;
+            end
+            if (!BVALID)
+                $fatal(1, "BVALID timeout at 0x%03h", address);
+            if (BRESP !== 2'b00)
+                $fatal(1, "BRESP at 0x%03h was %02b", address, BRESP);
+            @(negedge ACLK);
+            BREADY = 1'b1;
+            @(posedge ACLK);
+            #0.001;
+            @(negedge ACLK);
+            BREADY = 1'b0;
+        end
+    endtask
+
+    initial begin
+        repeat (4) @(posedge ACLK);
+        #0.001;
+        if (core_reset !== 1'b0 || counter_reset !== 1'b0)
+            $fatal(1, "reset outputs were not reset");
+        if (control !== {2'b11, 1'b0, `ETHERNET_FLOW_RS_FEC})
+            $fatal(1, "control reset value was %04b", control);
+        if (pause_timing !== {`ETHERNET_FLOW_PAUSE_REFRESH, `ETHERNET_FLOW_PAUSE_QUANTA})
+            $fatal(1, "pause timing reset value was 0x%08h", pause_timing);
+
+        @(negedge ACLK);
+        ARESETn = 1'b1;
+        repeat (2) @(posedge ACLK);
+
+        // EthernetFlow::read_configuration() performs these two reads.
+        axi_read(12'h018, configuration, 3);
+        axi_read(12'h01c, fifo_thresholds, 0);
+        axi_read(12'h020, link_status, 1);
+        axi_read(12'h024, {28'b0, control}, 0);
+        axi_read(12'h028, pause_timing, 0);
+        axi_read(12'h02c, {24'b0, fifo_status}, 0);
+
+        // The counter words follow the monitor order from 0x030 on.
+        axi_read(12'h030, counters[0 +: 32], 0);
+        axi_read(12'h058, counters[10*32 +: 32], 2);
+        axi_read(12'h0c8, counters[38*32 +: 32], 0);
+        axi_read(12'h0cc, 32'b0, 0);
+
+        axi_write(12'h024, 32'h00000002, 4'b0001);
+        if (control !== 4'b0010)
+            $fatal(1, "control write failed, control is %04b", control);
+        axi_read(12'h024, 32'h00000002, 0);
+
+        axi_write(12'h028, 32'h12345678, 4'b1111);
+        if (pause_timing !== 32'h12345678)
+            $fatal(1, "pause timing write failed");
+        axi_write(12'h028, 32'hffffabcd, 4'b0011);
+        if (pause_timing !== 32'h1234abcd)
+            $fatal(1, "pause timing byte strobes failed, value is 0x%08h", pause_timing);
+
+        axi_write(12'h010, 32'h00000001, 4'b0001);
+        if (core_reset !== 1'b1)
+            $fatal(1, "core reset was not set");
+        axi_write(12'h010, 32'h00000000, 4'b0001);
+        if (core_reset !== 1'b0)
+            $fatal(1, "core reset was not cleared");
+
+        axi_write(12'h014, 32'h00000001, 4'b0001);
+        if (counter_reset !== 1'b1)
+            $fatal(1, "counter reset was not set");
+        axi_write(12'h014, 32'h00000000, 4'b0001);
+        if (counter_reset !== 1'b0)
+            $fatal(1, "counter reset was not cleared");
+
+        $display("PASS: EthernetFlow AXI-Lite register map");
+        $finish;
+    end
+
+    initial begin
+        #(CLK_PERIOD_NS * 400.0);
+        $fatal(1, "testbench timeout");
+    end
+endmodule
+
+`default_nettype wire

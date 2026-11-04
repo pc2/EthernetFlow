@@ -1,0 +1,243 @@
+# EthernetFlow: library checks and the validation on FPGAs (Xilinx U280, Vitis/XRT 2.16).
+stages:
+  - check
+  - emu-build
+  - emu-run
+  - hw-build
+  - hw-run
+  - eval
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
+      when: never
+    - if: '$CI_COMMIT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
+
+variables:
+  PC2_ACCOUNT: "pc2-mitarbeiter"
+  PC2_LOCAL_RUNNER_TAG: "noctua2-shell"
+  PC2_SLURM_RUNNER_TAG: "noctua2-slurm"
+  PC2_VITIS_ENV: "env.sh"
+  PC2_VITIS_EXCLUDE_NODES: "n2fpga01,n2fpga02,n2fpga04,n2fpga08,n2fpga09,n2fpga12"
+
+  HPC_CI_PACKAGE_NAME: "ethernet-flow"
+  HPC_CI_PACKAGE_VERSION: "1.0.0"
+  HPC_CI_ON_REMEMBERED_FAILURE: "retry"
+  HPC_CI_STORAGE_DIR: "/scratch/pc2-mitarbeiter/fpga-ci-storage/ethernet-flow"
+
+  GIT_SUBMODULE_STRATEGY: none
+
+default:
+  id_tokens:
+    CI_JOB_JWT:
+      aud: https://git.uni-paderborn.de
+
+include:
+  - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/matrix-step@main
+    inputs:
+      job_name: "check:host"
+      stage: "check"
+      command_files: "ci/check-host.sh"
+      source_paths: >-
+        .gitlab-ci.yml Makefile ethernet_flow.mk boards cmake include hls rtl tcl tools test ci
+      env_file: "$PC2_VITIS_ENV"
+      precheck_runner_tag: "$PC2_LOCAL_RUNNER_TAG"
+      slurm_runner_tag: "$PC2_LOCAL_RUNNER_TAG"
+      failure_policy: "fail"
+      publish_paths: "*.log"
+      extract_paths: "host-build.log kernel-csim.log testbench.log matrix.log"
+      failure_paths: "*.log"
+
+  - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/matrix-step@main
+    inputs:
+      job_name: "emu-build"
+      stage: "emu-build"
+      failure_policy: "fail"
+      command_files: "ci/emu-build.sh"
+      matrix_file: "ci/matrix/emu-build.txt"
+      source_paths: >-
+        Makefile cmake include hls rtl tcl tools test/CMakeLists.txt test/cmake test/hls
+        test/cfg/ethernet_flow_test_sw_emu.cfg test/cfg/ethernet_flow_test_hw_emu.cfg
+      env_file: "$PC2_VITIS_ENV"
+      precheck_runner_tag: "$PC2_LOCAL_RUNNER_TAG"
+      slurm_runner_tag: "$PC2_SLURM_RUNNER_TAG"
+      slurm_parameters: "-A $PC2_ACCOUNT -p normal -t 04:00:00 -n 1 --cpus-per-task=8 --mem=48G"
+      publish_paths: "ethernet_flow_test_*.xclbin emconfig.json ethernet_switch"
+      failure_paths: "*.log"
+
+  - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/matrix-step@main
+    inputs:
+      job_name: "emu-run"
+      stage: "emu-run"
+      failure_policy: "fail"
+      command_files: "ci/emu-run.sh"
+      matrix_file: "ci/matrix/emu-run.txt"
+      source_paths: >-
+        cmake include tools test/CMakeLists.txt test/cmake test/host test/hls
+        test/scripts/run_emu.sh test/scripts/emu_rank.sh
+      env_file: "$PC2_VITIS_ENV"
+      upstream_inputs: "emu-build"
+      precheck_runner_tag: "$PC2_LOCAL_RUNNER_TAG"
+      slurm_runner_tag: "$PC2_SLURM_RUNNER_TAG"
+      slurm_parameters: "-A $PC2_ACCOUNT -p normal -t 02:00:00 -n 1 --cpus-per-task=8 --mem=32G"
+      publish_paths: "emu-host.log results.csv link.csv"
+      extract_paths: "results.csv"
+      failure_paths: "*.log *.csv run/switch.log"
+
+  - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/matrix-step@main
+    inputs:
+      job_name: "hw-build"
+      stage: "hw-build"
+      failure_policy: "fail"
+      command_files: "ci/hw-build.sh"
+      matrix_file: "ci/matrix/hw-build.txt"
+      source_paths: "Makefile boards cmake rtl tcl test/CMakeLists.txt test/cmake test/hls test/cfg/ethernet_flow_test_hw.cfg"
+      env_file: "$PC2_VITIS_ENV"
+      precheck_runner_tag: "$PC2_LOCAL_RUNNER_TAG"
+      slurm_runner_tag: "$PC2_SLURM_RUNNER_TAG"
+      slurm_parameters: >-
+        -A $PC2_ACCOUNT -p normal --qos=fpgasynthesis -t 08:00:00
+        -n 1 --cpus-per-task=32 --mem=64G
+      publish_paths: "ethernet_flow_test_hw.xclbin"
+      extract_paths: "_x_link/**/*timing_summary*.rpt _x_link/**/*utilization_placed.rpt"
+      failure_paths: "*.log *.jou"
+
+  - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/matrix-step@main
+    inputs:
+      job_name: "hw-run"
+      stage: "hw-run"
+      failure_policy: "fail"
+      command_files: "ci/hw-host.sh ci/hw-run.sh"
+      matrix_file: "ci/matrix/hw-run.txt"
+      source_paths: >-
+        cmake include test/CMakeLists.txt test/cmake test/host test/hls
+        test/scripts/rank.sh test/scripts/configure_links.sh tools/topomux ci/slurm-hw-run.sh
+      env_file: "$PC2_VITIS_ENV"
+      upstream_inputs: "hw-build"
+      precheck_runner_tag: "$PC2_LOCAL_RUNNER_TAG"
+      slurm_runner_tag: "$PC2_SLURM_RUNNER_TAG"
+      slurm_parameters: "${CI_PROJECT_DIR}/ci/slurm-hw-run.sh"
+      publish_paths: "*.csv *.log"
+      extract_paths: "*.csv"
+      failure_paths: "*.log *.csv"
+
+  - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/collect@main
+    inputs:
+      base_job_name: ".ethernet-flow-results"
+      index_glob: "hw-run-index.json emu-run-index.json"
+      mode: "extracts"
+      staging_dir: "collected"
+      include_failed: true
+
+.branch_pipeline_only:
+  rules:
+    - if: '$CI_COMMIT_TAG'
+      when: never
+    - when: on_success
+
+.hw_only:
+  rules:
+    - if: '$CI_COMMIT_TAG'
+      when: never
+    - if: '$SKIP_HW == "true"'
+      when: never
+    - if: '$CI_COMMIT_MESSAGE =~ /\[skip hw\]/'
+      when: never
+    - when: on_success
+
+check:host-precheck:
+  extends: .branch_pipeline_only
+  needs: []
+
+check:host:
+  extends: .branch_pipeline_only
+
+emu-build-precheck:
+  extends: .branch_pipeline_only
+  needs: ["check:host"]
+
+emu-build:
+  extends: .branch_pipeline_only
+
+emu-run-precheck:
+  extends: .branch_pipeline_only
+  needs:
+    - job: emu-build-precheck
+      artifacts: true
+    - job: emu-build
+      artifacts: false
+
+emu-run:
+  extends: .branch_pipeline_only
+
+hw-build-precheck:
+  extends: .hw_only
+  needs: ["check:host"]
+
+hw-build:
+  extends: .hw_only
+
+hw-run-precheck:
+  extends: .hw_only
+  needs:
+    - job: "check:host"
+      artifacts: false
+    - job: hw-build-precheck
+      artifacts: true
+    - job: hw-build
+      artifacts: false
+
+hw-run:
+  extends: .hw_only
+  needs:
+    - job: hw-run-precheck
+      artifacts: true
+
+eval:
+  extends: .ethernet-flow-results
+  stage: eval
+  rules:
+    - if: '$CI_COMMIT_TAG'
+      when: never
+    - if: '$SKIP_HW == "true"'
+      when: never
+    - if: '$CI_COMMIT_MESSAGE =~ /\[skip hw\]/'
+      when: never
+    - when: on_success
+  tags: [$PC2_LOCAL_RUNNER_TAG]
+  dependencies:
+    - emu-run-precheck
+    - hw-run-precheck
+  timeout: 2h
+  script:
+    - bash "$CI_PROJECT_DIR/ci/render-analysis.sh"
+    - rm -rf public && cp -r analysis/_book public
+    - test -s public/index.html
+  artifacts:
+    paths:
+      - public
+      - collected/**/*
+    when: on_success
+    expire_in: 1 month
+
+pages:
+  stage: eval
+  rules:
+    - if: '$CI_COMMIT_TAG'
+      when: never
+    - if: '$SKIP_HW == "true"'
+      when: never
+    - if: '$CI_COMMIT_MESSAGE =~ /\[skip hw\]/'
+      when: never
+    - when: on_success
+  needs:
+    - job: eval
+      artifacts: true
+  tags: [$PC2_LOCAL_RUNNER_TAG]
+  script:
+    - test -d public
+  artifacts:
+    paths: [public]
+    expire_in: 1 month

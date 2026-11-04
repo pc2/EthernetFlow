@@ -1,0 +1,63 @@
+# Incast and burst depth
+
+Incast lets every other rank burst at line rate into rank zero, so the receiving switch port is offered more than it can forward.
+The switch absorbs the excess in its buffers until they fill, the absorbed column estimates that buffer from the frames of a case that never arrived as the offered excess minus the missing bytes.
+The depth case sends bursts of growing length from one rank to another and shows the burst that first loses frames.
+Pause frames count the flow control the switch sent to the FPGAs.
+
+```{julia}
+#| output: false
+include("results.jl")
+include("plots.jl")
+result = load_results(ENV["ETHERNET_FLOW_RESULTS_FILE"])
+summary = case_summary(result.results)
+incast = nrow(summary) == 0 ? summary : summary[summary.label .== "incast", :]
+depth = nrow(summary) == 0 ? summary : summary[summary.label .== "depth", :]
+```
+
+## Incast
+
+```{julia}
+nrow(incast) == 0 && println("No incast case was collected.")
+```
+
+```{julia}
+#| fig-alt: "Lost frame share of incast over the frame size per rank count."
+if nrow(incast) > 0
+    plot_loss_over_size(incast)
+end
+```
+
+```{julia}
+if nrow(incast) > 0
+    ordered = sort(incast, [:ranks, :size])
+    rows = select(ordered, :ranks, :size, :packets, :expected, :received, :not_received, :pause,
+                  :device_gbps_min => ByRow(round3) => :device_gbps)
+    rows.not_received_percent = round1.(lost_percent(ordered))
+    rows.absorbed_mb = round1.(absorbed_bytes(ordered) ./ 1e6)
+    table(rows)
+end
+```
+
+## Burst depth
+
+```{julia}
+nrow(depth) == 0 && println("No burst depth case was collected.")
+```
+
+```{julia}
+#| fig-alt: "Lost frame share over the burst depth per frame size."
+if nrow(depth) > 0
+    plot_loss_over_depth(depth)
+end
+```
+
+```{julia}
+if nrow(depth) > 0
+    ordered = sort(depth, [:size, :packets])
+    rows = select(ordered, :ranks, :size, :packets, :iterations, :expected, :received, :not_received, :pause,
+                  :device_gbps_min => ByRow(round3) => :device_gbps)
+    rows.not_received_percent = round1.(lost_percent(ordered))
+    table(rows)
+end
+```

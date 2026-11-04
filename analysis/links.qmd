@@ -1,0 +1,28 @@
+# Links
+
+Every hardware job reads the CMAC link state of each card after the link wait and before any frame is sent.
+A link counts as up once it stays aligned without local or remote fault for half a second.
+The table lists one row per card and job, a nonzero fault or misalignment column marks a card that needed the wait.
+
+```{julia}
+#| output: false
+include("results.jl")
+result = load_results(ENV["ETHERNET_FLOW_RESULTS_FILE"])
+links = result.links
+```
+
+```{julia}
+if nrow(links) == 0
+    println("No link states were collected.")
+else
+    faulty = count(links.rx_aligned .== 0) + count(links.rx_local_fault .!= 0) + count(links.rx_remote_fault .!= 0)
+    println("$(nrow(links)) card states from $(length(unique(links.content_key))) jobs, $faulty with a fault or without alignment.")
+end
+```
+
+```{julia}
+if nrow(links) > 0
+    table(sort(select(links, :test, :ranks, :rank, :rs_fec, :rx_status, :rx_aligned, :rx_misaligned, :rx_hi_ber,
+                      :rx_local_fault, :rx_remote_fault, :tx_local_fault), [:test, :ranks, :rank]))
+end
+```

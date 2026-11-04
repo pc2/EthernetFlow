@@ -1,0 +1,54 @@
+# Overview
+
+The EthernetFlow validation measures the raw Ethernet path of Alveo U280 cards through the PC2 Ethernet switch.
+The EthernetFlow kernel on QSFP0 sends pattern frames with sequence numbers and the receive kernel checks every frame, so each case reports loss, reordering, corruption and the throughput seen on the device.
+Every chapter loads the same CSV extracts collected from the pipeline and answers one question.
+
+[Pipeline {{< env CI_PIPELINE_ID history >}}]({{< env CI_PIPELINE_URL https://git.uni-paderborn.de/pc2/fpga/serial-channels/layer2-microbenchmarks/-/pipelines >}})
+
+```{julia}
+#| output: false
+include("results.jl")
+result = load_results(ENV["ETHERNET_FLOW_RESULTS_FILE"])
+summary = case_summary(result.results)
+mkpath("data")
+CSV.write("data/results.csv", result.results)
+CSV.write("data/cases.csv", summary)
+CSV.write("data/links.csv", result.links)
+CSV.write("data/sources.csv", result.sources)
+```
+
+## Results at a glance
+
+```{julia}
+if nrow(summary) == 0
+    println("No hardware results were collected.")
+else
+    strict = summary[summary.strict, :]
+    jobs = length(unique(result.results.content_key))
+    println("$(nrow(summary)) cases from $jobs jobs, $(count(.!strict.ok)) of $(nrow(strict)) strict cases failed.")
+end
+```
+
+```{julia}
+if nrow(summary) > 0
+    glance = combine(groupby(summary, [:label, :ranks]), nrow => :cases, :not_received => sum => :not_received,
+                     :errors => sum => :errors, :foreign => sum => :foreign, :stale => sum => :stale,
+                     :pause => sum => :pause, :ok => (ok -> count(.!ok)) => :failed)
+    table(sort(glance, [:label, :ranks]))
+end
+```
+
+## Sources
+
+Every indexed combination of the matrix appears once.
+The state tells whether the collect step staged a result, the job column leads to the producing job.
+
+```{julia}
+if nrow(result.sources) > 0
+    table(sort(select(result.sources, :kind, :test, :ranks, :sizes, :packets, :iterations, :strict, :state,
+                      :results, :links, :job_url), [:kind, :test, :ranks]))
+end
+```
+
+[Results CSV](data/results.csv) · [Cases CSV](data/cases.csv) · [Links CSV](data/links.csv) · [Sources CSV](data/sources.csv)

@@ -1,0 +1,386 @@
+#
+# Copyright (c) 2026 Gerrit Pape (gerrit.pape@uni-paderborn.de)
+# SPDX-License-Identifier: MIT
+#
+# EthernetFlow library build.
+# Produces .xo kernels for three execution modes:
+#   hw      : real CMAC with GT transceivers
+#   hw_emu  : RTL with a DPI-C MAC stub using named pipes
+#   sw_emu  : HLS pipe kernel replacing the MAC
+# and the software switch that connects emulated ports.
+#
+# Supports out-of-tree builds via BUILD_DIR override.
+#
+
+# Library source root (absolute path to this Makefile's directory)
+ETHERNET_FLOW_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+BUILD_DIR         ?= $(ETHERNET_FLOW_DIR)/build
+
+.PHONY: all ethernet_hw ethernet_hw_emu ethernet_sw_emu ethernet_switch clean
+
+all: ethernet_hw ethernet_hw_emu ethernet_sw_emu ethernet_switch
+
+# CMAC IP Core Version
+CMAC_VERSION ?= 3.1
+
+# The board file holds the part, the platform, the MAC sites, the GT quads and the clocks.
+BOARD ?= u280
+include $(ETHERNET_FLOW_DIR)/boards/$(BOARD)/board.mk
+
+# Short frames: 0 unchanged, 1 padded to 60 bytes, 2 padded to 64 bytes.
+PADDING_MODE ?= 1
+ifeq ($(filter $(PADDING_MODE),0 1 2),)
+  $(error PADDING_MODE must be 0, 1 or 2)
+endif
+
+# RS-FEC state at reset.
+RS_FEC ?= 1
+ifeq ($(filter $(RS_FEC),0 1),)
+  $(error RS_FEC must be 0 or 1)
+endif
+
+# A sent pause frame asks for PAUSE_QUANTA times 512 bit times and is repeated after PAUSE_REFRESH quanta.
+PAUSE_QUANTA  ?= 65535
+PAUSE_REFRESH ?= 32767
+
+# Stream width in bytes and FIFO sizes in bytes.
+STREAM_WIDTH := 64
+
+RX_FIFO_SIZE ?= 65536
+RX_FIFO_DEPTH := $(shell echo $$(( $(RX_FIFO_SIZE) / $(STREAM_WIDTH) )))
+RX_FIFO_DEPTH_LOG2 := $(shell n=$(RX_FIFO_DEPTH); l=0; while [ $$n -gt 1 ]; do n=$$((n / 2)); l=$$((l + 1)); done; echo $$l)
+RX_FIFO_PROG_FULL ?= $(shell echo $$(( $(RX_FIFO_DEPTH) / 2 )))
+RX_FIFO_PROG_EMPTY ?= $(shell echo $$(( $(RX_FIFO_DEPTH) / 8 )))
+
+TX_FIFO_SIZE ?= 32768
+TX_FIFO_DEPTH := $(shell echo $$(( $(TX_FIFO_SIZE) / $(STREAM_WIDTH) )))
+TX_FIFO_DEPTH_LOG2 := $(shell n=$(TX_FIFO_DEPTH); l=0; while [ $$n -gt 1 ]; do n=$$((n / 2)); l=$$((l + 1)); done; echo $$l)
+
+# ---------------------------------------------------------------------------
+# IP creation
+#   The create_*_ip.tcl scripts write to ./ip_creation/ relative to CWD,
+#   so we cd into $(BUILD_DIR) before invoking vivado.
+# ---------------------------------------------------------------------------
+
+$(BUILD_DIR):
+	mkdir -p $@
+
+$(BUILD_DIR)/ip_creation/cmac_usplus_0/cmac_usplus_0.xci: $(ETHERNET_FLOW_DIR)/tcl/create_cmac_ip.tcl | $(BUILD_DIR)
+	mkdir -p $(BUILD_DIR)/ip_creation
+	rm -rf $(BUILD_DIR)/ip_creation/cmac_usplus_0
+	cd $(BUILD_DIR) && vivado -mode batch -source $< -tclargs $(PART) 0 $(CMAC_CORE_0) $(GT_GROUP_0) $(GT_REF_CLK) $(INIT_CLK) $(CMAC_VERSION)
+
+$(BUILD_DIR)/ip_creation/cmac_usplus_1/cmac_usplus_1.xci: $(ETHERNET_FLOW_DIR)/tcl/create_cmac_ip.tcl | $(BUILD_DIR)
+	mkdir -p $(BUILD_DIR)/ip_creation
+	rm -rf $(BUILD_DIR)/ip_creation/cmac_usplus_1
+	cd $(BUILD_DIR) && vivado -mode batch -source $< -tclargs $(PART) 1 $(CMAC_CORE_1) $(GT_GROUP_1) $(GT_REF_CLK) $(INIT_CLK) $(CMAC_VERSION)
+
+# ---------------------------------------------------------------------------
+# Verilog templating and define generation
+# ---------------------------------------------------------------------------
+
+$(BUILD_DIR)/rtl/ethernet_flow_0.v: $(ETHERNET_FLOW_DIR)/rtl/ethernet_flow.v.template.v
+	mkdir -p $(BUILD_DIR)/rtl
+	cp $< $@
+	sed -i 's/@@@instance@@@/0/g' $@
+
+$(BUILD_DIR)/rtl/ethernet_flow_1.v: $(ETHERNET_FLOW_DIR)/rtl/ethernet_flow.v.template.v
+	mkdir -p $(BUILD_DIR)/rtl
+	cp $< $@
+	sed -i 's/@@@instance@@@/1/g' $@
+
+$(BUILD_DIR)/rtl/hw_emu/ethernet_flow_0.v: $(ETHERNET_FLOW_DIR)/rtl/ethernet_flow.v.template.v
+	mkdir -p $(BUILD_DIR)/rtl/hw_emu
+	cp $< $@
+	sed -i 's/@@@instance@@@/0/g' $@
+
+$(BUILD_DIR)/rtl/hw_emu/ethernet_flow_1.v: $(ETHERNET_FLOW_DIR)/rtl/ethernet_flow.v.template.v
+	mkdir -p $(BUILD_DIR)/rtl/hw_emu
+	cp $< $@
+	sed -i 's/@@@instance@@@/1/g' $@
+
+# The define file follows the variables on the command line, not only the Makefile.
+SETTINGS := $(PADDING_MODE):$(RX_FIFO_DEPTH):$(RX_FIFO_PROG_FULL):$(RX_FIFO_PROG_EMPTY):$(TX_FIFO_DEPTH):$(RS_FEC):$(PAUSE_QUANTA):$(PAUSE_REFRESH)
+SETTINGS_FILE := $(BUILD_DIR)/rtl/.settings
+
+.PHONY: FORCE
+FORCE:
+
+$(SETTINGS_FILE): FORCE
+	mkdir -p $(BUILD_DIR)/rtl
+	printf '%s\n' '$(SETTINGS)' > $@.tmp
+	if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm -f $@.tmp; fi
+
+# VPL compiles linked RTL kernels in a shared Verilog macro scope. Clear every
+# setting first so another packaged kernel cannot select our layout.
+$(BUILD_DIR)/rtl/ethernet_flow_define.v: $(ETHERNET_FLOW_DIR)/Makefile $(SETTINGS_FILE)
+	mkdir -p $(BUILD_DIR)/rtl
+	printf '%s\n' \
+		"\`undef ETHERNET_FLOW_HW_EMU" \
+		"\`undef ETHERNET_FLOW_PADDING_MODE" \
+		"\`undef ETHERNET_FLOW_RX_FIFO_DEPTH" \
+		"\`undef ETHERNET_FLOW_RX_FIFO_DEPTH_LOG2" \
+		"\`undef ETHERNET_FLOW_RX_FIFO_PROG_FULL" \
+		"\`undef ETHERNET_FLOW_RX_FIFO_PROG_EMPTY" \
+		"\`undef ETHERNET_FLOW_TX_FIFO_DEPTH" \
+		"\`undef ETHERNET_FLOW_TX_FIFO_DEPTH_LOG2" \
+		"\`undef ETHERNET_FLOW_RS_FEC" \
+		"\`undef ETHERNET_FLOW_PAUSE_QUANTA" \
+		"\`undef ETHERNET_FLOW_PAUSE_REFRESH" \
+		"\`define ETHERNET_FLOW_PADDING_MODE $(PADDING_MODE)" \
+		"\`define ETHERNET_FLOW_RX_FIFO_DEPTH $(RX_FIFO_DEPTH)" \
+		"\`define ETHERNET_FLOW_RX_FIFO_DEPTH_LOG2 $(RX_FIFO_DEPTH_LOG2)" \
+		"\`define ETHERNET_FLOW_RX_FIFO_PROG_FULL $(RX_FIFO_PROG_FULL)" \
+		"\`define ETHERNET_FLOW_RX_FIFO_PROG_EMPTY $(RX_FIFO_PROG_EMPTY)" \
+		"\`define ETHERNET_FLOW_TX_FIFO_DEPTH $(TX_FIFO_DEPTH)" \
+		"\`define ETHERNET_FLOW_TX_FIFO_DEPTH_LOG2 $(TX_FIFO_DEPTH_LOG2)" \
+		"\`define ETHERNET_FLOW_RS_FEC 1'b$(RS_FEC)" \
+		"\`define ETHERNET_FLOW_PAUSE_QUANTA 16'd$(PAUSE_QUANTA)" \
+		"\`define ETHERNET_FLOW_PAUSE_REFRESH 16'd$(PAUSE_REFRESH)" > $@
+
+$(BUILD_DIR)/rtl/hw/ethernet_flow_define.v: $(BUILD_DIR)/rtl/ethernet_flow_define.v
+	mkdir -p $(BUILD_DIR)/rtl/hw
+	cp $< $@
+
+$(BUILD_DIR)/rtl/hw_emu/ethernet_flow_define.v: $(BUILD_DIR)/rtl/ethernet_flow_define.v
+	mkdir -p $(BUILD_DIR)/rtl/hw_emu
+	cp $< $@
+	echo "\`define ETHERNET_FLOW_HW_EMU" >> $@
+
+# ---------------------------------------------------------------------------
+# RTL source lists (for dependency tracking)
+# ---------------------------------------------------------------------------
+
+RTL_STATIC := $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_control_s_axi.v \
+              $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_configuration.v \
+              $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_io.v \
+              $(ETHERNET_FLOW_DIR)/rtl/mac/cmac_usplus/ethernet_flow_link.v \
+              $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_monitor.v \
+              $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_padding.v \
+              $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_pause.v \
+              $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_sync_bus.v
+
+RTL_HW_SRC_0 := $(RTL_STATIC) \
+                $(ETHERNET_FLOW_DIR)/rtl/mac/cmac_usplus/ethernet_flow_reset.v \
+                $(BUILD_DIR)/rtl/ethernet_flow_0.v \
+                $(BUILD_DIR)/rtl/hw/ethernet_flow_define.v \
+                $(BUILD_DIR)/ip_creation/cmac_usplus_0/cmac_usplus_0.xci \
+                $(ETHERNET_FLOW_DIR)/boards/$(BOARD)/cmac_usplus_0.xdc
+
+RTL_HW_SRC_1 := $(RTL_STATIC) \
+                $(ETHERNET_FLOW_DIR)/rtl/mac/cmac_usplus/ethernet_flow_reset.v \
+                $(BUILD_DIR)/rtl/ethernet_flow_1.v \
+                $(BUILD_DIR)/rtl/hw/ethernet_flow_define.v \
+                $(BUILD_DIR)/ip_creation/cmac_usplus_1/cmac_usplus_1.xci \
+                $(ETHERNET_FLOW_DIR)/boards/$(BOARD)/cmac_usplus_1.xdc
+
+RTL_HW_EMU_SRC_0 := $(RTL_STATIC) \
+                    $(ETHERNET_FLOW_DIR)/rtl/mac/stub/ethernet_flow_cmac_stub.sv \
+                    $(BUILD_DIR)/rtl/hw_emu/ethernet_flow_0.v \
+                    $(BUILD_DIR)/rtl/hw_emu/ethernet_flow_define.v
+
+RTL_HW_EMU_SRC_1 := $(RTL_STATIC) \
+                    $(ETHERNET_FLOW_DIR)/rtl/mac/stub/ethernet_flow_cmac_stub.sv \
+                    $(BUILD_DIR)/rtl/hw_emu/ethernet_flow_1.v \
+                    $(BUILD_DIR)/rtl/hw_emu/ethernet_flow_define.v
+
+# ---------------------------------------------------------------------------
+# Kernel packaging (hw)
+# ---------------------------------------------------------------------------
+
+ethernet_hw: $(BUILD_DIR)/ethernet_flow_hw_0.xo $(BUILD_DIR)/ethernet_flow_hw_1.xo
+
+$(BUILD_DIR)/ethernet_flow_hw_0.xo: $(RTL_HW_SRC_0) $(ETHERNET_FLOW_DIR)/tcl/pack_kernel.tcl
+	rm -rf $(BUILD_DIR)/ethernet_flow_hw_0_project
+	mkdir -p $(BUILD_DIR)/ethernet_flow_hw_0_project
+	cd $(BUILD_DIR)/ethernet_flow_hw_0_project && vivado -mode batch \
+		-source $(ETHERNET_FLOW_DIR)/tcl/pack_kernel.tcl \
+		-tclargs hw $(PART) 0 $(ETHERNET_FLOW_DIR) $(BUILD_DIR) $(BOARD)
+
+$(BUILD_DIR)/ethernet_flow_hw_1.xo: $(RTL_HW_SRC_1) $(ETHERNET_FLOW_DIR)/tcl/pack_kernel.tcl
+	rm -rf $(BUILD_DIR)/ethernet_flow_hw_1_project
+	mkdir -p $(BUILD_DIR)/ethernet_flow_hw_1_project
+	cd $(BUILD_DIR)/ethernet_flow_hw_1_project && vivado -mode batch \
+		-source $(ETHERNET_FLOW_DIR)/tcl/pack_kernel.tcl \
+		-tclargs hw $(PART) 1 $(ETHERNET_FLOW_DIR) $(BUILD_DIR) $(BOARD)
+
+# ---------------------------------------------------------------------------
+# Kernel packaging (hw_emu)
+# ---------------------------------------------------------------------------
+
+ethernet_hw_emu: $(BUILD_DIR)/ethernet_flow_hw_emu_0.xo $(BUILD_DIR)/ethernet_flow_hw_emu_1.xo
+
+$(BUILD_DIR)/ethernet_flow_hw_emu_0.xo: $(RTL_HW_EMU_SRC_0) $(ETHERNET_FLOW_DIR)/tcl/pack_kernel.tcl
+	rm -rf $(BUILD_DIR)/ethernet_flow_hw_emu_0_project
+	mkdir -p $(BUILD_DIR)/ethernet_flow_hw_emu_0_project
+	cd $(BUILD_DIR)/ethernet_flow_hw_emu_0_project && vivado -mode batch \
+		-source $(ETHERNET_FLOW_DIR)/tcl/pack_kernel.tcl \
+		-tclargs hw_emu $(PART) 0 $(ETHERNET_FLOW_DIR) $(BUILD_DIR) $(BOARD)
+
+$(BUILD_DIR)/ethernet_flow_hw_emu_1.xo: $(RTL_HW_EMU_SRC_1) $(ETHERNET_FLOW_DIR)/tcl/pack_kernel.tcl
+	rm -rf $(BUILD_DIR)/ethernet_flow_hw_emu_1_project
+	mkdir -p $(BUILD_DIR)/ethernet_flow_hw_emu_1_project
+	cd $(BUILD_DIR)/ethernet_flow_hw_emu_1_project && vivado -mode batch \
+		-source $(ETHERNET_FLOW_DIR)/tcl/pack_kernel.tcl \
+		-tclargs hw_emu $(PART) 1 $(ETHERNET_FLOW_DIR) $(BUILD_DIR) $(BOARD)
+
+# ---------------------------------------------------------------------------
+# HLS kernel packaging (sw_emu)
+# ---------------------------------------------------------------------------
+
+ethernet_sw_emu: $(BUILD_DIR)/ethernet_flow_sw_emu.xo
+
+SW_EMU_LAYOUT_FILE := $(BUILD_DIR)/.ethernet_flow_sw_emu_layout
+
+$(SW_EMU_LAYOUT_FILE): FORCE | $(BUILD_DIR)
+	printf '%s:%s:%s\n' '$(PLATFORM)' '$(PADDING_MODE)' '$(RS_FEC)' > $@.tmp
+	if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm -f $@.tmp; fi
+
+$(BUILD_DIR)/ethernet_flow_sw_emu.xo: $(ETHERNET_FLOW_DIR)/hls/ethernet_flow_sw_emu.cpp $(ETHERNET_FLOW_DIR)/include/ethernet_flow_pipe.h $(SW_EMU_LAYOUT_FILE) | $(BUILD_DIR)
+	v++ --compile --platform $(PLATFORM) --target sw_emu --save-temps --debug \
+	    -DPADDING_MODE=$(PADDING_MODE) -DRS_FEC=$(RS_FEC) -I$(ETHERNET_FLOW_DIR)/include \
+	    --temp_dir $(BUILD_DIR)/_x_ethernet_flow_sw_emu \
+	    --kernel ethernet_flow_sw_emu --output $@ $<
+
+# ---------------------------------------------------------------------------
+# Software switch for the emulated ports
+# ---------------------------------------------------------------------------
+
+ethernet_switch: $(BUILD_DIR)/ethernet_switch
+
+$(BUILD_DIR)/ethernet_switch: $(ETHERNET_FLOW_DIR)/tools/ethernet_switch/switch.c $(ETHERNET_FLOW_DIR)/include/ethernet_flow_pipe.h | $(BUILD_DIR)
+	$(CC) -std=c11 -O2 -Wall -Wextra -Wpedantic -I$(ETHERNET_FLOW_DIR)/include -o $@ $<
+
+# ---------------------------------------------------------------------------
+# Verilog testbenches (run from CWD, use xsim.dir locally)
+# ---------------------------------------------------------------------------
+
+XPM_CDC := $(XILINX_VIVADO)/data/ip/xpm/xpm_cdc/hdl/xpm_cdc.sv
+GLBL := $(XILINX_VIVADO)/data/verilog/src/glbl.v
+
+.PHONY: control_s_axi_tb run_control_s_axi_tb run_control_s_axi_tb_gui
+
+xsim.dir/work/ethernet_flow_control_s_axi.sdb: $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_control_s_axi.v $(BUILD_DIR)/rtl/ethernet_flow_define.v
+	xvlog $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_control_s_axi.v -i $(BUILD_DIR)/rtl
+
+xsim.dir/work/ethernet_flow_control_s_axi_tb.sdb: $(ETHERNET_FLOW_DIR)/rtl/tb/ethernet_flow_control_s_axi_tb.v $(BUILD_DIR)/rtl/ethernet_flow_define.v
+	xvlog $< -i $(BUILD_DIR)/rtl
+
+xsim.dir/control_s_axi_tb/xsimk: xsim.dir/work/ethernet_flow_control_s_axi.sdb xsim.dir/work/ethernet_flow_control_s_axi_tb.sdb
+	xelab -mt 4 -timescale 1ns/1ps -debug typical ethernet_flow_control_s_axi_tb -s control_s_axi_tb
+
+control_s_axi_tb: xsim.dir/control_s_axi_tb/xsimk
+
+run_control_s_axi_tb: control_s_axi_tb
+	xsim --tclbatch $(ETHERNET_FLOW_DIR)/tcl/run_control_s_axi_tb.tcl control_s_axi_tb --wdb control_s_axi_tb.wdb
+
+run_control_s_axi_tb_gui: control_s_axi_tb
+	xsim --gui control_s_axi_tb
+
+.PHONY: padding_tb run_padding_tb run_padding_tb_gui
+
+xsim.dir/work/ethernet_flow_padding.sdb: $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_padding.v
+	xvlog $<
+
+xsim.dir/work/ethernet_flow_padding_tb.sdb: $(ETHERNET_FLOW_DIR)/rtl/tb/ethernet_flow_padding_tb.v
+	xvlog $<
+
+xsim.dir/padding_tb/xsimk: xsim.dir/work/ethernet_flow_padding.sdb xsim.dir/work/ethernet_flow_padding_tb.sdb
+	xelab -mt 4 -timescale 1ns/1ps -debug typical ethernet_flow_padding_tb -s padding_tb
+
+padding_tb: xsim.dir/padding_tb/xsimk
+
+run_padding_tb: padding_tb
+	xsim --tclbatch $(ETHERNET_FLOW_DIR)/tcl/run_padding_tb.tcl padding_tb --wdb padding_tb.wdb
+
+run_padding_tb_gui: padding_tb
+	xsim --gui padding_tb
+
+.PHONY: pause_tb run_pause_tb run_pause_tb_gui
+
+xsim.dir/work/ethernet_flow_pause.sdb: $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_pause.v
+	xvlog $<
+
+xsim.dir/work/ethernet_flow_pause_tb.sdb: $(ETHERNET_FLOW_DIR)/rtl/tb/ethernet_flow_pause_tb.v
+	xvlog $<
+
+xsim.dir/pause_tb/xsimk: xsim.dir/work/ethernet_flow_pause.sdb xsim.dir/work/ethernet_flow_pause_tb.sdb
+	xelab -mt 4 -timescale 1ns/1ps -debug typical ethernet_flow_pause_tb -s pause_tb
+
+pause_tb: xsim.dir/pause_tb/xsimk
+
+run_pause_tb: pause_tb
+	xsim --tclbatch $(ETHERNET_FLOW_DIR)/tcl/run_pause_tb.tcl pause_tb --wdb pause_tb.wdb
+
+run_pause_tb_gui: pause_tb
+	xsim --gui pause_tb
+
+.PHONY: link_tb run_link_tb run_link_tb_gui
+
+xsim.dir/work/xpm_cdc_single.sdb: $(XPM_CDC)
+	xvlog -sv $<
+
+xsim.dir/work/glbl.sdb: $(GLBL)
+	xvlog $<
+
+xsim.dir/work/ethernet_flow_link.sdb: $(ETHERNET_FLOW_DIR)/rtl/mac/cmac_usplus/ethernet_flow_link.v
+	xvlog $<
+
+xsim.dir/work/ethernet_flow_link_tb.sdb: $(ETHERNET_FLOW_DIR)/rtl/tb/ethernet_flow_link_tb.v
+	xvlog $<
+
+xsim.dir/link_tb/xsimk: xsim.dir/work/xpm_cdc_single.sdb xsim.dir/work/glbl.sdb xsim.dir/work/ethernet_flow_link.sdb xsim.dir/work/ethernet_flow_link_tb.sdb
+	xelab -mt 4 -timescale 1ns/1ps -debug typical ethernet_flow_link_tb glbl -s link_tb
+
+link_tb: xsim.dir/link_tb/xsimk
+
+run_link_tb: link_tb
+	xsim --tclbatch $(ETHERNET_FLOW_DIR)/tcl/run_link_tb.tcl link_tb --wdb link_tb.wdb
+
+run_link_tb_gui: link_tb
+	xsim --gui link_tb
+
+# The hw_emu kernel top with the DPI-C MAC stub, the pipes are prepared as a loopback.
+.PHONY: hw_emu_tb run_hw_emu_tb run_hw_emu_tb_gui
+
+XPM_FIFO := $(XILINX_VIVADO)/data/ip/xpm/xpm_fifo/hdl/xpm_fifo.sv
+XPM_MEMORY := $(XILINX_VIVADO)/data/ip/xpm/xpm_memory/hdl/xpm_memory.sv
+HW_EMU_TB_PIPE_DIR := $(BUILD_DIR)/hw_emu_tb
+
+xsim.dir/work/xpm_memory_base.sdb: $(XPM_MEMORY)
+	xvlog -sv $<
+
+xsim.dir/work/xpm_fifo_axis.sdb: $(XPM_FIFO)
+	xvlog -sv $<
+
+xsim.dir/work/ethernet_flow_0.sdb: $(RTL_HW_EMU_SRC_0)
+	xvlog $(filter %.v,$(filter-out %_define.v,$(RTL_HW_EMU_SRC_0))) -i $(BUILD_DIR)/rtl/hw_emu
+	xvlog -sv $(filter %.sv,$(RTL_HW_EMU_SRC_0)) -i $(BUILD_DIR)/rtl/hw_emu
+
+xsim.dir/work/ethernet_flow_hw_emu_tb.sdb: $(ETHERNET_FLOW_DIR)/rtl/tb/ethernet_flow_hw_emu_tb.sv $(BUILD_DIR)/rtl/hw_emu/ethernet_flow_define.v
+	xvlog -sv $< -i $(BUILD_DIR)/rtl/hw_emu
+
+xsim.dir/work/xsc/dpi.so: $(ETHERNET_FLOW_DIR)/rtl/mac/stub/ethernet_flow_dpi.c $(ETHERNET_FLOW_DIR)/include/ethernet_flow_pipe.h
+	xsc $<
+
+xsim.dir/hw_emu_tb/xsimk: xsim.dir/work/xpm_cdc_single.sdb xsim.dir/work/xpm_memory_base.sdb xsim.dir/work/xpm_fifo_axis.sdb xsim.dir/work/glbl.sdb xsim.dir/work/ethernet_flow_0.sdb xsim.dir/work/ethernet_flow_hw_emu_tb.sdb xsim.dir/work/xsc/dpi.so
+	xelab -mt 4 -timescale 1ns/1ps -debug typical -sv_lib dpi ethernet_flow_hw_emu_tb glbl -s hw_emu_tb
+
+hw_emu_tb: xsim.dir/hw_emu_tb/xsimk
+
+run_hw_emu_tb: hw_emu_tb
+	rm -rf $(HW_EMU_TB_PIPE_DIR)
+	$(ETHERNET_FLOW_DIR)/tools/topomux loopback 1 --links-per-fpga 1 --backend emulation --base-dir $(HW_EMU_TB_PIPE_DIR) | bash -e
+	ETHERNET_FLOW_PIPE_DIR=$(HW_EMU_TB_PIPE_DIR) ETHERNET_FLOW_RANK=0 xsim --tclbatch $(ETHERNET_FLOW_DIR)/tcl/run_hw_emu_tb.tcl hw_emu_tb --wdb hw_emu_tb.wdb
+
+run_hw_emu_tb_gui: hw_emu_tb
+	rm -rf $(HW_EMU_TB_PIPE_DIR)
+	$(ETHERNET_FLOW_DIR)/tools/topomux loopback 1 --links-per-fpga 1 --backend emulation --base-dir $(HW_EMU_TB_PIPE_DIR) | bash -e
+	ETHERNET_FLOW_PIPE_DIR=$(HW_EMU_TB_PIPE_DIR) ETHERNET_FLOW_RANK=0 xsim --gui hw_emu_tb
+
+# ---------------------------------------------------------------------------
+# Clean
+# ---------------------------------------------------------------------------
+
+clean:
+	rm -rf $(BUILD_DIR) xsim.dir *.wdb *.log *.jou *.pb *.str

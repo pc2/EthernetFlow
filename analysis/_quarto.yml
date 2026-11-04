@@ -1,0 +1,30 @@
+project:
+  type: book
+  output-dir: _book
+  resources:
+    - data/
+
+book:
+  title: Layer 2 microbenchmarks
+  chapters:
+    - index.qmd
+    - links.qmd
+    - sizes.qmd
+    - patterns.qmd
+    - incast.qmd
+    - soak.qmd
+
+engines: [julia]
+
+format:
+  html:
+    theme: cosmo
+    toc: true
+    fig-format: svg
+
+execute:
+  echo: false
+  warning: false
+  error: false
+  cache: false
+  daemon: false

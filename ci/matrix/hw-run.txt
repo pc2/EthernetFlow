@@ -1,0 +1,73 @@
+# Lists inside one value use plus signs, commas separate matrix combinations.
+
+# Link state of every card on one node.
+TEST=check_link
+RUN_RANKS=3
+SIZES=64
+PKTS=1
+ITERATIONS=1
+STRICT=1
+
+# Baseline cases that must stay lossless.
+TEST=unicast,bidir
+RUN_RANKS=2
+SIZES=1500
+PKTS=1000
+ITERATIONS=10
+STRICT=1
+
+# Link state of a point to point optical link between two cards.
+TEST=check_direct
+RUN_RANKS=2
+SIZES=64
+PKTS=1
+ITERATIONS=1
+STRICT=1
+
+# Point to point optical link without the switch.
+TEST=direct
+RUN_RANKS=2
+SIZES=64+1500+9000
+PKTS=1000
+ITERATIONS=10
+STRICT=1
+
+# Every rank sends to its neighbour around the switch.
+TEST=bidir
+RUN_RANKS=3,6,9
+SIZES=64+1500+9000
+PKTS=10000
+ITERATIONS=1
+STRICT=0
+
+# Frame size limit of the CMAC and the switch.
+TEST=sizes
+RUN_RANKS=2
+SIZES=64+65+127+128+255+256+511+512+1023+1024+1500+1518+2047+2048+4095+4096+8191+8192+9000+9216+9600
+PKTS=1000
+ITERATIONS=1
+STRICT=0
+
+# Burst depth into one receiver.
+TEST=depth
+RUN_RANKS=2
+SIZES=64+1500+9000
+PKTS=1+10+100+1000+10000+100000+1000000
+ITERATIONS=1
+STRICT=0
+
+# Many senders into one port and one sender into many ports.
+TEST=incast,multicast
+RUN_RANKS=3,5,9
+SIZES=64+1500+9000
+PKTS=10000
+ITERATIONS=1
+STRICT=0
+
+# Sustained bidirectional traffic for about two minutes.
+TEST=soak
+RUN_RANKS=2
+SIZES=1500
+PKTS=1000000
+ITERATIONS=1000
+STRICT=0
