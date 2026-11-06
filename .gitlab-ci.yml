@@ -147,6 +147,17 @@ include:
       when: never
     - when: on_success
 
+# The hardware runs and the evaluation of their results, SKIP_HW_RUN keeps the image build.
+.hw_run_only:
+  rules:
+    - if: '$CI_COMMIT_TAG'
+      when: never
+    - if: '$SKIP_HW == "true" || $SKIP_HW_RUN == "true"'
+      when: never
+    - if: '$CI_COMMIT_MESSAGE =~ /\[skip hw\]/ || $CI_COMMIT_MESSAGE =~ /\[skip hw-run\]/'
+      when: never
+    - when: on_success
+
 check:host-precheck:
   extends: .branch_pipeline_only
   needs: []
@@ -180,7 +191,7 @@ hw-build:
   extends: .hw_only
 
 hw-run-precheck:
-  extends: .hw_only
+  extends: .hw_run_only
   needs:
     - job: "check:host"
       artifacts: false
@@ -190,22 +201,14 @@ hw-run-precheck:
       artifacts: false
 
 hw-run:
-  extends: .hw_only
+  extends: .hw_run_only
   needs:
     - job: hw-run-precheck
       artifacts: true
 
 eval:
-  extends: .ethernet-flow-results
+  extends: [.ethernet-flow-results, .hw_run_only]
   stage: eval
-  rules:
-    - if: '$CI_COMMIT_TAG'
-      when: never
-    - if: '$SKIP_HW == "true"'
-      when: never
-    - if: '$CI_COMMIT_MESSAGE =~ /\[skip hw\]/'
-      when: never
-    - when: on_success
   tags: [$PC2_LOCAL_RUNNER_TAG]
   dependencies:
     - emu-run-precheck
@@ -223,15 +226,8 @@ eval:
     expire_in: 1 month
 
 pages:
+  extends: .hw_run_only
   stage: eval
-  rules:
-    - if: '$CI_COMMIT_TAG'
-      when: never
-    - if: '$SKIP_HW == "true"'
-      when: never
-    - if: '$CI_COMMIT_MESSAGE =~ /\[skip hw\]/'
-      when: never
-    - when: on_success
   needs:
     - job: eval
       artifacts: true

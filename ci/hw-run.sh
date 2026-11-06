@@ -11,6 +11,9 @@ links=switch
 timeout_ms=120000
 wall=25m
 host_args=()
+# The flow control cases read one beat in four cycles, which keeps the receiver well below the line rate.
+pfc_priority="${PFC_PRIORITY:-3}"
+slow_receiver=(--rx-interval 4)
 case "$TEST" in
   check_link) mode=unicast; host_args+=(--check-link) ;;
   check_direct) mode=unicast; links=direct; host_args+=(--check-link) ;;
@@ -20,6 +23,11 @@ case "$TEST" in
   soak) mode=bidir; timeout_ms=1800000; wall=55m ;;
   incast) mode=incast ;;
   multicast) mode=multicast ;;
+  pause) mode=unicast; links=direct; host_args+=(--pause global "${slow_receiver[@]}" --expect-pause both) ;;
+  pfc) mode=unicast; links=direct; host_args+=(--pause "$pfc_priority" "${slow_receiver[@]}" --expect-pause both) ;;
+  nopause) mode=unicast; links=direct; host_args+=(--pause off "${slow_receiver[@]}") ;;
+  pfc_switch) mode=unicast; host_args+=(--pause "$pfc_priority" "${slow_receiver[@]}" --expect-pause receivers) ;;
+  pfc_incast) mode=incast; host_args+=(--pause "$pfc_priority" --expect-pause senders) ;;
   *) echo "unknown TEST: $TEST" >&2; exit 1 ;;
 esac
 if [[ "${STRICT:-0}" == 1 ]]; then host_args+=(--strict); fi

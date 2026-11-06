@@ -13,7 +13,7 @@ void eth_send(hls::stream<axis_word_t> &tx_axis, unsigned *status, unsigned dst_
 void eth_recv(hls::stream<axis_word_t> &rx_axis, data_t *capture_mem, unsigned *status, unsigned local_mac_hi,
               unsigned local_mac_lo, unsigned group_mac_hi, unsigned group_mac_lo, unsigned ethertype,
               unsigned packet_size, unsigned expected_frames, unsigned capture_beats, unsigned idle_timeout_cycles,
-              unsigned pattern_seed);
+              unsigned pattern_seed, unsigned read_interval);
 }
 
 using namespace ethernet_flow_test;
@@ -52,14 +52,15 @@ std::vector<Frame> send(unsigned size, unsigned frames, unsigned source, unsigne
   return result;
 }
 
-std::array<unsigned, RX_WORDS> receive(const std::vector<Frame> &frames, unsigned size, unsigned expected) {
+std::array<unsigned, RX_WORDS> receive(const std::vector<Frame> &frames, unsigned size, unsigned expected,
+                                       unsigned read_interval = 1) {
   hls::stream<axis_word_t> stream;
   for (const Frame &frame : frames)
     for (const axis_word_t &word : frame) stream.write(word);
   static data_t capture[CAPTURE_BEATS];
   std::array<unsigned, RX_WORDS> status{};
   eth_recv(stream, capture, status.data(), LOCAL_HI, LOCAL_LO, GROUP_HI, GROUP_LO, ETHERTYPE, size, expected, 8, IDLE,
-           SEED);
+           SEED, read_interval);
   return status;
 }
 
@@ -76,6 +77,18 @@ void complete_burst_is_counted_without_errors() {
     check(rx[RX_IDLE_TIMEOUT] == 0 && rx[RX_FIRST_LOST] == NO_SEQUENCE && rx[RX_SOURCES] == 1, test, "exit");
     check(rx[RX_LAST_CYCLE_LO] - rx[RX_FIRST_CYCLE_LO] + 1 == 50 * beats, test, "active cycles");
     check(rx[RX_CAPTURED_BEATS] == 8, test, "captured beats");
+  }
+}
+
+void read_interval_spaces_the_beats_without_errors() {
+  const char *test = __func__;
+  for (unsigned size : {64u, 1500u}) {
+    auto frames = send(size, 20, 0);
+    auto rx = receive(frames, size, 20, 4);
+    const unsigned beats = 20 * ((size + 63) / 64);
+    check(rx[RX_FRAMES] == 20 && rx[RX_BEATS] == beats, test, "frames and beats");
+    check(rx[RX_LOST] == 0 && rx[RX_PAYLOAD_ERRORS] == 0 && rx[RX_LENGTH_ERRORS] == 0, test, "errors");
+    check(rx[RX_LAST_CYCLE_LO] - rx[RX_FIRST_CYCLE_LO] + 1 == 4 * (beats - 1) + 1, test, "active cycles");
   }
 }
 
@@ -170,6 +183,7 @@ void listening_receiver_ends_on_idle_timeout() {
 
 int main() {
   complete_burst_is_counted_without_errors();
+  read_interval_spaces_the_beats_without_errors();
   dropped_frames_are_counted_as_lost_with_the_first_sequence();
   corrupted_payload_is_a_payload_error();
   corrupted_header_padding_is_ignored_but_header_fields_are_checked();

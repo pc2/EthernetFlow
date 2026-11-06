@@ -33,7 +33,7 @@ module ethernet_flow_control_s_axi_tb();
     reg RREADY = 1'b0;
     wire core_reset;
     wire counter_reset;
-    wire [3:0] control;
+    wire [7:0] control;
     wire [31:0] pause_timing;
 
     reg [31:0] configuration = 32'h00002a55;
@@ -203,8 +203,8 @@ module ethernet_flow_control_s_axi_tb();
         #0.001;
         if (core_reset !== 1'b0 || counter_reset !== 1'b0)
             $fatal(1, "reset outputs were not reset");
-        if (control !== {2'b11, 1'b0, `ETHERNET_FLOW_RS_FEC})
-            $fatal(1, "control reset value was %04b", control);
+        if (control !== {`ETHERNET_FLOW_PAUSE_CLASS, 2'b11, 1'b0, `ETHERNET_FLOW_RS_FEC})
+            $fatal(1, "control reset value was %08b", control);
         if (pause_timing !== {`ETHERNET_FLOW_PAUSE_REFRESH, `ETHERNET_FLOW_PAUSE_QUANTA})
             $fatal(1, "pause timing reset value was 0x%08h", pause_timing);
 
@@ -216,7 +216,7 @@ module ethernet_flow_control_s_axi_tb();
         axi_read(12'h018, configuration, 3);
         axi_read(12'h01c, fifo_thresholds, 0);
         axi_read(12'h020, link_status, 1);
-        axi_read(12'h024, {28'b0, control}, 0);
+        axi_read(12'h024, {24'b0, control}, 0);
         axi_read(12'h028, pause_timing, 0);
         axi_read(12'h02c, {24'b0, fifo_status}, 0);
 
@@ -226,10 +226,10 @@ module ethernet_flow_control_s_axi_tb();
         axi_read(12'h0c8, counters[38*32 +: 32], 0);
         axi_read(12'h0cc, 32'b0, 0);
 
-        axi_write(12'h024, 32'h00000002, 4'b0001);
-        if (control !== 4'b0010)
-            $fatal(1, "control write failed, control is %04b", control);
-        axi_read(12'h024, 32'h00000002, 0);
+        axi_write(12'h024, 32'h000000b2, 4'b0001);
+        if (control !== 8'hb2)
+            $fatal(1, "control write failed, control is %08b", control);
+        axi_read(12'h024, 32'h000000b2, 0);
 
         axi_write(12'h028, 32'h12345678, 4'b1111);
         if (pause_timing !== 32'h12345678)

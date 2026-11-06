@@ -61,7 +61,7 @@ module ethernet_flow_@@@instance@@@ (
 // control register signals
 wire            core_reset;
 wire            counter_reset;
-wire [3:0]      control;
+wire [7:0]      control;
 wire [31:0]     pause_timing;
 wire [31:0]     configuration;
 wire [31:0]     fifo_thresholds;
@@ -122,21 +122,22 @@ xpm_cdc_async_rst reset_sync_2 (
 );
 
 // control bits in the MAC clock domains
-// The bits cross one by one without a handshake, the host writes them rarely and RS-FEC changes under a core reset.
-wire [3:0]      control_t;
-wire [3:0]      control_r;
+// The bits cross one by one without a handshake, the host writes them rarely, RS-FEC changes under a core reset
+// and the pause class only between pause requests.
+wire [7:0]      control_t;
+wire [7:0]      control_r;
 wire [31:0]     pause_timing_t;
 wire            counter_reset_t;
 wire            counter_reset_r;
 
-xpm_cdc_array_single #(.WIDTH(4)) control_sync_0 (
+xpm_cdc_array_single #(.WIDTH(8)) control_sync_0 (
     .src_in     (control),
     .src_clk    (ap_clk),
     .dest_clk   (tx_clk),
     .dest_out   (control_t)
 );
 
-xpm_cdc_array_single #(.WIDTH(4)) control_sync_1 (
+xpm_cdc_array_single #(.WIDTH(8)) control_sync_1 (
     .src_in     (control),
     .src_clk    (ap_clk),
     .dest_clk   (rx_clk),
@@ -168,6 +169,8 @@ wire            rs_fec_t = control_t[0];
 wire            rs_fec_r = control_r[0];
 wire            rx_pause_enable_t = control_t[2];
 wire            tx_pause_enable_t = control_t[3];
+wire [2:0]      pfc_priority_t = control_t[6:4];
+wire            pfc_t = control_t[7];
 wire [11:0]     gt_loopback_in = control[1] ? {4{3'b010}} : 12'b0;
 
 // MAC stream signals
@@ -361,6 +364,8 @@ ethernet_flow_pause ethernet_flow_pause_0 (
     .rst                    (tx_rst),
     .tx_pause_enable        (tx_pause_enable_t),
     .rx_pause_enable        (rx_pause_enable_t),
+    .pfc                    (pfc_t),
+    .pfc_priority           (pfc_priority_t),
     .fifo_rx_prog_full      (fifo_rx_prog_full_t),
     .fifo_rx_prog_empty     (fifo_rx_prog_empty_t),
     .stat_rx_pause_req      (stat_rx_pause_req_t),
@@ -485,23 +490,23 @@ cmac_usplus_@@@instance@@@ cmac_usplus_@@@instance@@@_0 (
   .stat_tx_pause                        (stat_tx_pause),
   .stat_tx_user_pause                   (stat_tx_user_pause),
   .ctl_tx_pause_enable                  (ctl_tx_pause_enable),
-  .ctl_tx_pause_quanta0                 (16'b0),
-  .ctl_tx_pause_quanta1                 (16'b0),
-  .ctl_tx_pause_quanta2                 (16'b0),
-  .ctl_tx_pause_quanta3                 (16'b0),
-  .ctl_tx_pause_quanta4                 (16'b0),
-  .ctl_tx_pause_quanta5                 (16'b0),
-  .ctl_tx_pause_quanta6                 (16'b0),
-  .ctl_tx_pause_quanta7                 (16'b0),
+  .ctl_tx_pause_quanta0                 (pause_timing_t[15:0]),
+  .ctl_tx_pause_quanta1                 (pause_timing_t[15:0]),
+  .ctl_tx_pause_quanta2                 (pause_timing_t[15:0]),
+  .ctl_tx_pause_quanta3                 (pause_timing_t[15:0]),
+  .ctl_tx_pause_quanta4                 (pause_timing_t[15:0]),
+  .ctl_tx_pause_quanta5                 (pause_timing_t[15:0]),
+  .ctl_tx_pause_quanta6                 (pause_timing_t[15:0]),
+  .ctl_tx_pause_quanta7                 (pause_timing_t[15:0]),
   .ctl_tx_pause_quanta8                 (pause_timing_t[15:0]),
-  .ctl_tx_pause_refresh_timer0          (16'b0),
-  .ctl_tx_pause_refresh_timer1          (16'b0),
-  .ctl_tx_pause_refresh_timer2          (16'b0),
-  .ctl_tx_pause_refresh_timer3          (16'b0),
-  .ctl_tx_pause_refresh_timer4          (16'b0),
-  .ctl_tx_pause_refresh_timer5          (16'b0),
-  .ctl_tx_pause_refresh_timer6          (16'b0),
-  .ctl_tx_pause_refresh_timer7          (16'b0),
+  .ctl_tx_pause_refresh_timer0          (pause_timing_t[31:16]),
+  .ctl_tx_pause_refresh_timer1          (pause_timing_t[31:16]),
+  .ctl_tx_pause_refresh_timer2          (pause_timing_t[31:16]),
+  .ctl_tx_pause_refresh_timer3          (pause_timing_t[31:16]),
+  .ctl_tx_pause_refresh_timer4          (pause_timing_t[31:16]),
+  .ctl_tx_pause_refresh_timer5          (pause_timing_t[31:16]),
+  .ctl_tx_pause_refresh_timer6          (pause_timing_t[31:16]),
+  .ctl_tx_pause_refresh_timer7          (pause_timing_t[31:16]),
   .ctl_tx_pause_refresh_timer8          (pause_timing_t[31:16]),
   .ctl_tx_pause_req                     (ctl_tx_pause_req),
   .ctl_tx_resend_pause                  (1'b0),
@@ -575,7 +580,10 @@ ethernet_flow_cmac_stub #(
   .ctl_tx_enable                        (ctl_tx_enable),
   .stat_tx_pause                        (stat_tx_pause),
   .stat_tx_user_pause                   (stat_tx_user_pause),
+  .ctl_tx_pause_enable                  (ctl_tx_pause_enable),
   .ctl_tx_pause_req                     (ctl_tx_pause_req),
+  .ctl_tx_pause_quanta                  (pause_timing_t[15:0]),
+  .ctl_tx_pause_refresh_timer           (pause_timing_t[31:16]),
   .tx_axis_tready                       (mac_tx_tready),
   .tx_axis_tvalid                       (mac_tx_tvalid),
   .tx_axis_tdata                        (mac_tx_tdata),

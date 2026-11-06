@@ -76,7 +76,7 @@ public:
         status_bo(device, ethernet_flow_test::RX_WORDS * sizeof(uint32_t), xrt::bo::flags::normal, kernel.group_id(2)) {}
 
   void start(MacAddress local, MacAddress group, uint32_t ethertype, uint32_t size, uint32_t expected_frames,
-             uint32_t capture_beats, uint32_t idle_timeout_cycles, uint32_t seed) {
+             uint32_t capture_beats, uint32_t idle_timeout_cycles, uint32_t seed, uint32_t read_interval = 1) {
     run = xrt::run(kernel);
     run.set_arg(1, capture_bo);
     run.set_arg(2, status_bo);
@@ -90,6 +90,7 @@ public:
     run.set_arg(10, capture_beats);
     run.set_arg(11, idle_timeout_cycles);
     run.set_arg(12, seed);
+    run.set_arg(13, read_interval);
     run.start();
   }
 

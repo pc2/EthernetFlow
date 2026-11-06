@@ -5,6 +5,7 @@
 
 // Replaces the MAC kernel in sw_emu, the streams run through the named pipes of an emulated port.
 // Short frames are padded like the kernel does, the configuration word carries the build parameters the host reads, the control word ends the kernel.
+// Received pause frames end here like in the MAC, the port has no transmitter that a pause could stop.
 
 #include <hls_stream.h>
 #include <ap_int.h>
@@ -23,8 +24,13 @@
 #define RS_FEC 1
 #endif
 
+#ifndef PAUSE_CLASS
+#define PAUSE_CLASS 0
+#endif
+
 #define CONFIGURATION_READY (1u << 31)
 #define RS_FEC_DEFAULT (1u << 12)
+#define PAUSE_CLASS_SHIFT 14
 
 using axis_packet = ap_axiu<512, 0, 0, 0>;
 
@@ -64,7 +70,7 @@ void ethernet_flow_sw_emu(
     volatile unsigned int *control,
     volatile unsigned int *configuration
 ) {
-    *configuration = CONFIGURATION_READY | PADDING_MODE | (RS_FEC ? RS_FEC_DEFAULT : 0);
+    *configuration = CONFIGURATION_READY | PADDING_MODE | (RS_FEC ? RS_FEC_DEFAULT : 0) | (PAUSE_CLASS << PAUSE_CLASS_SHIFT);
 
 #ifdef __SYNTHESIS__
     axis_packet pkt = tx_axis.read();
@@ -107,6 +113,7 @@ void ethernet_flow_sw_emu(
         }
     });
 
+    bool rx_first = true;
     while (*control == 0) {
         uint8_t record[ETHERNET_FLOW_PIPE_RECORD_BYTES];
         const int result = ethernet_flow_port_read(&port, record);
@@ -115,6 +122,9 @@ void ethernet_flow_sw_emu(
             usleep(100);
             continue;
         }
+        const bool control_frame = rx_first && ethernet_flow_pipe_control_opcode(record) != 0;
+        rx_first = ethernet_flow_pipe_last(record) != 0;
+        if (control_frame) continue;
         axis_packet pkt;
         if (!decode(record, pkt)) break;
         rx_axis.write(pkt);

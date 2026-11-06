@@ -11,17 +11,24 @@
 #define MAX_INSTANCES 2
 
 static ethernet_flow_port ports[MAX_INSTANCES] = {ETHERNET_FLOW_PORT_INIT, ETHERNET_FLOW_PORT_INIT};
+static bool shortened[MAX_INSTANCES];
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 // Returns 1 once both pipes are open, 0 while the other side has not opened its end, -1 on failure.
+// The transmit pipe of the port gets the buffer of a short cable once it is open.
 int ethernet_flow_dpi_open(int instance) {
     if (instance < 0 || instance >= MAX_INSTANCES) return -1;
     ethernet_flow_port *port = &ports[instance];
     if (!port->input_path[0] && ethernet_flow_port_locate_rank(port, (unsigned)instance) < 0) return -1;
-    return ethernet_flow_port_open(port);
+    int result = ethernet_flow_port_open(port);
+    if (result == 1 && !shortened[instance]) {
+        if (ethernet_flow_pipe_shorten(port->tx) < 0) return -1;
+        shortened[instance] = true;
+    }
+    return result;
 }
 
 // The caller retains its beat until the complete record is accepted.
@@ -53,6 +60,7 @@ int ethernet_flow_dpi_read(int instance, svBitVecVal *data, svBitVecVal *keep, i
 void ethernet_flow_dpi_close(int instance) {
     if (instance < 0 || instance >= MAX_INSTANCES) return;
     ethernet_flow_port_close(&ports[instance]);
+    shortened[instance] = false;
 }
 
 #ifdef __cplusplus

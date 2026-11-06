@@ -110,10 +110,13 @@ struct Benchmark {
   }
 
   // Receivers start before any sender and both sides wait for their kernels.
+  // The warmup runs at full receive speed without pause expectations, the measured cases use the configuration.
   RankRecord run_case(uint32_t size, uint32_t packets, uint32_t iterations, MacAddress dst, bool do_send,
-                      bool do_recv, uint32_t expected_frames) {
+                      bool do_recv, uint32_t expected_frames, bool measured = false) {
     RankRecord record;
     record.rank = uint32_t(rank);
+    record.read_interval = measured ? config.rx_interval : 1;
+    record.expect_pause = measured ? config.expect_pause : 0;
     record.role = (do_send ? ROLE_SEND : 0) | (do_recv ? ROLE_RECV : 0);
     record.size = size;
     record.packets = packets;
@@ -128,7 +131,7 @@ struct Benchmark {
     MPI_Barrier(MPI_COMM_WORLD);
     if (do_recv)
       recv.start(local, MacAddress::group(), config.ethertype, size, expected_frames, config.capture_beats,
-                 cycles(config.idle_timeout_ms), PATTERN_SEED);
+                 cycles(config.idle_timeout_ms), PATTERN_SEED, record.read_interval);
     MPI_Barrier(MPI_COMM_WORLD);
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
 
@@ -152,6 +155,7 @@ struct Benchmark {
       record.mac = mac->counters();
       record.link = mac->link();
       record.mac_present = 1;
+      record.pause = mac->rx_pause_enabled() || mac->tx_pause_enabled() ? mac->pause_priority() : PAUSE_OFF;
     }
     return record;
   }
@@ -220,6 +224,19 @@ int main(int argc, char *argv[]) {
     return EXIT_SUCCESS;
   }
 
+  // Flow control holds for the warmup and every case, a switch with priority flow control needs its lossless priority.
+  if (config.pause == "off") {
+    mac.set_rx_pause(false);
+    mac.set_tx_pause(false);
+  } else if (!config.pause.empty()) {
+    mac.set_rx_pause(true);
+    mac.set_tx_pause(true);
+    mac.set_pause_priority(config.pause == "global" ? ethernet_flow::PAUSE_GLOBAL : std::stoi(config.pause));
+  }
+  std::cout << "[rank " << rank << "] pause "
+            << (mac.rx_pause_enabled() || mac.tx_pause_enabled() ? EthernetFlow::pause_name(mac.pause_priority()) : "off")
+            << std::endl;
+
   SendKernel send(device, uuid);
   RecvKernel recv(device, uuid);
   Benchmark benchmark{config, rank, world, clock_hz, send, recv, &mac};
@@ -271,7 +288,7 @@ int main(int argc, char *argv[]) {
     for (uint32_t packets : config.packets) {
       const uint32_t expected = roles.recv ? packets * config.iterations * roles.sources : 0;
       RankRecord record =
-          benchmark.run_case(size, packets, config.iterations, roles.dst, roles.send, roles.recv, expected);
+          benchmark.run_case(size, packets, config.iterations, roles.dst, roles.send, roles.recv, expected, true);
       print_summary(std::cout, config.label, record);
       std::vector<RankRecord> all = gather(record, rank, world);
       int timeout = record.send_timeout || record.recv_timeout ? 1 : 0, any_timeout = 0;

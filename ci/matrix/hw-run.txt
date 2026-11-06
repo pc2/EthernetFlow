@@ -71,3 +71,34 @@ SIZES=1500
 PKTS=1000000
 ITERATIONS=1000
 STRICT=0
+
+# Flow control on a point to point link, the receiver reads one beat in four cycles, below the line rate.
+TEST=pause,pfc
+RUN_RANKS=2
+SIZES=64+1500+9000
+PKTS=100000
+ITERATIONS=1
+STRICT=1
+
+# The same receiver without flow control must lose frames, which shows that the cases above congest the link.
+TEST=nopause
+RUN_RANKS=2
+SIZES=64+1500+9000
+PKTS=100000
+ITERATIONS=1
+STRICT=0
+
+# Priority flow control through the switch, a slow receiver and many senders into one port.
+TEST=pfc_switch
+RUN_RANKS=2
+SIZES=64+1500+9000
+PKTS=100000
+ITERATIONS=1
+STRICT=0
+
+TEST=pfc_incast
+RUN_RANKS=3,9
+SIZES=1500+9000
+PKTS=100000
+ITERATIONS=1
+STRICT=0

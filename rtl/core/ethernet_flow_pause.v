@@ -8,14 +8,17 @@
 // Flow control in the transmit clock domain.
 // A received pause closes the gate between the TX FIFO and the MAC at the next frame boundary,
 // the MAC must see every frame without interruption.
-// The RX FIFO thresholds raise and release a global pause request, the MAC sends the pause frames
+// The RX FIFO thresholds raise and release a pause request, the MAC sends the pause frames
 // and repeats them until the request is released.
+// The request is a global pause, or with pfc set a priority flow control pause of pfc_priority.
 // Every request bit has to hold its level for at least 16 cycles.
 module ethernet_flow_pause(
     input wire        clk,
     input wire        rst,
     input wire        tx_pause_enable,
     input wire        rx_pause_enable,
+    input wire        pfc,
+    input wire  [2:0] pfc_priority,
     input wire        fifo_rx_prog_full,
     input wire        fifo_rx_prog_empty,
     input wire  [8:0] stat_rx_pause_req,
@@ -38,19 +41,28 @@ module ethernet_flow_pause(
     output reg [31:0] tx_paused_cycles
 );
 
-assign ctl_tx_pause_enable = 9'h100;
-
 reg       in_frame;
 reg       requested;
 reg [4:0] hold;
+reg [8:0] class_mask;
 
+// The RX FIFO reports both thresholds while it is in reset, which never happens in operation, so that state requests nothing.
 wire hold_done = hold[4];
-wire start_request = !requested && tx_pause_enable && fifo_rx_prog_full && hold_done;
+wire start_request = !requested && tx_pause_enable && fifo_rx_prog_full && !fifo_rx_prog_empty && hold_done;
 wire end_request = requested && (!tx_pause_enable || fifo_rx_prog_empty) && hold_done;
 
-wire stop = !tx_enabled || (rx_pause_enable && |stat_rx_pause_req);
+// Bit 8 is the global pause, bits 7:0 are the priorities.
+// The class changes only while no request is held, at the earliest 16 cycles after the last release.
+wire [8:0] selected_mask = pfc ? 9'd1 << pfc_priority : 9'h100;
+// In global mode every received class stops the stream, in priority mode the global pause and the own priority.
+wire [8:0] honored = class_mask[8] ? 9'h1ff : (9'h100 | class_mask);
+wire       received = rx_pause_enable && |(stat_rx_pause_req & honored);
+
+wire stop = !tx_enabled || received;
 wire gate_open = in_frame || !stop;
-wire paused_now = rx_pause_enable && |stat_rx_pause_req && !in_frame;
+wire paused_now = received && !in_frame;
+
+assign ctl_tx_pause_enable = class_mask;
 
 assign m_tvalid = s_tvalid && gate_open;
 assign s_tready = m_tready && gate_open;
@@ -68,10 +80,14 @@ always @(posedge clk) begin
     if (rst) begin
         requested <= 1'b0;
         hold <= 5'b0;
+        class_mask <= 9'h100;
         ctl_tx_pause_req <= 9'b0;
     end else begin
         if (!hold_done) begin
             hold <= hold + 1'b1;
+        end
+        if (!requested && hold_done) begin
+            class_mask <= selected_mask;
         end
         if (start_request) begin
             requested <= 1'b1;
@@ -80,7 +96,7 @@ always @(posedge clk) begin
             requested <= 1'b0;
             hold <= 5'b0;
         end
-        ctl_tx_pause_req <= {requested, 8'b0};
+        ctl_tx_pause_req <= requested ? class_mask : 9'b0;
     end
 end
 

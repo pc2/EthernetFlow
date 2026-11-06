@@ -3,7 +3,10 @@ import itertools
 import sys
 from pathlib import Path
 
-TESTS = {'check_link', 'check_direct', 'unicast', 'direct', 'bidir', 'incast', 'multicast', 'sizes', 'depth', 'soak'}
+DIRECT_TESTS = {'check_direct', 'direct', 'pause', 'pfc', 'nopause'}
+TESTS = DIRECT_TESTS | {'check_link', 'unicast', 'bidir', 'incast', 'multicast', 'sizes', 'depth', 'soak', 'pfc_switch',
+                        'pfc_incast'}
+PAUSE_VALUES = {'off', 'global'} | {str(priority) for priority in range(8)}
 MODES = {'unicast', 'bidir', 'multicast', 'incast'}
 TARGETS = {'sw_emu', 'hw_emu'}
 TOPOLOGIES = {'loopback', 'direct', 'switch'}
@@ -30,8 +33,8 @@ def numbers(text, name, low, high):
     return [int(item) for item in text.split('+')]
 
 
-def check_run(combination, keys):
-    if set(combination) != keys:
+def check_run(combination, keys, optional=frozenset()):
+    if not keys <= set(combination) <= keys | optional:
         raise ValueError('unexpected keys {}'.format(sorted(combination)))
     sizes = numbers(combination['SIZES'], 'frame size', MIN_FRAME, MAX_FRAME)
     packets = numbers(combination['PKTS'], 'frame count', 1, 2**32 - 1)
@@ -51,18 +54,26 @@ def main(directory):
             raise ValueError('unknown TEST {}'.format(test))
         if not 1 <= ranks <= MAX_RANKS:
             raise ValueError('RUN_RANKS {} is outside 1 to {}'.format(ranks, MAX_RANKS))
-        if test in ('direct', 'check_direct') and ranks % 2:
+        if test in DIRECT_TESTS and ranks % 2:
             raise ValueError('direct links need an even rank count')
-        if test in ('unicast', 'sizes', 'depth', 'direct', 'check_direct', 'incast', 'multicast', 'bidir', 'soak') and ranks < 2:
+        if test != 'check_link' and ranks < 2:
             raise ValueError('{} needs at least two ranks'.format(test))
+        if test == 'pfc_incast' and ranks < 3:
+            raise ValueError('incast through the switch needs at least two senders')
         if combination['STRICT'] not in ('0', '1'):
             raise ValueError('STRICT must be 0 or 1')
         count += 1
     print('hw-run: {} jobs'.format(count))
     count = 0
     for combination in groups(directory / 'emu-run.txt'):
-        check_run(combination, {'TARGET', 'TOPOLOGY', 'RUN_RANKS', 'MODE', 'SIZES', 'PKTS', 'ITERATIONS'})
+        check_run(combination, {'TARGET', 'TOPOLOGY', 'RUN_RANKS', 'MODE', 'SIZES', 'PKTS', 'ITERATIONS'},
+                  {'PAUSE', 'RX_INTERVAL', 'EXPECT_PAUSE'})
         topology, ranks = combination['TOPOLOGY'], int(combination['RUN_RANKS'])
+        if combination.get('PAUSE', 'global') not in PAUSE_VALUES:
+            raise ValueError('PAUSE must be off, global or a priority from 0 to 7')
+        numbers(combination.get('RX_INTERVAL', '1'), 'read interval', 1, 1024)
+        if combination.get('EXPECT_PAUSE', 'receivers') not in ('receivers', 'senders', 'both'):
+            raise ValueError('EXPECT_PAUSE must be receivers, senders or both')
         if combination['TARGET'] not in TARGETS:
             raise ValueError('unknown TARGET {}'.format(combination['TARGET']))
         if topology not in TOPOLOGIES:

@@ -30,6 +30,8 @@ struct MacAddress {
   }
 };
 
+enum ExpectPauseBits : uint32_t { EXPECT_PAUSE_RECEIVERS = 1, EXPECT_PAUSE_SENDERS = 2 };
+
 inline void fail_configuration(const std::string &message) {
   std::cerr << "host_ethernet_flow_test: " << message << std::endl;
   std::exit(EXIT_FAILURE);
@@ -71,6 +73,9 @@ public:
   bool strict = false;
   bool check_link = false;
   int rs_fec = -1; // RS-FEC at link up, a negative value keeps the image default.
+  std::string pause;  // off, global or a priority, empty keeps the image default.
+  uint32_t rx_interval = 1;
+  uint32_t expect_pause = 0;
 
   Configuration(int argc, char **argv) {
     cxxopts::Options options("host_ethernet_flow_test", "EthernetFlow validation");
@@ -99,6 +104,12 @@ public:
          cxxopts::value<bool>()->default_value("false"))
         ("check-link", "Report the CMAC link state and exit", cxxopts::value<bool>()->default_value("false"))
         ("rs-fec", "RS-FEC at link up, 0 or 1, unset keeps the image default", cxxopts::value<std::string>()->default_value(""))
+        ("pause", "Flow control: off, global, or a priority from 0 to 7 for priority flow control, unset keeps the image default",
+         cxxopts::value<std::string>()->default_value(""))
+        ("rx-interval", "The receiver reads at most one beat in this many cycles, above one it falls behind the link",
+         cxxopts::value<uint32_t>()->default_value("1"))
+        ("expect-pause", "Rows fail without pause frames: receivers, senders or both, receivers must have sent them and senders must have been paused",
+         cxxopts::value<std::string>()->default_value(""))
         ("csv", "Result CSV written by rank zero", cxxopts::value<std::string>()->default_value("results.csv"))
         ("link-csv", "Link CSV written by rank zero", cxxopts::value<std::string>()->default_value("link.csv"))
         ("h,help", "Print usage");
@@ -133,6 +144,17 @@ public:
       if (rs_fec_text != "0" && rs_fec_text != "1") fail_configuration("rs-fec must be 0 or 1");
       rs_fec = rs_fec_text == "1" ? 1 : 0;
     }
+
+    pause = result["pause"].as<std::string>();
+    static const std::set<std::string> pause_values = {"", "off", "global", "0", "1", "2", "3", "4", "5", "6", "7"};
+    if (!pause_values.count(pause)) fail_configuration("pause must be off, global or a priority from 0 to 7");
+    rx_interval = result["rx-interval"].as<uint32_t>();
+    if (rx_interval == 0) fail_configuration("rx-interval must be positive");
+    const std::string expect = result["expect-pause"].as<std::string>();
+    if (expect == "receivers") expect_pause = EXPECT_PAUSE_RECEIVERS;
+    else if (expect == "senders") expect_pause = EXPECT_PAUSE_SENDERS;
+    else if (expect == "both") expect_pause = EXPECT_PAUSE_RECEIVERS | EXPECT_PAUSE_SENDERS;
+    else if (!expect.empty()) fail_configuration("expect-pause must be receivers, senders or both");
 
     static const std::set<std::string> modes = {"unicast", "bidir", "multicast", "incast"};
     if (!modes.count(mode)) fail_configuration("unknown mode " + mode);

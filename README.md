@@ -83,6 +83,7 @@ All parameters are also forwarded automatically when the library is built throug
 | `RS_FEC`             | `1`     | RS-FEC at reset, the host can switch it at runtime |
 | `PAUSE_QUANTA`       | `65535` | Pause time a sent pause frame asks for, in units of 512 bit times |
 | `PAUSE_REFRESH`      | `32767` | Quanta after which a pause frame is repeated while the request holds |
+| `PAUSE_PRIORITY`     | `global` | Pause class at reset, `global` for 802.3x pause or a priority from 0 to 7 for priority flow control |
 | `RX_FIFO_SIZE`       | `65536` | RX FIFO size in bytes, 64 bytes per beat |
 | `RX_FIFO_PROG_FULL`  | depth / 2 | RX FIFO fill in beats that requests a pause |
 | `RX_FIFO_PROG_EMPTY` | depth / 8 | RX FIFO fill in beats that releases the pause |
@@ -97,12 +98,18 @@ All parameters are also forwarded automatically when the library is built throug
 ### Flow control
 
 The kernel enables both pause directions of the MAC.
+The pause class is either global pause or priority flow control (IEEE 802.1Qbb) on one priority, `PAUSE_PRIORITY` selects it at reset and `set_pause_priority` at runtime.
 A received pause frame raises the pause request of the MAC for the requested time, the kernel closes the gate between the TX FIFO and the MAC at the next frame boundary and reopens it when the request expires.
-The RX FIFO raises a global pause request when its fill reaches `RX_FIFO_PROG_FULL` beats and releases it below `RX_FIFO_PROG_EMPTY` beats, the MAC sends the pause frames, repeats them every `PAUSE_REFRESH` quanta and sends a zero quanta frame on release.
-A request holds for at least 16 MAC cycles as the MAC requires.
+In global mode every received class stops the transmitter, with a priority only that priority and global pause stop it.
+The RX FIFO raises a pause request of the class when its fill reaches `RX_FIFO_PROG_FULL` beats and releases it below `RX_FIFO_PROG_EMPTY` beats, the MAC sends the pause frames, repeats them every `PAUSE_REFRESH` quanta and sends a zero quanta frame on release.
+A request holds for at least 16 MAC cycles as the MAC requires, and a new class takes effect between two requests.
 The counters record the pause frames in both directions, the number of requests, the beats that arrived while the FIFO was above the request threshold, and the cycles the transmitter was paused.
 Both directions can be switched off at runtime through the control register.
-A switch forwards pause frames only when flow control is enabled on its port, otherwise the frames are consumed there.
+
+A switch never forwards pause frames, a port with flow control acts on them and pauses its own senders when its buffer fills, a port without discards them.
+A port with priority flow control ignores global pause, so the kernel needs the lossless priority of the switch.
+The switch assigns untagged frames the priority of their port, so that port priority must be the lossless priority.
+With flow control a receiver that stops reading blocks its senders instead of losing frames, and through such a switch the pause stops all traffic of the sender on that priority.
 
 ### Receive frame guard
 
@@ -118,6 +125,14 @@ A record carries one beat, 64 data bytes, 8 keep bytes and 4 last bytes, the for
 
 The Ethernet switch is the device `eth` of topomux, the `switch` topology connects link 0 of every rank to its own port of the device, and `ethernet_switch DIR/eth` serves these ports.
 The software switch learns the source address of every frame on the port it arrived on, delivers a learned unicast address to its port, floods unknown and group addresses to every other port, and lets a frame wait in front of a slow port instead of dropping it, so it behaves like the real switch without its buffer limit.
+
+Pause frames travel through the pipes as MAC control frames of one record.
+The hw_emu stub sends one when the request of the kernel changes and after every refresh, turns received ones into the pause request of the kernel, and counts a quanta as one cycle, the time of one beat.
+Its transmit pipe holds one page, about 50 beats, so as little data is in flight after a pause as on a short cable.
+The sw_emu kernel discards received pause frames, its streams never lose a frame.
+The software switch models ports with priority flow control on priority 3 that give every frame this priority, `--pfc-priority` selects another priority and `--no-pfc` a switch without flow control.
+It ignores global pause, stops the output of a port while the port pauses the priority, and pauses a port whose frames occupy more than `--xoff-beats` in the queues until they fall below `--xon-beats`.
+A pause lasts until its release, because emulated time does not follow the wall clock, and the output pipes of the switch hold one page as well.
 The launcher `tools/topomux` pins a topomux revision and runs it through `uv`, `ETHERNET_FLOW_TOPOMUX_SPEC` selects another source such as a local checkout.
 
 The hw_emu image links the DPI source, pass `ETHERNET_FLOW_DPI_SRC` to `v++` as `--vivado.prop "fileset.sim_1.{xsim.compile.xsc.more_options}={<path>}"`.
@@ -220,7 +235,7 @@ ethernet_flow::Counters counters = mac.counters();
 A link counts as up once two reads half a second apart show it aligned and transmitting without local or remote fault.
 In sw_emu the object runs the pipe kernel, the link is up while the pipes of the port exist, the counters read as zero and the controls are kept in the object, in hw_emu everything works as on hardware.
 The counters run since the last counter reset, 64 bit counters are read with a stable high word.
-`set_rs_fec` changes RS-FEC with a core reset, so the link comes up again afterwards, `set_rx_pause` and `set_tx_pause` switch the two flow control directions and `set_pause_timing` the quanta of sent pause frames.
+`set_rs_fec` changes RS-FEC with a core reset, so the link comes up again afterwards, `set_rx_pause` and `set_tx_pause` switch the two flow control directions, `set_pause_priority` selects global pause with `PAUSE_GLOBAL` or priority flow control on a priority, and `set_pause_timing` the quanta of sent pause frames.
 
 ### Register map
 
@@ -228,10 +243,10 @@ The counters run since the last counter reset, 64 bit counters are read with a s
 | ------- | --------------- | ------- |
 | `0x010` | core reset      | Bit 0 holds the MAC, the FIFOs and the link logic in reset |
 | `0x014` | counter reset   | Bit 0 clears every counter |
-| `0x018` | configuration   | Padding mode, FIFO depths, RS-FEC default, emulation flag |
+| `0x018` | configuration   | Padding mode, FIFO depths, RS-FEC default, emulation flag, pause class default |
 | `0x01c` | fifo thresholds | RX FIFO request and release thresholds in beats |
 | `0x020` | link status     | Receiver state, faults, reset done, GT power good, enables, pause state |
-| `0x024` | control         | RS-FEC, loopback, honor received pause, request pause |
+| `0x024` | control         | RS-FEC, loopback, honor received pause, request pause, priority, priority flow control |
 | `0x028` | pause timing    | Pause quanta and refresh |
 | `0x02c` | fifo status     | FIFO threshold flags |
 | `0x030` | counters        | 39 words, see `CounterWord` in the host header |
@@ -251,6 +266,7 @@ The pipeline uses the PC2 `hpc-ci-component`, every step is content addressed an
 The hardware jobs share one Slurm job name with a singleton dependency, so they run one at a time on the switch.
 `eval` collects the CSV extracts and renders the evaluation book into `public`, which `pages` publishes.
 Hardware stages skip on `SKIP_HW=true` or a `[skip hw]` commit message.
+`SKIP_HW_RUN=true` or a `[skip hw-run]` commit message skips only the hardware runs and the evaluation, the image still builds.
 
 ## Evaluation
 
@@ -259,11 +275,6 @@ The chapters are Markdown in `analysis/*.qmd`, their Julia cells load the CSV ex
 One chapter answers one question, link state, frame sizes, traffic patterns, incast with burst depth, and the soak, the overview lists every indexed combination and links the data as CSV.
 `ci/render-analysis.sh` loads the Quarto and Julia modules, instantiates the pinned environment in `analysis`, runs `analysis/test_results.jl` and writes the book to `analysis/_book`.
 Run it locally with a collected `hpc-ci-results.json`, `ETHERNET_FLOW_RESULTS_FILE` selects the snapshot and `ETHERNET_FLOW_JULIA_DEPOT` the Julia depot, a colon separated list reads packages from further depots.
-
-## Roadmap
-
-- Priority flow control per class, the kernel currently stops on any received pause class and requests global pause only.
-- Pause frames in emulation, the switch and the stubs forward data only.
 
 ## License
 

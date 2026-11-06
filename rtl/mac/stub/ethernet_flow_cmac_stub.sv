@@ -6,6 +6,8 @@
 // DPI-C MAC stub replacing the CMAC IP for hw_emu.
 // Uses named pipes to a software switch for inter-FPGA communication.
 // Keeps the port names of the CMAC IP (relevant signals only), both MAC clocks are the kernel clock.
+// Pause frames travel through the pipes like on the link, global pause with opcode 0x0001 and priority pause with 0x0101.
+// A quanta lasts one cycle, the time the stub takes for one 64 byte beat, and one quanta and refresh time serve every class.
 `include "ethernet_flow_define.v"
 
 module ethernet_flow_cmac_stub #(
@@ -32,7 +34,10 @@ module ethernet_flow_cmac_stub #(
     // Control
     input  wire         ctl_rx_enable,
     input  wire         ctl_tx_enable,
+    input  wire [8:0]   ctl_tx_pause_enable,
     input  wire [8:0]   ctl_tx_pause_req,
+    input  wire [15:0]  ctl_tx_pause_quanta,
+    input  wire [15:0]  ctl_tx_pause_refresh_timer,
     // Status
     output wire         stat_rx_aligned,
     output wire         stat_rx_aligned_err,
@@ -53,7 +58,7 @@ module ethernet_flow_cmac_stub #(
     output wire         stat_rx_oversize,
     output wire         stat_rx_packet_large,
     output wire [2:0]   stat_rx_packet_small,
-    output wire         stat_rx_pause,
+    output reg          stat_rx_pause,
     output wire         stat_rx_user_pause,
     output wire [2:0]   stat_rx_stomped_fcs,
     output wire         stat_rx_toolong,
@@ -102,7 +107,6 @@ module ethernet_flow_cmac_stub #(
     assign stat_rx_local_fault = !connected;
     assign stat_rx_misaligned = 1'b0;
     assign stat_rx_remote_fault = 1'b0;
-    assign stat_rx_pause_req = 9'b0;
     assign stat_tx_local_fault = 1'b0;
 
     assign stat_rx_bad_code = 3'b0;
@@ -112,7 +116,6 @@ module ethernet_flow_cmac_stub #(
     assign stat_rx_oversize = 1'b0;
     assign stat_rx_packet_large = 1'b0;
     assign stat_rx_packet_small = 3'b0;
-    assign stat_rx_pause = 1'b0;
     assign stat_rx_user_pause = 1'b0;
     assign stat_rx_stomped_fcs = 3'b0;
     assign stat_rx_toolong = 1'b0;
@@ -125,6 +128,44 @@ module ethernet_flow_cmac_stub #(
         usr_rx_reset <= sys_reset;
         usr_tx_reset <= sys_reset;
     end
+
+    localparam [63:0] PAUSE_KEEP = {4'h0, 60'hfffffffffffffff};
+
+    // A pause frame of 60 bytes, a global pause carries one time, a priority pause the enabled classes and one time per priority.
+    function automatic [511:0] pause_frame(input bit pfc_frame, input [8:0] request, input [8:0] enable, input [15:0] quanta);
+        reg [511:0] frame;
+        integer i;
+        begin
+            frame = 512'b0;
+            frame[0*8 +: 8] = 8'h01;
+            frame[1*8 +: 8] = 8'h80;
+            frame[2*8 +: 8] = 8'hc2;
+            frame[5*8 +: 8] = 8'h01;
+            frame[12*8 +: 8] = 8'h88;
+            frame[13*8 +: 8] = 8'h08;
+            frame[14*8 +: 8] = {7'b0, pfc_frame};
+            frame[15*8 +: 8] = 8'h01;
+            if (!pfc_frame) begin
+                frame[16*8 +: 16] = request[8] ? {quanta[7:0], quanta[15:8]} : 16'b0;
+            end else begin
+                frame[17*8 +: 8] = enable[7:0];
+                for (i = 0; i < 8; i = i + 1) begin
+                    frame[(18 + 2 * i)*8 +: 16] = request[i] ? {quanta[7:0], quanta[15:8]} : 16'b0;
+                end
+            end
+            pause_frame = frame;
+        end
+    endfunction
+
+    // Big endian 16 bit field of a frame.
+    function automatic [15:0] field(input [511:0] frame, input integer offset);
+        field = {frame[offset*8 +: 8], frame[(offset + 1)*8 +: 8]};
+    endfunction
+
+    // Opcode of a MAC control frame of one beat at the start of a frame, zero for any other beat.
+    function automatic [15:0] control_opcode(input [511:0] frame, input bit last);
+        control_opcode = last && frame[47:0] == 48'h010000c28001 && field(frame, 12) == 16'h8808 ? field(frame, 14) : 16'h0;
+    endfunction
 
     function automatic [6:0] byte_count(input [63:0] keep);
         integer i;
@@ -151,65 +192,141 @@ module ethernet_flow_cmac_stub #(
 
     final ethernet_flow_dpi_close(INSTANCE);
 
-    // TX: accept a beat into a one entry buffer, then retry the nonblocking pipe write until it succeeds.
+    // TX: write every accepted beat at once, a beat the pipe does not take completely waits in a one entry buffer
+    // and blocks the stream until a retry succeeds, so the stub sends one beat per cycle like it receives.
+    // A changed pause request sends a frame at the next frame boundary, a held request repeats it after the refresh time.
     bit [511:0] tx_data;
     bit [63:0] tx_keep;
     int tx_last;
     reg tx_pending = 1'b0;
+    reg tx_in_frame = 1'b0;
     reg [8:0] pause_req_d = 9'b0;
+    reg global_due = 1'b0;
+    reg priority_due = 1'b0;
+    reg [15:0] refresh_left = 16'd0;
     reg [6:0] tx_bytes;
-    reg [6:0] tx_bytes_carry = 7'd0;
+    reg [31:0] tx_bytes_due;
+    reg [31:0] tx_bytes_backlog = 32'd0;
 
-    assign tx_axis_tready = connected && ctl_tx_enable && !tx_pending;
+    wire [8:0] pause_held = ctl_tx_pause_req & ctl_tx_pause_enable;
+    wire [8:0] pause_changed = (ctl_tx_pause_req ^ pause_req_d) & ctl_tx_pause_enable;
+    wire pause_now = (global_due || priority_due) && !tx_in_frame && !tx_pending;
+
+    assign tx_axis_tready = connected && ctl_tx_enable && !tx_pending && !pause_now;
 
     always @(posedge ap_clk) begin
         stat_tx_total_packets <= 1'b0;
         stat_tx_total_good_packets <= 1'b0;
-        // The byte increment holds at most 63, a full beat spills into the next cycle, which never accepts a beat.
-        stat_tx_total_bytes <= tx_bytes_carry[5:0];
-        tx_bytes_carry <= 7'd0;
         stat_tx_total_good_bytes <= 14'b0;
+        tx_bytes = 7'd0;
         stat_tx_pause <= 1'b0;
         pause_req_d <= ctl_tx_pause_req;
         if (sys_reset || !connected) begin
             tx_pending <= 1'b0;
+            tx_in_frame <= 1'b0;
+            global_due <= 1'b0;
+            priority_due <= 1'b0;
+            refresh_left <= 16'd0;
         end else begin
-            // The MAC would send a pause frame on every rising request bit.
-            if (|(ctl_tx_pause_req & ~pause_req_d)) stat_tx_pause <= 1'b1;
+            if (pause_held == 9'b0) begin
+                refresh_left <= ctl_tx_pause_refresh_timer;
+            end else if (refresh_left != 16'd0) begin
+                refresh_left <= refresh_left - 1'b1;
+            end else begin
+                if (pause_held[8]) global_due <= 1'b1;
+                if (|pause_held[7:0]) priority_due <= 1'b1;
+            end
             if (tx_pending) begin
                 result = ethernet_flow_dpi_write(INSTANCE, tx_data, tx_keep, tx_last);
                 if (result < 0) $fatal(1, "Ethernet pipe write failed.");
                 if (result == 1) tx_pending <= 1'b0;
+            end else if (pause_now) begin
+                tx_data = pause_frame(!global_due, ctl_tx_pause_req, ctl_tx_pause_enable, ctl_tx_pause_quanta);
+                tx_keep = PAUSE_KEEP;
+                tx_last = 1;
+                result = ethernet_flow_dpi_write(INSTANCE, tx_data, tx_keep, tx_last);
+                if (result < 0) $fatal(1, "Ethernet pipe write failed.");
+                tx_pending <= result != 1;
+                if (global_due) global_due <= 1'b0;
+                else priority_due <= 1'b0;
+                refresh_left <= ctl_tx_pause_refresh_timer;
+                stat_tx_pause <= 1'b1;
+                stat_tx_total_packets <= 1'b1;
+                stat_tx_total_good_packets <= 1'b1;
+                tx_bytes = 7'd60;
+                stat_tx_total_good_bytes <= 14'd60;
             end else if (tx_axis_tvalid && tx_axis_tready) begin
+                tx_in_frame <= !tx_axis_tlast;
                 tx_data = tx_axis_tdata;
                 tx_keep = tx_axis_tkeep;
                 tx_last = int'(tx_axis_tlast);
                 tx_bytes = byte_count(tx_axis_tkeep);
-                tx_pending <= 1'b1;
+                result = ethernet_flow_dpi_write(INSTANCE, tx_data, tx_keep, tx_last);
+                if (result < 0) $fatal(1, "Ethernet pipe write failed.");
+                tx_pending <= result != 1;
                 stat_tx_total_packets <= tx_axis_tlast;
                 stat_tx_total_good_packets <= tx_axis_tlast;
-                stat_tx_total_bytes <= tx_bytes > 7'd63 ? 6'd63 : tx_bytes[5:0];
-                tx_bytes_carry <= tx_bytes > 7'd63 ? tx_bytes - 7'd63 : 7'd0;
                 stat_tx_total_good_bytes <= tx_bytes;
             end
+            if (pause_changed[8]) global_due <= 1'b1;
+            if (|pause_changed[7:0]) priority_due <= 1'b1;
         end
+        // The byte increment of the MAC holds at most 63, the rest of a full beat waits in a backlog that idle cycles drain.
+        tx_bytes_due = tx_bytes_backlog + tx_bytes;
+        stat_tx_total_bytes <= tx_bytes_due > 32'd63 ? 6'd63 : tx_bytes_due[5:0];
+        tx_bytes_backlog <= tx_bytes_due > 32'd63 ? tx_bytes_due - 32'd63 : 32'd0;
     end
 
     // RX: present every record for one cycle, the MAC never waits for the receiver.
+    // MAC control frames end here, a pause frame loads the timer of each class it names and a request bit holds while its timer runs.
     bit [511:0] rx_data;
     bit [63:0] rx_keep;
     int rx_last;
+    reg rx_in_frame = 1'b0;
+    reg [15:0] rx_opcode;
+    reg [15:0] pause_timer [0:8];
+
+    genvar pause_class;
+    generate
+        for (pause_class = 0; pause_class < 9; pause_class = pause_class + 1) begin : pause_request
+            initial pause_timer[pause_class] = 16'd0;
+            assign stat_rx_pause_req[pause_class] = pause_timer[pause_class] != 16'd0;
+        end
+    endgenerate
 
     always @(posedge ap_clk) begin
         rx_axis_tvalid <= 1'b0;
+        stat_rx_pause <= 1'b0;
         stat_rx_total_packets <= 3'b0;
         stat_rx_total_good_packets <= 1'b0;
         stat_rx_total_bytes <= 7'b0;
         stat_rx_total_good_bytes <= 14'b0;
-        if (!sys_reset && connected && ctl_rx_enable) begin
+        for (int i = 0; i < 9; i++) begin
+            if (sys_reset || !connected) pause_timer[i] <= 16'd0;
+            else if (pause_timer[i] != 16'd0) pause_timer[i] <= pause_timer[i] - 1'b1;
+        end
+        if (sys_reset || !connected) begin
+            rx_in_frame <= 1'b0;
+        end else if (ctl_rx_enable) begin
             result = ethernet_flow_dpi_read(INSTANCE, rx_data, rx_keep, rx_last);
             if (result < 0) $fatal(1, "Ethernet pipe read failed.");
-            if (result == 1) begin
+            rx_opcode = result == 1 && !rx_in_frame ? control_opcode(rx_data, rx_last != 0) : 16'h0;
+            if (result == 1) rx_in_frame <= rx_last == 0;
+            if (rx_opcode != 16'h0) begin
+                stat_rx_total_packets <= 3'd1;
+                stat_rx_total_good_packets <= 1'b1;
+                stat_rx_total_bytes <= byte_count(rx_keep);
+                stat_rx_total_good_bytes <= byte_count(rx_keep);
+                if (rx_opcode == 16'h0001) begin
+                    stat_rx_pause <= 1'b1;
+                    pause_timer[8] <= field(rx_data, 16);
+                end else if (rx_opcode == 16'h0101) begin
+                    stat_rx_pause <= 1'b1;
+                    for (int i = 0; i < 8; i++) begin
+                        if (rx_data[17*8 + i]) pause_timer[i] <= field(rx_data, 18 + 2 * i);
+                    end
+                end
+            end else if (result == 1) begin
                 rx_axis_tvalid <= 1'b1;
                 rx_axis_tdata <= rx_data;
                 rx_axis_tkeep <= rx_keep;

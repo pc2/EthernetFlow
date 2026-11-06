@@ -9,8 +9,16 @@
 // an unknown unicast address and every group address reach every other port.
 // A frame waits in front of a slow port instead of being dropped, a malformed stream disables its port
 // until its pipes are created anew.
+// Flow control follows a switch with priority flow control on one lossless priority and that priority as the
+// port priority, so every frame belongs to it.
+// MAC control frames end at the port, a priority pause for the lossless priority stops the output of the port,
+// a global pause is ignored like on a port with priority flow control.
+// A port whose frames occupy more than the xoff limit in the queues gets a priority pause, released below the
+// xon limit, and repeated while it holds.
+// A pause lasts until its release, because the emulated time of the ports does not follow the wall clock.
+// The output pipes hold one page, so little data is in flight after a pause.
 
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 
 #include "ethernet_flow_pipe.h"
 
@@ -30,11 +38,16 @@
 #define MAX_PORTS 64
 #define MAX_ADDRESSES 1024
 #define DISCOVERY_MS 100
+#define PAUSE_REFRESH_MS 100
+#define PAUSE_TIME 0xffffu
 
 struct frame {
   size_t beats;
   unsigned references;
   uint64_t targets;
+  unsigned source;
+  uint64_t generation;
+  bool queued;
   uint8_t data[];
 };
 
@@ -53,6 +66,10 @@ struct port {
   struct frame *incoming;
   struct queued_frame *head, *tail;
   size_t queued_beats;
+  // Flow control, the partner paused this output, this port was sent an xoff, a pause frame waits for a frame boundary.
+  bool paused, xoff, pause_due;
+  size_t ingress_beats;
+  uint64_t generation, pause_sent_ms;
 };
 
 struct address {
@@ -64,10 +81,14 @@ static struct port ports[MAX_PORTS];
 static struct address addresses[MAX_ADDRESSES];
 static size_t address_count;
 static size_t frame_limit = 152, queue_limit = 4096;
+static size_t xoff_limit = 1024, xon_limit = 512;
+static int pfc_priority = 3;
+static uint64_t generations;
 static int root_fd = -1;
 static volatile sig_atomic_t stopping;
 static bool trace_frames;
 static uint64_t received_frames, delivered_frames, flooded_frames, dropped_frames;
+static uint64_t pause_received, pause_sent;
 
 static void stop(int signum) {
   (void)signum;
@@ -86,9 +107,14 @@ static void *allocate(size_t bytes) {
   return result;
 }
 
+// The last copy of a queued frame leaves the ingress account of its source, unless the source port started anew.
 static void release_frame(struct frame *frame) {
-  if (frame && --frame->references == 0)
-    free(frame);
+  if (!frame || --frame->references)
+    return;
+  struct port *source = &ports[frame->source];
+  if (frame->queued && source->generation == frame->generation && source->ingress_beats >= frame->beats)
+    source->ingress_beats -= frame->beats;
+  free(frame);
 }
 
 static bool same_file(const struct stat *a, const struct stat *b) {
@@ -126,6 +152,9 @@ static void clear_port(unsigned index) {
   }
   port->tail = NULL;
   port->queued_beats = 0;
+  port->generation = ++generations;
+  port->ingress_beats = 0;
+  port->paused = port->xoff = port->pause_due = false;
   // A port that comes back must not inherit queued copies or addresses from its earlier life.
   for (unsigned i = 0; i < MAX_PORTS; ++i)
     if (ports[i].incoming && ports[i].complete)
@@ -197,7 +226,8 @@ static void discover(void) {
                                  .input = in_stat,
                                  .output = out_stat,
                                  .in_fd = fd,
-                                 .out_fd = -1};
+                                 .out_fd = -1,
+                                 .generation = ++generations};
     fprintf(stderr, "port %u ready\n", index);
   }
   closedir(directory);
@@ -287,10 +317,29 @@ static bool forward_frame(struct port *port) {
   }
   if (!frame->targets)
     ++dropped_frames;
+  else {
+    frame->queued = true;
+    port->ingress_beats += frame->beats;
+  }
   release_frame(frame);
   port->incoming = NULL;
   port->complete = false;
   return true;
+}
+
+// A priority pause for the lossless priority stops or releases the output of the port.
+static void receive_control(unsigned index, const uint8_t *record) {
+  unsigned opcode = ethernet_flow_pipe_control_opcode(record);
+  if (opcode != ETHERNET_FLOW_PAUSE_GLOBAL && opcode != ETHERNET_FLOW_PAUSE_PRIORITY)
+    return;
+  ++pause_received;
+  if (pfc_priority < 0 || opcode != ETHERNET_FLOW_PAUSE_PRIORITY || !((record[17] >> pfc_priority) & 1))
+    return;
+  unsigned offset = 18 + 2 * (unsigned)pfc_priority;
+  bool paused = (record[offset] << 8 | record[offset + 1]) != 0;
+  if (trace_frames && paused != ports[index].paused)
+    fprintf(stderr, "port %u output %s\n", index, paused ? "paused" : "released");
+  ports[index].paused = paused;
 }
 
 static bool receive_frame(unsigned index) {
@@ -335,12 +384,21 @@ static bool receive_frame(unsigned index) {
     if (!beats) {
       frame->references = 1;
       frame->targets = 0;
+      frame->source = index;
+      frame->generation = port->generation;
+      frame->queued = false;
     }
     frame->beats = beats + 1;
     memcpy(frame->data + beats * ETHERNET_FLOW_PIPE_RECORD_BYTES, port->record,
            ETHERNET_FLOW_PIPE_RECORD_BYTES);
     port->incoming = frame;
     port->record_bytes = 0;
+    if (last && frame->beats == 1 && ethernet_flow_pipe_control_opcode(frame->data)) {
+      receive_control(index, frame->data);
+      release_frame(frame);
+      port->incoming = NULL;
+      return true;
+    }
     if (last) {
       bool flooded;
       port->complete = true;
@@ -364,23 +422,80 @@ static bool receive_frame(unsigned index) {
   return progress;
 }
 
-static bool transmit_frame(unsigned index) {
+static bool open_output(unsigned index) {
   struct port *port = &ports[index];
-  if (!port->head)
+  if (port->out_fd >= 0)
+    return true;
+  char tx_name[32];
+  pipe_name(tx_name, index, "tx");
+  port->out_fd = openat(root_fd, tx_name, O_WRONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+  if (port->out_fd < 0)
     return false;
-  if (port->out_fd < 0) {
-    char tx_name[32];
-    pipe_name(tx_name, index, "tx");
-    port->out_fd = openat(root_fd, tx_name, O_WRONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
-    if (port->out_fd < 0)
-      return false;
-    struct stat opened;
-    if (fstat(port->out_fd, &opened) < 0 || !same_file(&opened, &port->output)) {
-      close(port->out_fd);
-      port->out_fd = -1;
-      return false;
-    }
+  struct stat opened;
+  if (fstat(port->out_fd, &opened) < 0 || !same_file(&opened, &port->output) ||
+      ethernet_flow_pipe_shorten(port->out_fd) < 0) {
+    close(port->out_fd);
+    port->out_fd = -1;
+    return false;
   }
+  return true;
+}
+
+// The xoff state of a port follows the beats its frames occupy in the queues, a held xoff is repeated.
+static void flow_control(unsigned index, uint64_t now) {
+  struct port *port = &ports[index];
+  if (pfc_priority < 0)
+    return;
+  if (!port->xoff && port->ingress_beats >= xoff_limit) {
+    port->xoff = port->pause_due = true;
+  } else if (port->xoff && port->ingress_beats <= xon_limit) {
+    port->xoff = false;
+    port->pause_due = true;
+  } else if (port->xoff && now - port->pause_sent_ms >= PAUSE_REFRESH_MS) {
+    port->pause_due = true;
+  }
+}
+
+// A record of at most PIPE_BUF bytes enters the pipe completely or not at all.
+static bool transmit_pause(unsigned index, uint64_t now) {
+  struct port *port = &ports[index];
+  uint8_t data[ETHERNET_FLOW_PIPE_DATA_BYTES] = {0x01, 0x80, 0xc2, 0x00, 0x00, 0x01, [12] = 0x88, 0x08, 0x01, 0x01};
+  uint8_t record[ETHERNET_FLOW_PIPE_RECORD_BYTES];
+  unsigned time = port->xoff ? PAUSE_TIME : 0;
+  unsigned offset = 18 + 2 * (unsigned)pfc_priority;
+  data[17] = (uint8_t)(1u << pfc_priority);
+  data[offset] = (uint8_t)(time >> 8);
+  data[offset + 1] = (uint8_t)time;
+  ethernet_flow_pipe_encode(record, data, (UINT64_C(1) << 60) - 1, true);
+  if (write(port->out_fd, record, sizeof(record)) < 0) {
+    if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
+      fail_port(index, "receiver disconnected or output write failed");
+    return false;
+  }
+  port->pause_due = false;
+  port->pause_sent_ms = now;
+  ++pause_sent;
+  if (trace_frames)
+    fprintf(stderr, "port %u sent %s\n", index, port->xoff ? "xoff" : "xon");
+  return true;
+}
+
+// A pause frame goes out at the next frame boundary ahead of the queue, a paused output starts no further frame.
+static bool transmit_frame(unsigned index, uint64_t now) {
+  struct port *port = &ports[index];
+  bool boundary = !port->head || !port->head->offset;
+  if (!(port->pause_due && boundary) && (!port->head || (port->paused && boundary)))
+    return false;
+  if (!open_output(index))
+    return false;
+  bool progress = false;
+  if (port->pause_due && boundary) {
+    if (!transmit_pause(index, now))
+      return false;
+    progress = true;
+  }
+  if (!port->head || (port->paused && boundary))
+    return progress;
   struct queued_frame *node = port->head;
   size_t length = node->frame->beats * ETHERNET_FLOW_PIPE_RECORD_BYTES;
   ssize_t bytes = write(port->out_fd, node->frame->data + node->offset,
@@ -388,7 +503,7 @@ static bool transmit_frame(unsigned index) {
   if (bytes < 0) {
     if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
       fail_port(index, "receiver disconnected or output write failed");
-    return false;
+    return progress;
   }
   size_t before = node->offset / ETHERNET_FLOW_PIPE_RECORD_BYTES;
   node->offset += (size_t)bytes;
@@ -401,7 +516,7 @@ static bool transmit_frame(unsigned index) {
     free(node);
     ++delivered_frames;
   }
-  return bytes > 0;
+  return progress || bytes > 0;
 }
 
 static uint64_t milliseconds(void) {
@@ -427,23 +542,40 @@ int main(int argc, char **argv) {
   const char *root = NULL;
   for (int i = 1; i < argc; ++i) {
     if (!strcmp(argv[i], "--help")) {
-      puts("usage: ethernet_switch DIRECTORY [--frame-beats 152] "
-           "[--queue-beats 4096] [--trace]");
+      puts("usage: ethernet_switch DIRECTORY [--frame-beats 152] [--queue-beats 4096] "
+           "[--pfc-priority 3 | --no-pfc] [--xoff-beats 1024] [--xon-beats 512] [--trace]");
       return EXIT_SUCCESS;
     }
     if (!strcmp(argv[i], "--trace")) {
       trace_frames = true;
       continue;
     }
-    if ((!strcmp(argv[i], "--frame-beats") ||
-         !strcmp(argv[i], "--queue-beats")) &&
+    if (!strcmp(argv[i], "--no-pfc")) {
+      pfc_priority = -1;
+      continue;
+    }
+    if (!strcmp(argv[i], "--pfc-priority") && i + 1 < argc) {
+      const char *value = argv[++i];
+      if (value[0] < '0' || value[0] > '7' || value[1]) {
+        fprintf(stderr, "invalid priority: %s\n", value);
+        return EXIT_FAILURE;
+      }
+      pfc_priority = value[0] - '0';
+      continue;
+    }
+    if ((!strcmp(argv[i], "--frame-beats") || !strcmp(argv[i], "--queue-beats") ||
+         !strcmp(argv[i], "--xoff-beats") || !strcmp(argv[i], "--xon-beats")) &&
         i + 1 < argc) {
-      bool frame = !strcmp(argv[i], "--frame-beats");
+      const char *name = argv[i];
       size_t value = positive_number(argv[++i]);
-      if (frame)
+      if (!strcmp(name, "--frame-beats"))
         frame_limit = value;
-      else
+      else if (!strcmp(name, "--queue-beats"))
         queue_limit = value;
+      else if (!strcmp(name, "--xoff-beats"))
+        xoff_limit = value;
+      else
+        xon_limit = value;
     } else if (argv[i][0] != '-' && !root) {
       root = argv[i];
     } else {
@@ -451,9 +583,9 @@ int main(int argc, char **argv) {
       return EXIT_FAILURE;
     }
   }
-  if (!root || queue_limit < frame_limit) {
-    fprintf(stderr, "specify the device directory and a queue limit at least as large "
-                    "as the frame limit\n");
+  if (!root || queue_limit < frame_limit || xon_limit >= xoff_limit) {
+    fprintf(stderr, "specify the device directory, a queue limit at least as large "
+                    "as the frame limit and an xon limit below the xoff limit\n");
     return EXIT_FAILURE;
   }
   root_fd = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -476,8 +608,8 @@ int main(int argc, char **argv) {
   unsigned cursor = 0;
   fprintf(stderr,
           "switch ready, directory=%s frame_beats=%zu queue_beats=%zu "
-          "max_ports=%d\n",
-          root, frame_limit, queue_limit, MAX_PORTS);
+          "max_ports=%d pfc_priority=%d xoff_beats=%zu xon_beats=%zu\n",
+          root, frame_limit, queue_limit, MAX_PORTS, pfc_priority, xoff_limit, xon_limit);
   while (!stopping) {
     uint64_t now = milliseconds();
     if (now >= next_scan) {
@@ -492,7 +624,8 @@ int main(int argc, char **argv) {
         continue;
       if (first == MAX_PORTS)
         first = i;
-      progress |= transmit_frame(i);
+      flow_control(i, now);
+      progress |= transmit_frame(i, now);
       if (!ports[i].failed)
         progress |= receive_frame(i);
     }
@@ -507,7 +640,8 @@ int main(int argc, char **argv) {
   close(root_fd);
   fprintf(stderr,
           "switch stopped, received=%" PRIu64 " delivered=%" PRIu64 " flooded=%" PRIu64
-          " dropped=%" PRIu64 "\n",
-          received_frames, delivered_frames, flooded_frames, dropped_frames);
+          " dropped=%" PRIu64 " pause_received=%" PRIu64 " pause_sent=%" PRIu64 "\n",
+          received_frames, delivered_frames, flooded_frames, dropped_frames, pause_received,
+          pause_sent);
   return EXIT_SUCCESS;
 }

@@ -7,12 +7,15 @@
 #include <string>
 
 #include <EthernetFlow.hpp>
+#include "Configuration.hpp"
 #include "protocol.hpp"
 
 using ethernet_flow::Counters;
 using ethernet_flow::LinkStatus;
 
 enum RoleBits : uint32_t { ROLE_SEND = 1, ROLE_RECV = 2 };
+// The pause setting of a rank, global pause or a priority, flow control off is PAUSE_OFF.
+constexpr int32_t PAUSE_OFF = -2;
 
 // One rank's measurement of one case, gathered to rank zero as plain bytes.
 struct RankRecord {
@@ -27,6 +30,9 @@ struct RankRecord {
   uint32_t recv_timeout = 0;
   uint32_t stale_frames = 0;
   uint32_t mac_present = 0;
+  int32_t pause = ethernet_flow::PAUSE_GLOBAL;
+  uint32_t read_interval = 1;
+  uint32_t expect_pause = 0;
   uint32_t tx[ethernet_flow_test::TX_WORDS] = {};
   uint32_t rx[ethernet_flow_test::RX_WORDS] = {};
   Counters mac;
@@ -49,8 +55,18 @@ struct RankRecord {
     return cycles && clock_hz ? recv_bytes() * 8.0 / (double(cycles) / clock_hz) / 1e9 : 0.0;
   }
   double host_gbps() const { return host_elapsed_s > 0.0 ? recv_bytes() * 8.0 / host_elapsed_s / 1e9 : 0.0; }
+  // A pause expectation proves that the case congested the path, receivers sent pause frames and senders were paused.
+  bool pause_seen() const {
+    if (!mac_present) return false;
+    if ((expect_pause & EXPECT_PAUSE_RECEIVERS) && (role & ROLE_RECV) && mac.tx_pause_frames == 0) return false;
+    if ((expect_pause & EXPECT_PAUSE_SENDERS) && (role & ROLE_SEND) &&
+        (mac.rx_pause_frames == 0 || mac.tx_paused_cycles == 0))
+      return false;
+    return true;
+  }
   bool ok() const {
     if (send_timeout || recv_timeout) return false;
+    if (expect_pause && !pause_seen()) return false;
     if ((role & ROLE_SEND) && tx[ethernet_flow_test::TX_FRAMES] != frames()) return false;
     if (role & ROLE_RECV)
       return rx[ethernet_flow_test::RX_FRAMES] == expected_frames && rx[ethernet_flow_test::RX_LOST] == 0 && rx[ethernet_flow_test::RX_HEADER_ERRORS] == 0 &&
@@ -68,6 +84,11 @@ inline std::string role_name(uint32_t role) {
   }
 }
 
+inline std::string pause_text(int32_t pause) {
+  if (pause == PAUSE_OFF) return "off";
+  return pause == ethernet_flow::PAUSE_GLOBAL ? "global" : std::to_string(pause);
+}
+
 inline void print_csv_header(std::ostream &out) {
   out << "label,mode,ranks,rank,role,size,packets,iterations,expected_frames,"
          "sent_frames,sent_beats,send_stall_cycles,send_active_cycles,send_total_cycles,send_timeout,"
@@ -81,7 +102,8 @@ inline void print_csv_header(std::ostream &out) {
          "cmac_rx_pause,cmac_rx_user_pause,cmac_rx_dropped,cmac_tx_paused_count,cmac_tx_paused_cycles,"
          "cmac_pause_requests,cmac_pause_inflight_max,"
          "link_rx_status,link_rx_aligned,link_rx_misaligned,link_rx_aligned_err,link_rx_hi_ber,"
-         "link_rx_remote_fault,link_rx_local_fault,link_rx_got_signal_os,link_tx_local_fault\n";
+         "link_rx_remote_fault,link_rx_local_fault,link_rx_got_signal_os,link_tx_local_fault,"
+         "pause,rx_interval\n";
 }
 
 inline void print_csv_row(std::ostream &out, const std::string &label, const std::string &mode, int ranks,
@@ -109,7 +131,7 @@ inline void print_csv_row(std::ostream &out, const std::string &label, const std
       << r.mac.pause_inflight_max << ',' << r.link.rx_status << ','
       << r.link.rx_aligned << ',' << r.link.rx_misaligned << ',' << r.link.rx_aligned_err << ',' << r.link.rx_hi_ber
       << ',' << r.link.rx_remote_fault << ',' << r.link.rx_local_fault << ',' << r.link.rx_got_signal_os << ','
-      << r.link.tx_local_fault << '\n';
+      << r.link.tx_local_fault << ',' << pause_text(r.pause) << ',' << r.read_interval << '\n';
 }
 
 inline void print_summary(std::ostream &out, const std::string &label, const RankRecord &r) {

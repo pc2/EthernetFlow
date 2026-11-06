@@ -43,6 +43,17 @@ endif
 PAUSE_QUANTA  ?= 65535
 PAUSE_REFRESH ?= 32767
 
+# Pause class at reset, global for 802.3x pause or a priority from 0 to 7 for priority flow control.
+# The class value is 0 for global pause and 8 plus the priority for priority flow control.
+PAUSE_PRIORITY ?= global
+ifeq ($(PAUSE_PRIORITY),global)
+  PAUSE_CLASS := 0
+else ifneq ($(filter $(PAUSE_PRIORITY),0 1 2 3 4 5 6 7),)
+  PAUSE_CLASS := $(shell echo $$(( 8 + $(PAUSE_PRIORITY) )))
+else
+  $(error PAUSE_PRIORITY must be global or a priority from 0 to 7)
+endif
+
 # Stream width in bytes and FIFO sizes in bytes.
 STREAM_WIDTH := 64
 
@@ -100,7 +111,7 @@ $(BUILD_DIR)/rtl/hw_emu/ethernet_flow_1.v: $(ETHERNET_FLOW_DIR)/rtl/ethernet_flo
 	sed -i 's/@@@instance@@@/1/g' $@
 
 # The define file follows the variables on the command line, not only the Makefile.
-SETTINGS := $(PADDING_MODE):$(RX_FIFO_DEPTH):$(RX_FIFO_PROG_FULL):$(RX_FIFO_PROG_EMPTY):$(TX_FIFO_DEPTH):$(RS_FEC):$(PAUSE_QUANTA):$(PAUSE_REFRESH)
+SETTINGS := $(PADDING_MODE):$(RX_FIFO_DEPTH):$(RX_FIFO_PROG_FULL):$(RX_FIFO_PROG_EMPTY):$(TX_FIFO_DEPTH):$(RS_FEC):$(PAUSE_QUANTA):$(PAUSE_REFRESH):$(PAUSE_CLASS)
 SETTINGS_FILE := $(BUILD_DIR)/rtl/.settings
 
 .PHONY: FORCE
@@ -127,6 +138,7 @@ $(BUILD_DIR)/rtl/ethernet_flow_define.v: $(ETHERNET_FLOW_DIR)/Makefile $(SETTING
 		"\`undef ETHERNET_FLOW_RS_FEC" \
 		"\`undef ETHERNET_FLOW_PAUSE_QUANTA" \
 		"\`undef ETHERNET_FLOW_PAUSE_REFRESH" \
+		"\`undef ETHERNET_FLOW_PAUSE_CLASS" \
 		"\`define ETHERNET_FLOW_PADDING_MODE $(PADDING_MODE)" \
 		"\`define ETHERNET_FLOW_RX_FIFO_DEPTH $(RX_FIFO_DEPTH)" \
 		"\`define ETHERNET_FLOW_RX_FIFO_DEPTH_LOG2 $(RX_FIFO_DEPTH_LOG2)" \
@@ -136,7 +148,8 @@ $(BUILD_DIR)/rtl/ethernet_flow_define.v: $(ETHERNET_FLOW_DIR)/Makefile $(SETTING
 		"\`define ETHERNET_FLOW_TX_FIFO_DEPTH_LOG2 $(TX_FIFO_DEPTH_LOG2)" \
 		"\`define ETHERNET_FLOW_RS_FEC 1'b$(RS_FEC)" \
 		"\`define ETHERNET_FLOW_PAUSE_QUANTA 16'd$(PAUSE_QUANTA)" \
-		"\`define ETHERNET_FLOW_PAUSE_REFRESH 16'd$(PAUSE_REFRESH)" > $@
+		"\`define ETHERNET_FLOW_PAUSE_REFRESH 16'd$(PAUSE_REFRESH)" \
+		"\`define ETHERNET_FLOW_PAUSE_CLASS 4'd$(PAUSE_CLASS)" > $@
 
 $(BUILD_DIR)/rtl/hw/ethernet_flow_define.v: $(BUILD_DIR)/rtl/ethernet_flow_define.v
 	mkdir -p $(BUILD_DIR)/rtl/hw
@@ -233,12 +246,12 @@ ethernet_sw_emu: $(BUILD_DIR)/ethernet_flow_sw_emu.xo
 SW_EMU_LAYOUT_FILE := $(BUILD_DIR)/.ethernet_flow_sw_emu_layout
 
 $(SW_EMU_LAYOUT_FILE): FORCE | $(BUILD_DIR)
-	printf '%s:%s:%s\n' '$(PLATFORM)' '$(PADDING_MODE)' '$(RS_FEC)' > $@.tmp
+	printf '%s:%s:%s:%s\n' '$(PLATFORM)' '$(PADDING_MODE)' '$(RS_FEC)' '$(PAUSE_CLASS)' > $@.tmp
 	if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm -f $@.tmp; fi
 
 $(BUILD_DIR)/ethernet_flow_sw_emu.xo: $(ETHERNET_FLOW_DIR)/hls/ethernet_flow_sw_emu.cpp $(ETHERNET_FLOW_DIR)/include/ethernet_flow_pipe.h $(SW_EMU_LAYOUT_FILE) | $(BUILD_DIR)
 	v++ --compile --platform $(PLATFORM) --target sw_emu --save-temps --debug \
-	    -DPADDING_MODE=$(PADDING_MODE) -DRS_FEC=$(RS_FEC) -I$(ETHERNET_FLOW_DIR)/include \
+	    -DPADDING_MODE=$(PADDING_MODE) -DRS_FEC=$(RS_FEC) -DPAUSE_CLASS=$(PAUSE_CLASS) -I$(ETHERNET_FLOW_DIR)/include \
 	    --temp_dir $(BUILD_DIR)/_x_ethernet_flow_sw_emu \
 	    --kernel ethernet_flow_sw_emu --output $@ $<
 

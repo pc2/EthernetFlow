@@ -11,7 +11,8 @@
 //   0x018 configuration     RO  build parameters
 //   0x01c fifo thresholds   RO  RX FIFO pause thresholds in beats
 //   0x020 link status       RO  link state bits
-//   0x024 control           RW  bit 0 RS-FEC, bit 1 loopback, bit 2 honor received pause, bit 3 request pause
+//   0x024 control           RW  bit 0 RS-FEC, bit 1 loopback, bit 2 honor received pause, bit 3 request pause,
+//                               bits 6:4 priority, bit 7 priority flow control on that priority instead of global pause
 //   0x028 pause timing      RW  bits 15:0 pause quanta, bits 31:16 refresh quanta
 //   0x02c fifo status       RO  FIFO threshold flags
 //   0x030 counters          RO  COUNTER_WORDS consecutive words, the monitor defines their order
@@ -42,7 +43,7 @@ module ethernet_flow_control_s_axi #(
     // control register signals
     output reg          core_reset,
     output reg          counter_reset,
-    output reg  [3:0]   control,
+    output reg  [7:0]   control,
     output reg  [31:0]  pause_timing,
     input wire  [31:0]  configuration,
     input wire  [31:0]  fifo_thresholds,
@@ -63,8 +64,8 @@ localparam [9:0]
     WORD_FIFO_STATUS     = 10'h00b,
     WORD_COUNTERS        = 10'h00c;
 
-// Both pause directions are active at reset.
-localparam [3:0]  CONTROL_DEFAULT      = {2'b11, 1'b0, `ETHERNET_FLOW_RS_FEC};
+// Both pause directions are active at reset, with the pause class of the build.
+localparam [7:0]  CONTROL_DEFAULT      = {`ETHERNET_FLOW_PAUSE_CLASS, 2'b11, 1'b0, `ETHERNET_FLOW_RS_FEC};
 localparam [31:0] PAUSE_TIMING_DEFAULT = {`ETHERNET_FLOW_PAUSE_REFRESH, `ETHERNET_FLOW_PAUSE_QUANTA};
 
 assign BRESP = 2'b00;
@@ -121,7 +122,7 @@ always @(posedge ACLK) begin
         case (write_word)
             WORD_CORE_RESET:    if (write_strobe[0]) core_reset <= write_data[0];
             WORD_COUNTER_RESET: if (write_strobe[0]) counter_reset <= write_data[0];
-            WORD_CONTROL:       if (write_strobe[0]) control <= write_data[3:0];
+            WORD_CONTROL:       if (write_strobe[0]) control <= write_data[7:0];
             WORD_PAUSE_TIMING:  pause_timing <= (pause_timing & ~write_mask) | (write_data & write_mask);
             default: ;
         endcase
@@ -153,7 +154,7 @@ always @(posedge ACLK) begin
                 WORD_CONFIGURATION:   read_data <= configuration;
                 WORD_FIFO_THRESHOLDS: read_data <= fifo_thresholds;
                 WORD_LINK_STATUS:     read_data <= link_status;
-                WORD_CONTROL:         read_data <= {28'b0, control};
+                WORD_CONTROL:         read_data <= {24'b0, control};
                 WORD_PAUSE_TIMING:    read_data <= pause_timing;
                 WORD_FIFO_STATUS:     read_data <= {24'b0, fifo_status};
                 default:              read_data <= 32'b0;

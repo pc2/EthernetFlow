@@ -9,6 +9,7 @@ set -euo pipefail
 xclbin="${1:?path to ethernet_flow_test_hw.xclbin required}"
 : "${RUN_RANKS:?RUN_RANKS required}"
 export SIZES="${SIZES:-1500}" PKTS="${PKTS:-1000}" ITERATIONS="${ITERATIONS:-1}" STRICT="${STRICT:-0}" RS_FEC="${RS_FEC:-}"
+export PFC_PRIORITY="${PFC_PRIORITY:-3}"
 # Slurm runs a copy of this script from its spool directory, the submit directory is the repository root.
 export CI_PROJECT_DIR="${CI_PROJECT_DIR:-${SLURM_SUBMIT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}}"
 [[ -f "$CI_PROJECT_DIR/env.sh" ]] || { echo "env.sh not found in $CI_PROJECT_DIR, submit from the repository root" >&2; exit 1; }
@@ -21,7 +22,7 @@ switch_tests=()
 for test in ${TESTS//+/ }; do
   case "$test" in
     check_link|check_direct) ;;
-    direct) direct_tests+=("$test") ;;
+    direct|pause|pfc|nopause) direct_tests+=("$test") ;;
     *) switch_tests+=("$test") ;;
   esac
 done

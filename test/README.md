@@ -38,6 +38,17 @@ Before the measurement every rank broadcasts a few frames so the switch learns a
 A switch port starts forwarding a few seconds after link up and learning lags behind forwarding, so the rounds repeat until both checks pass on every rank or `--warmup-timeout-ms` expires, and the host prints the rounds and seconds it took.
 With one rank the sender feeds its own receiver.
 
+## Flow Control
+
+`--pause` sets flow control on every rank before the warmup, `off`, `global`, or a priority from 0 to 7 for priority flow control, unset keeps the image default.
+`--rx-interval N` lets the receiver read at most one beat in N cycles, so with four it falls well below the line rate at every frame size and congests its link.
+`--expect-pause` fails a row of the measured cases unless the path congested, `receivers` must have sent pause frames, `senders` must have received pause frames and been paused, `both` asks for both.
+The warmup and the drain runs read at full speed without expectations.
+The CSV records the pause setting and the read interval of every row.
+
+The PC2 Ethernet switch is a Huawei CloudEngine 9860, its FPGA ports are meant to run priority flow control on priority 3 with port priority 3, so the untagged test frames land in the lossless queue.
+`PFC_PRIORITY` selects another priority for the hardware cases.
+
 ## Build
 
 ```bash
@@ -66,13 +77,13 @@ BUILD_DIR=work/emu test/scripts/run_emu.sh sw_emu direct 2 --mode bidir --sizes 
   --idle-timeout-ms 200 --strict
 ```
 
-The CI command files `ci/emu-build.sh` and `ci/emu-run.sh` take `TARGET`, `TOPOLOGY`, `RUN_RANKS` and the case from the environment, `ci/matrix/emu-run.txt` lists the combinations.
+The CI command files `ci/emu-build.sh` and `ci/emu-run.sh` take `TARGET`, `TOPOLOGY`, `RUN_RANKS` and the case from the environment, the optional `PAUSE`, `RX_INTERVAL` and `EXPECT_PAUSE` select a flow control case, `ci/matrix/emu-run.txt` lists the combinations.
 In hw_emu the idle timeout and the drain idle time count simulated cycles, so both stay at a millisecond, `--idle-timeout-ms 1 --drain-idle-ms 1`.
 The host polls the kernel state instead of blocking in `xrt::run::wait`, which sleeps for its whole timeout in hw_emu.
 
 Hardware runs need an FPGA allocation and use the same command files as CI.
 One job runs a link check per requested topology and then the cases listed in `TESTS`, `RUN_RANKS` selects the FPGAs, three per node, and `TESTS`, `SIZES` and `PKTS` take plus separated lists.
-`RS_FEC` set to 0 or 1 selects RS-FEC at link up, the Ethernet switch ports run without it.
+`RS_FEC` set to 0 or 1 selects RS-FEC at link up, the Ethernet switch ports run without it, `PFC_PRIORITY` the priority of the priority flow control cases.
 
 ```bash
 sbatch -A <account> -N 1 -n 3 --ntasks-per-node=3 \
@@ -100,6 +111,11 @@ Results land in `work/<job>-hw/<test>/results.csv` and `link.csv`, `host.log` ho
 | `incast` | 3, 5, 9 | Two to eight senders into one port. |
 | `multicast` | 3, 5, 9 | One sender replicated to two to eight ports. |
 | `soak` | 2 | A thousand bursts of a million frames in both directions. |
+| `pause` | 2 | A receiver reading one beat in four cycles over a point to point link with global pause, which must stay lossless and pause the sender, strict. |
+| `pfc` | 2 | The same with priority flow control on `PFC_PRIORITY`, strict. |
+| `nopause` | 2 | The same receiver without flow control, which must lose frames to show that the link congests. |
+| `pfc_switch` | 2 | The slow receiver behind the switch with priority flow control, the receiver must send pause frames. |
+| `pfc_incast` | 3, 9 | Senders into one port behind the switch with priority flow control, the switch must pause the senders. |
 
-The matrix in `ci/matrix/hw-run.txt` defines 17 jobs, `ci/check_matrix.py` validates it.
+The matrix in `ci/matrix/hw-run.txt` defines 23 jobs, `ci/check_matrix.py` validates it.
 The CI pipeline and the evaluation book are described in the [library README](../README.md).

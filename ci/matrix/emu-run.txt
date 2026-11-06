@@ -43,3 +43,38 @@ MODE=multicast
 SIZES=64
 PKTS=10
 ITERATIONS=1
+
+# Flow control in the simulator, a receiver at a quarter of the link rate is paused without loss.
+TARGET=hw_emu
+TOPOLOGY=direct
+RUN_RANKS=2
+MODE=unicast
+SIZES=1500
+PKTS=100
+ITERATIONS=1
+PAUSE=global,3
+RX_INTERVAL=4
+EXPECT_PAUSE=both
+
+# The software switch honors priority flow control from the slow receiver on its lossless priority.
+TARGET=hw_emu
+TOPOLOGY=switch
+RUN_RANKS=2
+MODE=unicast
+SIZES=1500
+PKTS=100
+ITERATIONS=1
+PAUSE=3
+RX_INTERVAL=4
+EXPECT_PAUSE=receivers
+
+# Two senders into one port fill the queue of the software switch, which pauses the senders.
+TARGET=hw_emu
+TOPOLOGY=switch
+RUN_RANKS=3
+MODE=incast
+SIZES=1500
+PKTS=200
+ITERATIONS=1
+PAUSE=3
+EXPECT_PAUSE=senders

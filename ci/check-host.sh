@@ -18,5 +18,14 @@ make -n -f "$CI_PROJECT_DIR/ethernet_flow.mk" ETHERNET_FLOW_DIR="$CI_PROJECT_DIR
 # The testbenches run in xsim from the job directory, the define file comes from the build directory.
 make -f "$CI_PROJECT_DIR/Makefile" BUILD_DIR="$PWD/ethernet-flow" \
   run_control_s_axi_tb run_padding_tb run_pause_tb run_link_tb run_hw_emu_tb 2>&1 | tee testbench.log
-bash -n "$CI_PROJECT_DIR"/ci/*.sh "$CI_PROJECT_DIR"/tools/*.sh "$CI_PROJECT_DIR"/test/scripts/*.sh "$CI_PROJECT_DIR"/test/scripts/slurm/*.sh
+# xsim exits with status zero after $fatal, so the log decides, every testbench prints one PASS line.
+if grep -q '^Fatal:' testbench.log || [[ "$(grep -c '^PASS: ' testbench.log)" -ne 5 ]]; then
+  echo "a testbench failed, see testbench.log" >&2
+  exit 1
+fi
+# bash -n checks only its first file, so every script gets its own call.
+for script in "$CI_PROJECT_DIR"/ci/*.sh "$CI_PROJECT_DIR"/tools/topomux "$CI_PROJECT_DIR"/test/scripts/*.sh \
+  "$CI_PROJECT_DIR"/test/scripts/slurm/*.sh; do
+  bash -n "$script"
+done
 python3 "$CI_PROJECT_DIR/ci/check_matrix.py" "$CI_PROJECT_DIR/ci/matrix" 2>&1 | tee matrix.log

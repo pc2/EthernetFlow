@@ -107,6 +107,12 @@ static const uint32_t CONTROL_RS_FEC   = 0x00000001;
 static const uint32_t CONTROL_LOOPBACK = 0x00000002;
 static const uint32_t CONTROL_RX_PAUSE = 0x00000004;
 static const uint32_t CONTROL_TX_PAUSE = 0x00000008;
+static const uint32_t CONTROL_PAUSE_CLASS = 0x000000f0;
+static const unsigned CONTROL_PAUSE_CLASS_SHIFT = 4;
+
+// A pause class is global pause, or priority flow control on a priority from 0 to 7.
+static const int PAUSE_GLOBAL = -1;
+static const uint32_t PAUSE_CLASS_PFC = 0x8;
 
 // masks for configuration bits
 static const uint32_t PADDING_MODE       = 0x00000003;
@@ -114,6 +120,13 @@ static const uint32_t RX_FIFO_DEPTH_LOG2 = 0x0000007c;
 static const uint32_t TX_FIFO_DEPTH_LOG2 = 0x00000f80;
 static const uint32_t RS_FEC_DEFAULT     = 0x00001000;
 static const uint32_t HW_EMU             = 0x00002000;
+static const uint32_t PAUSE_CLASS_DEFAULT = 0x0003c000;
+static const unsigned PAUSE_CLASS_DEFAULT_SHIFT = 14;
+
+inline int pause_priority_of_class(uint32_t pause_class)
+{
+    return (pause_class & PAUSE_CLASS_PFC) ? int(pause_class & 0x7) : PAUSE_GLOBAL;
+}
 
 // the sw_emu kernel reports its configuration through a buffer
 static const uint32_t SW_EMU_CONFIGURATION_READY = 0x80000000;
@@ -339,6 +352,7 @@ public:
         std::cout << "RX FIFO pause request threshold: " << fifo_prog_full_threshold << std::endl;
         std::cout << "RX FIFO pause release threshold: " << fifo_prog_empty_threshold << std::endl;
         std::cout << "RS-FEC at reset: " << rs_fec_default << std::endl;
+        std::cout << "pause at reset: " << pause_name(pause_priority_default) << std::endl;
         std::cout << "hardware emulation: " << hw_emu << std::endl;
     }
 
@@ -470,6 +484,32 @@ public:
     void set_tx_pause(bool enable)
     {
         set_control(CONTROL_TX_PAUSE, enable);
+    }
+
+    // PAUSE_GLOBAL for global pause, otherwise the priority of priority flow control.
+    int pause_priority()
+    {
+        return pause_priority_of_class((get_control() & CONTROL_PAUSE_CLASS) >> CONTROL_PAUSE_CLASS_SHIFT);
+    }
+
+    // The class of sent and honored pause frames, a switch with priority flow control needs its lossless priority.
+    // In global mode every received class stops the transmitter, with a priority only that priority and global pause.
+    // The kernel applies a new class between two pause requests.
+    void set_pause_priority(int priority)
+    {
+        if (priority < PAUSE_GLOBAL || priority > 7) throw std::invalid_argument("pause priority must be global or 0 to 7");
+        const uint32_t pause_class = priority == PAUSE_GLOBAL ? 0 : PAUSE_CLASS_PFC | uint32_t(priority);
+        const uint32_t control = (get_control() & ~CONTROL_PAUSE_CLASS) | (pause_class << CONTROL_PAUSE_CLASS_SHIFT);
+        if (is_sw_emu) {
+            sw_emu_control = control;
+        } else {
+            ip.write_register(CONTROL_ADDRESS, control);
+        }
+    }
+
+    static std::string pause_name(int priority)
+    {
+        return priority == PAUSE_GLOBAL ? "global" : "priority " + std::to_string(priority);
     }
 
     uint16_t pause_quanta()
@@ -659,6 +699,7 @@ public:
     uint32_t rx_fifo_depth = 0;
     uint32_t tx_fifo_depth = 0;
     bool rs_fec_default = false;
+    int pause_priority_default = PAUSE_GLOBAL;
     bool hw_emu = false;
     uint16_t fifo_prog_full_threshold = 0;
     uint16_t fifo_prog_empty_threshold = 0;
@@ -684,6 +725,7 @@ private:
         rx_fifo_depth = 1u << ((configuration & RX_FIFO_DEPTH_LOG2) >> 2);
         tx_fifo_depth = 1u << ((configuration & TX_FIFO_DEPTH_LOG2) >> 7);
         rs_fec_default = configuration & RS_FEC_DEFAULT;
+        pause_priority_default = pause_priority_of_class((configuration & PAUSE_CLASS_DEFAULT) >> PAUSE_CLASS_DEFAULT_SHIFT);
         hw_emu = configuration & HW_EMU;
         uint32_t fifo_thresholds = ip.read_register(FIFO_THRESHOLDS_ADDRESS);
         fifo_prog_full_threshold = (fifo_thresholds & 0xffff0000) >> 16;
@@ -705,6 +747,9 @@ private:
                 tx_fifo_depth = 0;
                 rs_fec_default = configuration & RS_FEC_DEFAULT;
                 if (rs_fec_default) sw_emu_control |= CONTROL_RS_FEC;
+                const uint32_t pause_class = (configuration & PAUSE_CLASS_DEFAULT) >> PAUSE_CLASS_DEFAULT_SHIFT;
+                pause_priority_default = pause_priority_of_class(pause_class);
+                sw_emu_control |= pause_class << CONTROL_PAUSE_CLASS_SHIFT;
                 hw_emu = false;
                 fifo_prog_full_threshold = 0;
                 fifo_prog_empty_threshold = 0;
@@ -728,6 +773,7 @@ private:
         rx_fifo_depth = other.rx_fifo_depth;
         tx_fifo_depth = other.tx_fifo_depth;
         rs_fec_default = other.rs_fec_default;
+        pause_priority_default = other.pause_priority_default;
         hw_emu = other.hw_emu;
         fifo_prog_full_threshold = other.fifo_prog_full_threshold;
         fifo_prog_empty_threshold = other.fifo_prog_empty_threshold;

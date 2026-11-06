@@ -8,12 +8,14 @@
 // rank{r}/link_i{i}_rx, a link to the tx FIFO of its peer, or to its own FIFO for a loopback.
 // A device such as the software switch owns a directory named after it with the same layout, eth/link_i{p}_tx.
 // A record carries one beat, 64 data bytes, 8 keep bytes and 4 last bytes in little endian order.
+// Pause frames travel as MAC control frames of one record like on a real link.
 
 #ifndef ETHERNET_FLOW_PIPE_H
 #define ETHERNET_FLOW_PIPE_H
 
-#ifndef _POSIX_C_SOURCE
-#define _POSIX_C_SOURCE 200809L
+// F_SETPIPE_SZ is a Linux extension.
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
 #endif
 
 #include <errno.h>
@@ -33,6 +35,10 @@
 #define ETHERNET_FLOW_PIPE_LAST_BYTES 4
 #define ETHERNET_FLOW_PIPE_RECORD_BYTES 76
 #define ETHERNET_FLOW_PIPE_PATH_BYTES 4096
+
+// Opcodes of the global pause of IEEE 802.3 annex 31B and the priority pause of IEEE 802.1Qbb.
+#define ETHERNET_FLOW_PAUSE_GLOBAL 0x0001u
+#define ETHERNET_FLOW_PAUSE_PRIORITY 0x0101u
 
 // Byte zero carries stream data bits seven through zero.
 static inline void ethernet_flow_pipe_encode(uint8_t record[ETHERNET_FLOW_PIPE_RECORD_BYTES],
@@ -58,6 +64,22 @@ static inline uint32_t ethernet_flow_pipe_last(const uint8_t record[ETHERNET_FLO
   for (unsigned i = 0; i < ETHERNET_FLOW_PIPE_LAST_BYTES; ++i)
     last |= (uint32_t)record[ETHERNET_FLOW_PIPE_DATA_BYTES + ETHERNET_FLOW_PIPE_KEEP_BYTES + i] << (8 * i);
   return last;
+}
+
+// Returns the opcode of a MAC control frame of one record, or zero for any other record.
+// The record must start a frame, the reserved address 01-80-C2-00-00-01 and EtherType 0x8808 mark the frame.
+static inline unsigned ethernet_flow_pipe_control_opcode(const uint8_t record[ETHERNET_FLOW_PIPE_RECORD_BYTES]) {
+  static const uint8_t address[6] = {0x01, 0x80, 0xc2, 0x00, 0x00, 0x01};
+  if (ethernet_flow_pipe_last(record) != 1 || memcmp(record, address, sizeof(address)) || record[12] != 0x88 ||
+      record[13] != 0x08)
+    return 0;
+  return (unsigned)record[14] << 8 | record[15];
+}
+
+// The pipe buffer holds the data in flight between two ports, one page keeps it as short as a cable,
+// because the RX FIFO absorbs only a limited amount of data after a pause request.
+static inline int ethernet_flow_pipe_shorten(int fd) {
+  return fcntl(fd, F_SETPIPE_SZ, 4096) < 0 ? -1 : 0;
 }
 
 // The rank comes from the MPI launcher or from ETHERNET_FLOW_RANK, a single process is rank zero.

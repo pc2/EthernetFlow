@@ -63,10 +63,11 @@ extern "C" {
 
 // Receives frames until the expected count arrives or the stream stays idle, checking
 // addresses, headers, lengths, per source sequence numbers and the payload pattern.
+// A read interval above one reads at most one beat in that many cycles, so the receiver falls behind the link.
 void eth_recv(hls::stream<axis_word_t> &rx_axis, data_t *capture_mem, unsigned *status, unsigned local_mac_hi,
               unsigned local_mac_lo, unsigned group_mac_hi, unsigned group_mac_lo, unsigned ethertype,
               unsigned packet_size, unsigned expected_frames, unsigned capture_beats, unsigned idle_timeout_cycles,
-              unsigned pattern_seed) {
+              unsigned pattern_seed, unsigned read_interval) {
 #pragma HLS INTERFACE axis port = rx_axis
 #pragma HLS INTERFACE m_axi port = capture_mem offset = slave bundle = gmem0
 #pragma HLS INTERFACE m_axi port = status offset = slave bundle = gmem1
@@ -80,6 +81,7 @@ void eth_recv(hls::stream<axis_word_t> &rx_axis, data_t *capture_mem, unsigned *
 #pragma HLS INTERFACE s_axilite port = capture_beats
 #pragma HLS INTERFACE s_axilite port = idle_timeout_cycles
 #pragma HLS INTERFACE s_axilite port = pattern_seed
+#pragma HLS INTERFACE s_axilite port = read_interval
 #pragma HLS INTERFACE s_axilite port = return
 
   const unsigned beats_per_frame = (packet_size + DATA_WIDTH_BYTES - 1) / DATA_WIDTH_BYTES;
@@ -101,7 +103,8 @@ void eth_recv(hls::stream<axis_word_t> &rx_axis, data_t *capture_mem, unsigned *
   }
   data_t capture[CAPTURE_BEATS];
 
-  unsigned frames = 0, beats = 0, foreign = 0, payload_errors = 0, captured = 0, idle = 0;
+  unsigned frames = 0, beats = 0, foreign = 0, payload_errors = 0, captured = 0, idle = 0, wait = 0;
+  const unsigned read_gap = read_interval > 1 ? read_interval - 1 : 0;
   ap_uint<64> bytes = 0, cycle = 0, first_cycle = 0, last_cycle = 0;
   unsigned beat_in_frame = 0, frame_sequence = 0, frame_source = 0;
   bool frame_accepted = false, frame_valid = false, frame_length_error = false;
@@ -125,7 +128,10 @@ recv_loop:
       account(acc, end, deferred);
       end.fire = false;
       axis_word_t word;
-      if (rx_axis.read_nb(word)) {
+      const bool ready = wait == 0;
+      if (!ready) wait--;
+      if (ready && rx_axis.read_nb(word)) {
+        wait = read_gap;
         idle = 0;
         if (beats == 0) first_cycle = cycle;
         last_cycle = cycle;
