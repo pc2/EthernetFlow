@@ -24,6 +24,22 @@ PKTS=1
 ITERATIONS=1
 STRICT=1
 
+# Both ports of one card connected to each other through the optical switch.
+TEST=check_pair,pair
+RUN_RANKS=1
+SIZES=64+1500+9000
+PKTS=10000
+ITERATIONS=10
+STRICT=1
+
+# Both ports of every card on the switch at the same time.
+TEST=dual
+RUN_RANKS=2,3
+SIZES=64+1500+9000
+PKTS=10000
+ITERATIONS=10
+STRICT=0
+
 # Point to point optical link without the switch.
 TEST=direct
 RUN_RANKS=2

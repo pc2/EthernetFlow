@@ -16,13 +16,16 @@ export CI_PROJECT_DIR="${CI_PROJECT_DIR:-${SLURM_SUBMIT_DIR:-$(cd "$(dirname "${
 source "$CI_PROJECT_DIR/env.sh"
 
 # TESTS lists the cases separated by plus signs.
-# The direct cases follow a point to point link check and the switch cases a switch link check, without any case only the switch link check runs.
+# The direct cases follow a point to point link check, the pair cases a check of both ports of one card and the switch
+# cases a switch link check, without any case only the switch link check runs.
 direct_tests=()
+pair_tests=()
 switch_tests=()
 for test in ${TESTS//+/ }; do
   case "$test" in
-    check_link|check_direct) ;;
+    check_link|check_direct|check_pair) ;;
     direct|pause|pfc|nopause) direct_tests+=("$test") ;;
+    pair) pair_tests+=("$test") ;;
     *) switch_tests+=("$test") ;;
   esac
 done
@@ -30,7 +33,10 @@ tests=()
 if (( ${#direct_tests[@]} > 0 )); then
   tests+=(check_direct "${direct_tests[@]}")
 fi
-if (( ${#switch_tests[@]} > 0 || ${#direct_tests[@]} == 0 )); then
+if (( ${#pair_tests[@]} > 0 )); then
+  tests+=(check_pair "${pair_tests[@]}")
+fi
+if (( ${#switch_tests[@]} > 0 || ${#direct_tests[@]} + ${#pair_tests[@]} == 0 )); then
   tests+=(check_link "${switch_tests[@]}")
 fi
 
@@ -45,7 +51,7 @@ bash "$CI_PROJECT_DIR/ci/hw-host.sh"
 status=0
 skip=0
 for test in "${tests[@]}"; do
-  if [[ "$test" == check_link || "$test" == check_direct ]]; then
+  if [[ "$test" == check_* ]]; then
     skip=0
   elif (( skip )); then
     echo "=== $test skipped after a failed link check"
@@ -60,7 +66,7 @@ for test in "${tests[@]}"; do
   echo "=== $test exit $case_status"
   if [[ "$case_status" -ne 0 ]]; then
     [[ "$status" -ne 0 ]] || status=$case_status
-    [[ "$test" != check_link && "$test" != check_direct ]] || skip=1
+    [[ "$test" != check_* ]] || skip=1
   fi
 done
 exit "$status"

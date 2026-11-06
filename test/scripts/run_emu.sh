@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# run_emu.sh <sw_emu|hw_emu> <loopback|direct|switch> <ranks> [host args...]
+# run_emu.sh <sw_emu|hw_emu> <loopback|direct|switch|pair> <ranks> [host args...]
 # Lays out the emulated links with topomux, starts the software switch for the switch topology and runs one host per rank.
 # BUILD_DIR holds the host, the image, emconfig.json and ethernet_switch, the links directory is created inside it.
+# LINKS_PER_FPGA sets how many ports of every rank the topology connects, pair always connects port 0 with port 1.
 set -euo pipefail
 
-target="${1:?usage: run_emu.sh <sw_emu|hw_emu> <loopback|direct|switch> <ranks> [host args...]}"
-topology="${2:?usage: run_emu.sh <sw_emu|hw_emu> <loopback|direct|switch> <ranks> [host args...]}"
-ranks="${3:?usage: run_emu.sh <sw_emu|hw_emu> <loopback|direct|switch> <ranks> [host args...]}"
+target="${1:?usage: run_emu.sh <sw_emu|hw_emu> <loopback|direct|switch|pair> <ranks> [host args...]}"
+topology="${2:?usage: run_emu.sh <sw_emu|hw_emu> <loopback|direct|switch|pair> <ranks> [host args...]}"
+ranks="${3:?usage: run_emu.sh <sw_emu|hw_emu> <loopback|direct|switch|pair> <ranks> [host args...]}"
+links_per_fpga="${LINKS_PER_FPGA:-1}"
 shift 3
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 build_dir="$(cd "${BUILD_DIR:-$PWD}" && pwd)"
@@ -14,17 +16,16 @@ links="$build_dir/links-$$"
 topomux="$script_dir/../../tools/topomux"
 
 case "$topology" in
-    loopback|direct|switch) ;;
+    loopback|direct|switch|pair) ;;
     *)
         echo "unsupported topology $topology" >&2
         exit 2
         ;;
 esac
 
-# The validation uses QSFP port 0 only, so every rank has one link.
 rm -rf "$links"
 mkdir -p "$links"
-"$topomux" "$topology" "$ranks" --links-per-fpga 1 --backend emulation --base-dir "$links" | bash -e
+"$topomux" "$topology" "$ranks" --links-per-fpga "$links_per_fpga" --backend emulation --base-dir "$links" | bash -e
 
 switch_pid=
 if [[ "$topology" == switch ]]; then

@@ -1,6 +1,6 @@
 # EthernetFlow Validation
 
-The validation measures the raw Ethernet path of an Alveo U280, the EthernetFlow kernel on QSFP0 behind the PC2 Ethernet switch.
+The validation measures the raw Ethernet path of an Alveo U280, the EthernetFlow kernels on both QSFP ports behind the PC2 Ethernet switch.
 It answers how many frames arrive, where they get lost and how fast the link runs, without any transport protocol on top.
 The results validate the library and feed the switched Ethernet path of the streaming collectives router.
 All commands run from the repository root.
@@ -44,6 +44,14 @@ Every rank sets its own address, accepts broadcast for the warmup and joins the 
 With `--group-members N` only ranks one to N join the group in multicast mode, the other receivers expect nothing and fail on any frame of the group, which the switch or their filter must keep away.
 A flooded unicast frame of the warmup counts as filtered on a third rank, so the warmup repeats until no rank filtered or received a foreign frame.
 
+## Two Ports
+
+`--ports 0,1` drives both QSFP ports at the same time, every port with its own sender, receiver and MAC.
+Every port forms its own plane, port p of rank r has the address `02:00:00:00:0p:rr` and the test group `03:00:00:00:0p:01`, so the traffic of the two planes never mixes, even behind one switch.
+The traffic pattern is the same in both planes, `--cross-ports` sends from port p to port 1 - p of the destination instead.
+The ports warm up one after another, the measured cases run on both ports together, and the CSV files carry a `port` column.
+`run_emu.sh` takes the number of ports the topology connects from `LINKS_PER_FPGA`, the `pair` topology connects port 0 with port 1 of every rank, so one rank with `--ports 0,1 --cross-ports` tests both ports of a single card.
+
 ## Flow Control
 
 `--pause` sets flow control on every rank before the warmup, `off`, `global`, or a priority from 0 to 7 for priority flow control, unset keeps the image default.
@@ -63,9 +71,9 @@ cmake -S test -B work/build -DBUILD_TARGET=hw
 cmake --build work/build --target host xclbin
 ```
 
-The build packages the EthernetFlow kernels through `find_package(EthernetFlow)` into `work/build/ethernet-flow` and links the kernel of port 0 with the two HLS kernels.
+The build packages the EthernetFlow kernels through `find_package(EthernetFlow)` into `work/build/ethernet-flow` and links the kernels of both ports with two HLS kernels each.
 `BUILD_TARGET=sw_emu` links the pipe kernel of the library instead, `BUILD_TARGET=hw_emu` the RTL kernel with its DPI stub, both builds add `emconfig.json` and the software switch.
-`ETHERNET_FLOW_PADDING_MODE` selects the padding of short frames, the test runs on QSFP port 0.
+`ETHERNET_FLOW_PADDING_MODE` selects the padding of short frames, the test runs on QSFP port 0 unless `--ports` selects others.
 Synthesis runs on the compute partition, `sbatch -A <account> test/scripts/slurm/hw-build.sh` writes the image to `work/build-hw/ethernet_flow_test_hw.xclbin`.
 Both sbatch wrappers find the repository through the Slurm submit directory, so submit them from the repository root.
 
@@ -83,7 +91,7 @@ BUILD_DIR=work/emu test/scripts/run_emu.sh sw_emu direct 2 --mode bidir --sizes 
   --idle-timeout-ms 200 --strict
 ```
 
-The CI command files `ci/emu-build.sh` and `ci/emu-run.sh` take `TARGET`, `TOPOLOGY`, `RUN_RANKS` and the case from the environment, the optional `PAUSE`, `RX_INTERVAL` and `EXPECT_PAUSE` select a flow control case and `GROUP_MEMBERS` a multicast case with non-members, `ci/matrix/emu-run.txt` lists the combinations.
+The CI command files `ci/emu-build.sh` and `ci/emu-run.sh` take `TARGET`, `TOPOLOGY`, `RUN_RANKS` and the case from the environment, the optional `PAUSE`, `RX_INTERVAL` and `EXPECT_PAUSE` select a flow control case, `GROUP_MEMBERS` a multicast case with non-members and `PORTS` and `CROSS_PORTS` a two port case, `ci/matrix/emu-run.txt` lists the combinations.
 In hw_emu the idle timeout and the drain idle time count simulated cycles, so both stay at a millisecond, `--idle-timeout-ms 1 --drain-idle-ms 1`.
 The host polls the kernel state instead of blocking in `xrt::run::wait`, which sleeps for its whole timeout in hw_emu.
 
@@ -97,7 +105,7 @@ sbatch -A <account> -N 1 -n 3 --ntasks-per-node=3 \
   test/scripts/slurm/hw-run.sh work/build-hw/ethernet_flow_test_hw.xclbin
 ```
 
-Every case resets the cards, lets topomux connect their QSFP0 ports to the Ethernet switch through the optical switch, `direct` pairs them instead, and runs the host under `mpirun`.
+Every case resets the cards, lets topomux connect their QSFP0 ports, or both ports for the two port cases, to the Ethernet switch through the optical switch, `direct` pairs the cards and `pair` connects the two ports of each card instead, and runs the host under `mpirun`.
 A failed link check skips the traffic cases of its topology.
 Results land in `work/<job>-hw/<test>/results.csv` and `link.csv`, `host.log` holds one summary line per rank and case.
 `--strict` makes the host exit with status 2 when any rank saw loss, errors, reordering or a timeout, the job exits with the status of the first failing case.
@@ -117,6 +125,9 @@ Results land in `work/<job>-hw/<test>/results.csv` and `link.csv`, `host.log` ho
 | `incast` | 3, 5, 9 | Two to eight senders into one port. |
 | `multicast` | 3, 5, 9 | One sender replicated to two to eight ports. |
 | `groups` | 3, 9 | Half of the receivers join the group, the others must receive nothing, strict. |
+| `check_pair` | 1 | Link state of both ports of one card connected to each other. |
+| `pair` | 1 | Both directions between the two ports of one card, strict. |
+| `dual` | 2, 3 | Both ports of every card on the switch at the same time. |
 | `soak` | 2 | A thousand bursts of a million frames in both directions. |
 | `pause` | 2 | A receiver reading one beat in four cycles over a point to point link with global pause, which must stay lossless and pause the sender, strict. |
 | `pfc` | 2 | The same with priority flow control on `PFC_PRIORITY`, strict. |
@@ -124,5 +135,5 @@ Results land in `work/<job>-hw/<test>/results.csv` and `link.csv`, `host.log` ho
 | `pfc_switch` | 2 | The slow receiver behind the switch with priority flow control, the receiver must send pause frames. |
 | `pfc_incast` | 3, 9 | Senders into one port behind the switch with priority flow control, the switch must pause the senders. |
 
-The matrix in `ci/matrix/hw-run.txt` defines 25 jobs, `ci/check_matrix.py` validates it.
+The matrix in `ci/matrix/hw-run.txt` defines 29 jobs, `ci/check_matrix.py` validates it.
 The CI pipeline and the evaluation book are described in the [library README](../README.md).

@@ -3,6 +3,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -33,8 +34,8 @@ inline bool wait_for_run(xrt::run &run, uint32_t timeout_ms) {
 
 class SendKernel {
 public:
-  SendKernel(xrt::device &device, const xrt::uuid &uuid)
-      : kernel(device, uuid, "eth_send:{eth_send_0}"),
+  SendKernel(xrt::device &device, const xrt::uuid &uuid, uint32_t port)
+      : kernel(device, uuid, "eth_send:{eth_send_" + std::to_string(port) + "}"),
         status_bo(device, ethernet_flow_test::TX_WORDS * sizeof(uint32_t), xrt::bo::flags::normal, kernel.group_id(1)) {}
 
   void start(MacAddress dst, MacAddress src, uint32_t ethertype, uint32_t size, uint32_t frames, uint32_t source,
@@ -70,8 +71,8 @@ private:
 
 class RecvKernel {
 public:
-  RecvKernel(xrt::device &device, const xrt::uuid &uuid)
-      : kernel(device, uuid, "eth_recv:{eth_recv_0}"),
+  RecvKernel(xrt::device &device, const xrt::uuid &uuid, uint32_t port)
+      : kernel(device, uuid, "eth_recv:{eth_recv_" + std::to_string(port) + "}"),
         capture_bo(device, ethernet_flow_test::CAPTURE_BEATS * ethernet_flow_test::DATA_BYTES, xrt::bo::flags::normal, kernel.group_id(1)),
         status_bo(device, ethernet_flow_test::RX_WORDS * sizeof(uint32_t), xrt::bo::flags::normal, kernel.group_id(2)) {}
 

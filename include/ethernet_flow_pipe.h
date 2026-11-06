@@ -133,15 +133,16 @@ static inline bool ethernet_flow_port_present(const ethernet_flow_port *port) {
          ethernet_flow_pipe_is_fifo(port->output_path);
 }
 
-// Returns 1 once both pipes are open, 0 while the peer has not opened its receive end, -1 on failure.
+// Returns 1 once both pipes are open, 0 while the topology lacks the port or the peer has not opened its receive end,
+// -1 on failure, so a port without a link in the topology stays down.
 static inline int ethernet_flow_port_open(ethernet_flow_port *port) {
   if (!port->input_path[0]) return -1;
   if (port->rx >= 0 && port->tx >= 0) return 1;
   signal(SIGPIPE, SIG_IGN);
   if (port->rx < 0) port->rx = open(port->input_path, O_RDONLY | O_NONBLOCK);
-  if (port->rx < 0) return -1;
+  if (port->rx < 0) return errno == ENOENT ? 0 : -1;
   if (port->tx < 0) port->tx = open(port->output_path, O_WRONLY | O_NONBLOCK);
-  if (port->tx < 0 && errno != ENXIO) return -1;
+  if (port->tx < 0 && errno != ENXIO && errno != ENOENT) return -1;
   return port->tx >= 0;
 }
 

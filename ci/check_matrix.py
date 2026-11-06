@@ -4,12 +4,13 @@ import sys
 from pathlib import Path
 
 DIRECT_TESTS = {'check_direct', 'direct', 'pause', 'pfc', 'nopause'}
-TESTS = DIRECT_TESTS | {'check_link', 'unicast', 'bidir', 'incast', 'multicast', 'groups', 'sizes', 'depth', 'soak',
-                        'pfc_switch', 'pfc_incast'}
+PAIR_TESTS = {'check_pair', 'pair'}
+TESTS = DIRECT_TESTS | PAIR_TESTS | {'check_link', 'unicast', 'bidir', 'incast', 'multicast', 'groups', 'sizes',
+                                     'depth', 'soak', 'pfc_switch', 'pfc_incast', 'dual'}
 PAUSE_VALUES = {'off', 'global'} | {str(priority) for priority in range(8)}
 MODES = {'unicast', 'bidir', 'multicast', 'incast'}
 TARGETS = {'sw_emu', 'hw_emu'}
-TOPOLOGIES = {'loopback', 'direct', 'switch'}
+TOPOLOGIES = {'loopback', 'direct', 'switch', 'pair'}
 MIN_FRAME, MAX_FRAME, MAX_RANKS = 64, 16384, 10
 
 
@@ -56,7 +57,9 @@ def main(directory):
             raise ValueError('RUN_RANKS {} is outside 1 to {}'.format(ranks, MAX_RANKS))
         if test in DIRECT_TESTS and ranks % 2:
             raise ValueError('direct links need an even rank count')
-        if test != 'check_link' and ranks < 2:
+        if test in PAIR_TESTS and ranks != 1:
+            raise ValueError('{} connects the two ports of one card and runs one rank'.format(test))
+        if test not in PAIR_TESTS | {'check_link'} and ranks < 2:
             raise ValueError('{} needs at least two ranks'.format(test))
         if test == 'pfc_incast' and ranks < 3:
             raise ValueError('incast through the switch needs at least two senders')
@@ -69,7 +72,7 @@ def main(directory):
     count = 0
     for combination in groups(directory / 'emu-run.txt'):
         check_run(combination, {'TARGET', 'TOPOLOGY', 'RUN_RANKS', 'MODE', 'SIZES', 'PKTS', 'ITERATIONS'},
-                  {'PAUSE', 'RX_INTERVAL', 'EXPECT_PAUSE', 'GROUP_MEMBERS'})
+                  {'PAUSE', 'RX_INTERVAL', 'EXPECT_PAUSE', 'GROUP_MEMBERS', 'PORTS', 'CROSS_PORTS'})
         topology, ranks = combination['TOPOLOGY'], int(combination['RUN_RANKS'])
         if combination.get('PAUSE', 'global') not in PAUSE_VALUES:
             raise ValueError('PAUSE must be off, global or a priority from 0 to 7')
@@ -92,8 +95,16 @@ def main(directory):
             raise ValueError('direct links take an even rank count with unicast or bidir traffic')
         if topology == 'switch' and ranks < 2:
             raise ValueError('the switch needs at least two ranks')
-        if topology == 'loopback' and (ranks != 1 or combination['MODE'] not in ('unicast', 'bidir')):
-            raise ValueError('loopback runs one rank with unicast or bidir traffic')
+        if topology in ('loopback', 'pair') and (ranks != 1 or combination['MODE'] not in ('unicast', 'bidir')):
+            raise ValueError('{} runs one rank with unicast or bidir traffic'.format(topology))
+        ports = combination.get('PORTS', '0').split('+')
+        if not set(ports) <= {'0', '1'} or len(set(ports)) != len(ports):
+            raise ValueError('PORTS lists ports 0 and 1 once each')
+        cross = combination.get('CROSS_PORTS', '0')
+        if cross not in ('0', '1') or (cross == '1' and len(ports) != 2):
+            raise ValueError('CROSS_PORTS needs both ports')
+        if topology == 'pair' and (cross != '1' or len(ports) != 2):
+            raise ValueError('pair connects port 0 with port 1, so it needs both ports and CROSS_PORTS')
         count += 1
     print('emu-run: {} jobs'.format(count))
     builds = list(groups(directory / 'emu-build.txt'))

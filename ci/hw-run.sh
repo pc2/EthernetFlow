@@ -4,6 +4,7 @@ xclbin="$PWD/ethernet_flow_test_hw.xclbin"
 mpi=(mpirun --map-by slot --rank-by slot --tag-output -n "$RUN_RANKS")
 
 links=switch
+ports=1
 timeout_ms=120000
 wall=25m
 host_args=()
@@ -13,6 +14,9 @@ slow_receiver=(--rx-interval 4)
 case "$TEST" in
   check_link) mode=unicast; host_args+=(--check-link) ;;
   check_direct) mode=unicast; links=direct; host_args+=(--check-link) ;;
+  check_pair) mode=unicast; links=pair; ports=2; host_args+=(--check-link --ports 0,1) ;;
+  pair) mode=bidir; links=pair; ports=2; host_args+=(--ports 0,1 --cross-ports) ;;
+  dual) mode=bidir; ports=2; host_args+=(--ports 0,1) ;;
   unicast|sizes|depth) mode=unicast ;;
   direct) mode=unicast; links=direct ;;
   bidir) mode=bidir ;;
@@ -32,7 +36,7 @@ if [[ -n "${RS_FEC:-}" ]]; then host_args+=(--rs-fec "$RS_FEC"); fi
 
 # A card that does not come back from the reset keeps xbutil retrying, so the reset step is bounded.
 timeout --signal=TERM --kill-after=30s 5m "${mpi[@]}" bash "$CI_PROJECT_DIR/test/scripts/rank.sh" reset 2>&1 | tee reset.log
-bash "$CI_PROJECT_DIR/test/scripts/configure_links.sh" "$links" "$RUN_RANKS" 2>&1 | tee links.log
+bash "$CI_PROJECT_DIR/test/scripts/configure_links.sh" "$links" "$RUN_RANKS" "$ports" 2>&1 | tee links.log
 timeout --signal=TERM --kill-after=30s "$wall" "${mpi[@]}" bash "$CI_PROJECT_DIR/test/scripts/rank.sh" host "$host" \
   -p "$xclbin" --mode "$mode" --sizes "${SIZES//+/,}" --packets "${PKTS//+/,}" --iterations "$ITERATIONS" \
   --label "$TEST" --timeout-ms "$timeout_ms" --csv results.csv --link-csv link.csv \

@@ -76,12 +76,12 @@ function(add_hls_kernel name target)
     add_custom_target(${name}_${target}_xo DEPENDS ${xo})
 endfunction()
 
-# The MAC of QSFP port 0 comes from the library in the flavour of the build target.
+# The MACs of both QSFP ports come from the library in the flavour of the build target.
 if(BUILD_TARGET STREQUAL "hw")
     ethernet_flow_build_hw()
-    list(GET ETHERNET_FLOW_XOS_HW 0 MAC_XO)
+    set(MAC_XO ${ETHERNET_FLOW_XOS_HW})
     set(MAC_KERNELS ethernet_flow_hw_kernels)
-    # The link configuration connects the kernels and the QSFP pins of port 0.
+    # The link configuration connects the kernels and the QSFP pins of both ports.
     set(LINK_CONFIG_FILE "${CMAKE_BINARY_DIR}/link.cfg")
     file(WRITE ${LINK_CONFIG_FILE}
 "[vivado]
@@ -90,7 +90,7 @@ prop=run.impl_1.strategy=Performance_NetDelay_low
     set(LINK_OPTIONS --optimize 3 --config ${CMAKE_CURRENT_SOURCE_DIR}/cfg/ethernet_flow_test_hw.cfg --config ${LINK_CONFIG_FILE})
 elseif(BUILD_TARGET STREQUAL "hw_emu")
     ethernet_flow_build_hw_emu()
-    list(GET ETHERNET_FLOW_XOS_HW_EMU 0 MAC_XO)
+    set(MAC_XO ${ETHERNET_FLOW_XOS_HW_EMU})
     set(MAC_KERNELS ethernet_flow_hw_emu_kernels)
     # The simulation compiles the DPI side of the MAC stub.
     set(LINK_OPTIONS --config ${CMAKE_CURRENT_SOURCE_DIR}/cfg/ethernet_flow_test_hw_emu.cfg

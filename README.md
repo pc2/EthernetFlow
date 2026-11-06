@@ -132,7 +132,8 @@ A frame that loses a beat after others entered the FIFO is closed with a last be
 ### Emulation
 
 Both emulation kernels replace the MAC by an emulated port that exchanges stream beats through named pipes laid out by [topomux](https://github.com/pc2/topomux), the same tool that configures the optical switch for the hardware.
-The port of instance `i` on MPI rank `r` owns the FIFO `rank{r}/link_i{i}_tx` under `ETHERNET_FLOW_PIPE_DIR` and reads `rank{r}/link_i{i}_rx`, a link to the FIFO of its peer, so a topology is a set of links between these files and `tools/topomux <loopback|direct|switch> N --links-per-fpga 1 --backend emulation --base-dir DIR | bash -e` creates it.
+The port of instance `i` on MPI rank `r` owns the FIFO `rank{r}/link_i{i}_tx` under `ETHERNET_FLOW_PIPE_DIR` and reads `rank{r}/link_i{i}_rx`, a link to the FIFO of its peer, so a topology is a set of links between these files and `tools/topomux <loopback|direct|switch|pair> N --links-per-fpga L --backend emulation --base-dir DIR | bash -e` creates it.
+`switch` and `direct` connect the first L ports of every rank, `pair` connects port 0 with port 1 of every rank, a port whose pipes the topology does not create stays down.
 A record carries one beat, 64 data bytes, 8 keep bytes and 4 last bytes, the format is defined in `include/ethernet_flow_pipe.h` for the stubs, the switch and your own tools.
 
 The Ethernet switch is the device `eth` of topomux, the `switch` topology connects link 0 of every rank to its own port of the device, and `ethernet_switch DIR/eth` serves these ports.
@@ -149,7 +150,7 @@ The launcher `tools/topomux` pins a topomux revision and runs it through `uv`, `
 
 The hw_emu image links the DPI source, pass `ETHERNET_FLOW_DPI_SRC` to `v++` as `--vivado.prop "fileset.sim_1.{xsim.compile.xsc.more_options}={<path>}"`.
 The host API starts the sw_emu kernel itself and ends it when the `EthernetFlow` object is destroyed, in hw_emu it talks to the kernel registers as on hardware.
-`test/scripts/run_emu.sh` shows the complete flow for the validation, loopback, direct and switch topologies in both emulation targets.
+`test/scripts/run_emu.sh` shows the complete flow for the validation, loopback, direct, switch and pair topologies in both emulation targets.
 
 ### Testbenches
 
@@ -274,14 +275,14 @@ The counters run since the last counter reset, 64 bit counters are read with a s
 ## Validation
 
 [`test/`](./test) holds the layer 2 microbenchmarks.
-Two HLS kernels drive and drain the kernel of port 0 with pattern frames, the host measures loss, reordering, corruption and throughput for unicast, bidirectional, multicast and incast traffic.
+Two HLS kernels per port drive and drain the kernels of both ports with pattern frames, the host measures loss, reordering, corruption and throughput for unicast, bidirectional, multicast and incast traffic on one port or on both at the same time.
 The test is also the reference for using the library from CMake and for running the emulation topologies.
 
 ## CI
 
 The pipeline uses the PC2 `hpc-ci-component`, every step is content addressed and a cached result skips its Slurm job.
 `check:host` builds the validation host, runs the kernel C simulation, compiles the switch and the sw_emu kernel, dry runs the library Makefile, runs the six testbenches in xsim and validates the scripts and matrices on the shell runner.
-`emu-build` builds the sw_emu and hw_emu images, `emu-run` runs loopback, direct and switch topologies on them, the small hw_emu cases in the simulator.
+`emu-build` builds the sw_emu and hw_emu images, `emu-run` runs loopback, direct, switch and pair topologies on them, the small hw_emu cases in the simulator.
 `hw-build` packages the kernels and synthesizes the validation image, `hw-run` executes the hardware matrix with Slurm parameters from `ci/slurm-hw-run.sh`.
 The hardware jobs share one Slurm job name with a singleton dependency, so they run one at a time on the switch.
 `eval` collects the CSV extracts and renders the evaluation book into `public`, which `pages` publishes.

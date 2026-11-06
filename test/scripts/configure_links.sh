@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
-# configure_links.sh <switch|direct> <ranks>
-# Connects QSFP0 of every rank to the Ethernet switch or pairs the ranks directly through the optical switch.
+# configure_links.sh <switch|direct|pair> <ranks> [ports]
+# Connects the first ports of every rank to the Ethernet switch, pairs the ranks port by port directly through the
+# optical switch, or connects port 0 with port 1 of every rank, ports defaults to one.
 set -euo pipefail
 
-mode="${1:?mode required: switch|direct}"
+mode="${1:?mode required: switch|direct|pair}"
 ranks="${2:?rank count required}"
+ports="${3:-1}"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 topomux="$script_dir/../../tools/topomux"
 
 case "$mode" in
   switch|direct) ;;
+  pair) ports=2 ;;
   *) echo "unknown mode: $mode" >&2; exit 1 ;;
 esac
 
 # Ranks fill the three FPGAs of a node before the next node, like the Slurm allocation.
-links=$("$topomux" "$mode" "$ranks" --backend hardware --platform n2u280)
+links=$("$topomux" "$mode" "$ranks" --backend hardware --platform n2u280 --links-per-fpga "$ports")
 echo "$mode links: $links"
 changeFPGAlinksXilinx $links

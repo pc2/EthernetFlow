@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -49,11 +50,13 @@ int local_rank_in_node() {
   return local_rank;
 }
 
+// The traffic pattern of a rank, the same in every plane, the destination port follows from the source port.
 struct Roles {
   bool send = false;
   bool recv = false;
   bool member = true;
-  MacAddress dst;
+  bool group = false;
+  uint32_t dst_rank = 0;
   uint32_t sources = 1;
 };
 
@@ -62,36 +65,55 @@ Roles assign_roles(const std::string &mode, int rank, int world, bool loopback, 
   Roles roles;
   if (loopback) {
     roles.send = roles.recv = true;
-    roles.dst = mode == "multicast" ? MacAddress::group() : MacAddress::unicast(rank);
+    roles.group = mode == "multicast";
+    roles.dst_rank = uint32_t(rank);
   } else if (mode == "unicast") {
     roles.send = rank == 0;
     roles.recv = rank == 1;
-    roles.dst = MacAddress::unicast(1);
+    roles.dst_rank = 1;
   } else if (mode == "bidir") {
     roles.send = roles.recv = true;
-    roles.dst = MacAddress::unicast((rank + 1) % world);
+    roles.dst_rank = uint32_t((rank + 1) % world);
   } else if (mode == "multicast") {
     roles.send = rank == 0;
     roles.recv = rank != 0;
     roles.member = rank != 0 && (group_members == 0 || uint32_t(rank) <= group_members);
-    roles.dst = MacAddress::group();
+    roles.group = true;
   } else {
     roles.send = rank != 0;
     roles.recv = rank == 0;
-    roles.dst = MacAddress::unicast(0);
+    roles.dst_rank = 0;
     roles.sources = uint32_t(world - 1);
   }
   return roles;
 }
+
+// One QSFP port of this rank with its MAC and its traffic kernels.
+struct Port {
+  Port(uint32_t index, xrt::device &device, xrt::uuid &uuid)
+      : index(index), mac(index, device, uuid), send(device, uuid, index), recv(device, uuid, index) {}
+
+  uint32_t index;
+  EthernetFlow mac;
+  SendKernel send;
+  RecvKernel recv;
+};
+
+// What one port does in one case.
+struct PortCase {
+  Port *port = nullptr;
+  MacAddress dst;
+  bool send = false;
+  bool recv = false;
+  bool member = true;
+  uint32_t expected = 0;
+};
 
 struct Benchmark {
   const Configuration &config;
   int rank;
   int world;
   uint32_t clock_hz;
-  SendKernel &send;
-  RecvKernel &recv;
-  EthernetFlow *mac;
 
   uint32_t cycles(uint32_t ms) const {
     uint64_t count = uint64_t(ms) * clock_hz / 1000u;
@@ -99,77 +121,104 @@ struct Benchmark {
   }
 
   // Frames that arrive after a receiver exited wait in the FIFO in front of it and would count for the next
-  // case, so the receiver swallows them until the stream stays idle.
-  void drain(RankRecord &record) {
-    recv.start(MacAddress::unicast(rank), MacAddress::group(), config.ethertype, WARMUP_FRAME_BYTES, 0, 0,
-               cycles(config.drain_idle_ms), PATTERN_SEED);
-    if (!recv.wait(config.timeout_ms)) {
-      std::cerr << "[rank " << rank << "] receive path does not go idle, foreign traffic keeps arriving"
-                << std::endl;
-      MPI_Abort(MPI_COMM_WORLD, EXIT_FAILURE);
+  // case, so the receivers of every port swallow them until their streams stay idle.
+  void drain(std::vector<PortCase> &cases, std::vector<RankRecord> &records) {
+    for (PortCase &c : cases)
+      c.port->recv.start(MacAddress::unicast(rank, c.port->index), MacAddress::group(c.port->index),
+                         config.ethertype, WARMUP_FRAME_BYTES, 0, 0, cycles(config.drain_idle_ms), PATTERN_SEED);
+    for (size_t i = 0; i < cases.size(); i++) {
+      if (!cases[i].port->recv.wait(config.timeout_ms)) {
+        std::cerr << "[rank " << rank << " port " << cases[i].port->index
+                  << "] receive path does not go idle, foreign traffic keeps arriving" << std::endl;
+        MPI_Abort(MPI_COMM_WORLD, EXIT_FAILURE);
+      }
+      auto words = cases[i].port->recv.status();
+      records[i].stale_frames = words[ethernet_flow_test::RX_FRAMES] + words[ethernet_flow_test::RX_FOREIGN];
     }
-    auto words = recv.status();
-    record.stale_frames = words[ethernet_flow_test::RX_FRAMES] + words[ethernet_flow_test::RX_FOREIGN];
   }
 
-  // Receivers start before any sender and both sides wait for their kernels.
+  // Receivers start before any sender on every rank and port, every port runs its case at the same time.
   // The warmup runs at full receive speed without pause expectations, the measured cases use the configuration.
-  RankRecord run_case(uint32_t size, uint32_t packets, uint32_t iterations, MacAddress dst, bool do_send,
-                      bool do_recv, uint32_t expected_frames, bool measured = false, bool member = true) {
-    RankRecord record;
-    record.rank = uint32_t(rank);
-    record.non_member = do_recv && !member ? 1 : 0;
-    record.read_interval = measured ? config.rx_interval : 1;
-    record.expect_pause = measured ? config.expect_pause : 0;
-    record.role = (do_send ? ROLE_SEND : 0) | (do_recv ? ROLE_RECV : 0);
-    record.size = size;
-    record.packets = packets;
-    record.iterations = iterations;
-    record.expected_frames = expected_frames;
-    record.clock_hz = clock_hz;
-    const MacAddress local = MacAddress::unicast(rank);
+  std::vector<RankRecord> run_case(std::vector<PortCase> &cases, uint32_t size, uint32_t packets,
+                                   uint32_t iterations, bool measured) {
+    std::vector<RankRecord> records(cases.size());
     const uint32_t frames = packets * iterations;
+    for (size_t i = 0; i < cases.size(); i++) {
+      const PortCase &c = cases[i];
+      RankRecord &record = records[i];
+      record.rank = uint32_t(rank);
+      record.port = c.port->index;
+      record.non_member = c.recv && !c.member ? 1 : 0;
+      record.read_interval = measured ? config.rx_interval : 1;
+      record.expect_pause = measured ? config.expect_pause : 0;
+      record.role = (c.send ? ROLE_SEND : 0) | (c.recv ? ROLE_RECV : 0);
+      record.size = size;
+      record.packets = packets;
+      record.iterations = iterations;
+      record.expected_frames = c.expected;
+      record.clock_hz = clock_hz;
+    }
 
-    drain(record);
-    if (mac) mac->reset_counters();
+    drain(cases, records);
+    for (PortCase &c : cases) c.port->mac.reset_counters();
     MPI_Barrier(MPI_COMM_WORLD);
-    if (do_recv)
-      recv.start(local, member ? MacAddress::group() : MacAddress::other_group(), config.ethertype, size,
-                 expected_frames, config.capture_beats, cycles(config.idle_timeout_ms), PATTERN_SEED,
-                 record.read_interval);
+    for (size_t i = 0; i < cases.size(); i++) {
+      PortCase &c = cases[i];
+      if (c.recv)
+        c.port->recv.start(MacAddress::unicast(rank, c.port->index),
+                           c.member ? MacAddress::group(c.port->index) : MacAddress::other_group(c.port->index),
+                           config.ethertype, size, c.expected, config.capture_beats, cycles(config.idle_timeout_ms),
+                           PATTERN_SEED, records[i].read_interval);
+    }
     MPI_Barrier(MPI_COMM_WORLD);
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
 
     auto start = std::chrono::steady_clock::now();
-    if (do_send) send.start(dst, local, config.ethertype, size, frames, uint32_t(rank), PATTERN_SEED);
-    const bool send_ok = !do_send || send.wait(config.timeout_ms);
-    const bool recv_ok = !do_recv || recv.wait(config.timeout_ms + config.idle_timeout_ms);
-    record.host_elapsed_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    record.send_timeout = send_ok ? 0 : 1;
-    record.recv_timeout = recv_ok ? 0 : 1;
-
-    if (do_send && send_ok) {
-      auto words = send.status();
-      std::copy(words.begin(), words.end(), record.tx);
+    for (PortCase &c : cases)
+      if (c.send)
+        c.port->send.start(c.dst, MacAddress::unicast(rank, c.port->index), config.ethertype, size, frames,
+                           uint32_t(rank), PATTERN_SEED);
+    for (size_t i = 0; i < cases.size(); i++) {
+      PortCase &c = cases[i];
+      RankRecord &record = records[i];
+      const bool send_ok = !c.send || c.port->send.wait(config.timeout_ms);
+      const bool recv_ok = !c.recv || c.port->recv.wait(config.timeout_ms + config.idle_timeout_ms);
+      record.send_timeout = send_ok ? 0 : 1;
+      record.recv_timeout = recv_ok ? 0 : 1;
+      if (c.send && send_ok) {
+        auto words = c.port->send.status();
+        std::copy(words.begin(), words.end(), record.tx);
+      }
+      if (c.recv && recv_ok) {
+        auto words = c.port->recv.status();
+        std::copy(words.begin(), words.end(), record.rx);
+      }
     }
-    if (do_recv && recv_ok) {
-      auto words = recv.status();
-      std::copy(words.begin(), words.end(), record.rx);
-    }
-    if (mac) {
-      record.mac = mac->counters();
-      record.link = mac->link();
+    const double elapsed_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    for (size_t i = 0; i < cases.size(); i++) {
+      EthernetFlow &mac = cases[i].port->mac;
+      RankRecord &record = records[i];
+      record.host_elapsed_s = elapsed_s;
+      record.mac = mac.counters();
+      record.link = mac.link();
       record.mac_present = 1;
-      record.pause = mac->rx_pause_enabled() || mac->tx_pause_enabled() ? mac->pause_priority() : PAUSE_OFF;
+      record.pause = mac.rx_pause_enabled() || mac.tx_pause_enabled() ? mac.pause_priority() : PAUSE_OFF;
     }
-    return record;
+    return records;
   }
 };
 
-std::vector<RankRecord> gather(const RankRecord &record, int rank, int world) {
-  std::vector<RankRecord> all(rank == 0 ? world : 0);
-  MPI_Gather(&record, int(sizeof record), MPI_BYTE, all.data(), int(sizeof record), MPI_BYTE, 0, MPI_COMM_WORLD);
+template <typename Record> std::vector<Record> gather(const std::vector<Record> &records, int rank, int world) {
+  const int bytes = int(records.size() * sizeof(Record));
+  std::vector<Record> all(rank == 0 ? size_t(world) * records.size() : 0);
+  MPI_Gather(records.data(), bytes, MPI_BYTE, all.data(), bytes, MPI_BYTE, 0, MPI_COMM_WORLD);
   return all;
+}
+
+bool any_timeout(const std::vector<RankRecord> &records) {
+  for (const RankRecord &r : records)
+    if (r.send_timeout || r.recv_timeout) return true;
+  return false;
 }
 
 } // namespace
@@ -198,29 +247,36 @@ int main(int argc, char *argv[]) {
   if (!clock_known) clock_hz = DEFAULT_CLOCK_HZ;
   std::cout << "[rank " << rank << "] device " << device_id
             << (emulation ? "" : " at " + device.get_info<xrt::info::device::bdf>()) << " kernel clock "
-            << clock_hz / 1000000 << " MHz" << (clock_known ? "" : " assumed") << " mac "
-            << MacAddress::unicast(rank).to_string() << std::endl;
+            << clock_hz / 1000000 << " MHz" << (clock_known ? "" : " assumed") << std::endl;
 
-  // The emulated MAC registers its port while the link comes up.
-  EthernetFlow mac(0u, device, uuid);
-  // The Ethernet switch ports run without RS-FEC, so the setting is applied before the link comes up.
-  if (config.rs_fec >= 0) mac.set_rs_fec(config.rs_fec == 1);
-  const bool up = mac.wait_for_link(20000);
-  LinkRecord link{uint32_t(rank), mac.rs_fec() ? 1u : 0u, mac.link()};
-  std::cout << "[rank " << rank << "] link " << (up ? "up" : "down") << " rs_fec=" << link.rs_fec
-            << " rx_aligned=" << link.link.rx_aligned << " rx_hi_ber=" << link.link.rx_hi_ber
-            << " rx_local_fault=" << link.link.rx_local_fault << " rx_remote_fault=" << link.link.rx_remote_fault
-            << std::endl;
-  std::vector<LinkRecord> links(rank == 0 ? world : 0);
-  MPI_Gather(&link, int(sizeof link), MPI_BYTE, links.data(), int(sizeof link), MPI_BYTE, 0, MPI_COMM_WORLD);
-  int down = up ? 0 : 1, any_down = 0;
+  // The emulated MACs register their ports while the links come up.
+  std::vector<std::unique_ptr<Port>> ports;
+  for (uint32_t index : config.ports) ports.push_back(std::make_unique<Port>(index, device, uuid));
+  // The Ethernet switch ports run without RS-FEC, so the setting is applied before the links come up.
+  if (config.rs_fec >= 0)
+    for (auto &port : ports) port->mac.set_rs_fec(config.rs_fec == 1);
+  std::vector<LinkRecord> link_records;
+  int down = 0;
+  for (auto &port : ports) {
+    const bool up = port->mac.wait_for_link(20000);
+    LinkRecord link{uint32_t(rank), port->index, port->mac.rs_fec() ? 1u : 0u, port->mac.link()};
+    std::cout << "[rank " << rank << " port " << port->index << "] mac "
+              << MacAddress::unicast(rank, port->index).to_string() << " link " << (up ? "up" : "down")
+              << " rs_fec=" << link.rs_fec << " rx_aligned=" << link.link.rx_aligned
+              << " rx_hi_ber=" << link.link.rx_hi_ber << " rx_local_fault=" << link.link.rx_local_fault
+              << " rx_remote_fault=" << link.link.rx_remote_fault << std::endl;
+    link_records.push_back(link);
+    if (!up) down++;
+  }
+  std::vector<LinkRecord> links = gather(link_records, rank, world);
+  int any_down = 0;
   MPI_Allreduce(&down, &any_down, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
   if (rank == 0) {
     std::ofstream out(config.link_csv_path);
-    print_link_csv(out, links.data(), world);
+    print_link_csv(out, links.data(), int(links.size()));
   }
   if (any_down) {
-    if (rank == 0) std::cerr << any_down << " rank(s) without link" << std::endl;
+    if (rank == 0) std::cerr << any_down << " port(s) without link" << std::endl;
     MPI_Finalize();
     return EXIT_FAILURE;
   }
@@ -230,71 +286,76 @@ int main(int argc, char *argv[]) {
   }
 
   // Flow control holds for the warmup and every case, a switch with priority flow control needs its lossless priority.
-  if (config.pause == "off") {
-    mac.set_rx_pause(false);
-    mac.set_tx_pause(false);
-  } else if (!config.pause.empty()) {
-    mac.set_rx_pause(true);
-    mac.set_tx_pause(true);
-    mac.set_pause_priority(config.pause == "global" ? ethernet_flow::PAUSE_GLOBAL : std::stoi(config.pause));
-  }
-  std::cout << "[rank " << rank << "] pause "
-            << (mac.rx_pause_enabled() || mac.tx_pause_enabled() ? EthernetFlow::pause_name(mac.pause_priority()) : "off")
-            << std::endl;
-
-  // The filter passes the own address, the warmup broadcasts and the test group of its members, nothing else.
+  // The filter passes the own address, the warmup broadcasts and the test group of its plane for members, nothing else.
   const Roles roles = assign_roles(config.mode, rank, world, loopback, config.group_members);
-  if (config.rx_filter) {
-    mac.set_address(MacAddress::unicast(uint32_t(rank)).value());
-    mac.set_broadcast(true);
-    if (roles.member) mac.join_group(MacAddress::group().value());
-    mac.set_filter(true);
-  } else {
-    mac.set_filter(false);
+  for (auto &port : ports) {
+    EthernetFlow &mac = port->mac;
+    if (config.pause == "off") {
+      mac.set_rx_pause(false);
+      mac.set_tx_pause(false);
+    } else if (!config.pause.empty()) {
+      mac.set_rx_pause(true);
+      mac.set_tx_pause(true);
+      mac.set_pause_priority(config.pause == "global" ? ethernet_flow::PAUSE_GLOBAL : std::stoi(config.pause));
+    }
+    if (config.rx_filter) {
+      mac.set_address(MacAddress::unicast(uint32_t(rank), port->index).value());
+      mac.set_broadcast(true);
+      if (roles.member) mac.join_group(MacAddress::group(port->index).value());
+      mac.set_filter(true);
+    } else {
+      mac.set_filter(false);
+    }
+    std::cout << "[rank " << rank << " port " << port->index << "] pause "
+              << (mac.rx_pause_enabled() || mac.tx_pause_enabled() ? EthernetFlow::pause_name(mac.pause_priority())
+                                                                   : "off")
+              << ", receive filter " << (config.rx_filter ? "on" : "off")
+              << (config.rx_filter && roles.member ? ", group member" : "") << std::endl;
   }
-  std::cout << "[rank " << rank << "] receive filter " << (config.rx_filter ? "on" : "off")
-            << (config.rx_filter && roles.member ? ", group member" : "") << std::endl;
 
-  SendKernel send(device, uuid);
-  RecvKernel recv(device, uuid);
-  Benchmark benchmark{config, rank, world, clock_hz, send, recv, &mac};
+  Benchmark benchmark{config, rank, world, clock_hz};
 
   // Every rank broadcasts so the switch learns all source addresses before the measurement, then sends to the
   // next rank, because the switch floods frames for an address it has not learned yet to every port and a
-  // flooded frame shows up as foreign on a third rank.
+  // flooded frame shows up on a third rank.
   // A switch port starts forwarding a few seconds after link up and learning lags behind forwarding, so the
   // rounds repeat until both checks pass on every rank or the warmup timeout expires.
+  // The ports warm up one after another, so the broadcasts of one plane meet only receivers of that plane.
   if (!loopback) {
-    const auto start = std::chrono::steady_clock::now();
-    const MacAddress next = MacAddress::unicast(uint32_t((rank + 1) % world));
-    unsigned rounds = 0;
-    bool complete = false;
-    double elapsed_s = 0.0;
-    while (true) {
-      RankRecord broadcast = benchmark.run_case(WARMUP_FRAME_BYTES, config.warmup_frames, 1, MacAddress::broadcast(),
-                                                true, true, uint32_t(world - 1) * config.warmup_frames);
-      RankRecord unicast =
-          benchmark.run_case(WARMUP_FRAME_BYTES, config.warmup_frames, 1, next, true, true, config.warmup_frames);
-      rounds++;
-      print_summary(std::cout, "warmup-broadcast", broadcast);
-      print_summary(std::cout, "warmup-unicast", unicast);
-      if (broadcast.send_timeout || broadcast.recv_timeout || unicast.send_timeout || unicast.recv_timeout) {
-        std::cerr << "[rank " << rank << "] warmup kernel timed out" << std::endl;
-        MPI_Abort(MPI_COMM_WORLD, EXIT_FAILURE);
+    for (auto &port : ports) {
+      const auto start = std::chrono::steady_clock::now();
+      const MacAddress next = MacAddress::unicast(uint32_t((rank + 1) % world), port->index);
+      unsigned rounds = 0;
+      bool complete = false;
+      double elapsed_s = 0.0;
+      while (true) {
+        std::vector<PortCase> broadcast_case{
+            {port.get(), MacAddress::broadcast(), true, true, true, uint32_t(world - 1) * config.warmup_frames}};
+        std::vector<PortCase> unicast_case{{port.get(), next, true, true, true, config.warmup_frames}};
+        RankRecord broadcast = benchmark.run_case(broadcast_case, WARMUP_FRAME_BYTES, config.warmup_frames, 1, false)[0];
+        RankRecord unicast = benchmark.run_case(unicast_case, WARMUP_FRAME_BYTES, config.warmup_frames, 1, false)[0];
+        rounds++;
+        print_summary(std::cout, "warmup-broadcast", broadcast);
+        print_summary(std::cout, "warmup-unicast", unicast);
+        if (broadcast.send_timeout || broadcast.recv_timeout || unicast.send_timeout || unicast.recv_timeout) {
+          std::cerr << "[rank " << rank << " port " << port->index << "] warmup kernel timed out" << std::endl;
+          MPI_Abort(MPI_COMM_WORLD, EXIT_FAILURE);
+        }
+        elapsed_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        // A flooded unicast frame arrives at a third rank, its filter drops it or its receiver counts it as foreign.
+        const bool learned = broadcast.ok() && unicast.ok() && unicast.rx[ethernet_flow_test::RX_FOREIGN] == 0 &&
+                             unicast.mac.rx_filtered_frames == 0;
+        // All ranks must take the same decision, so the incomplete and expired flags are combined collectively.
+        int flags[2] = {learned ? 0 : 1, elapsed_s * 1000.0 >= config.warmup_timeout_ms ? 1 : 0}, any[2];
+        MPI_Allreduce(flags, any, 2, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
+        complete = any[0] == 0;
+        if (complete || any[1]) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(WARMUP_RETRY_MS));
       }
-      elapsed_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-      // A flooded unicast frame arrives at a third rank, its filter drops it or its receiver counts it as foreign.
-      const bool learned = broadcast.ok() && unicast.ok() && unicast.rx[ethernet_flow_test::RX_FOREIGN] == 0 &&
-                           unicast.mac.rx_filtered_frames == 0;
-      // All ranks must take the same decision, so the incomplete and expired flags are combined collectively.
-      int flags[2] = {learned ? 0 : 1, elapsed_s * 1000.0 >= config.warmup_timeout_ms ? 1 : 0}, any[2];
-      MPI_Allreduce(flags, any, 2, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
-      complete = any[0] == 0;
-      if (complete || any[1]) break;
-      std::this_thread::sleep_for(std::chrono::milliseconds(WARMUP_RETRY_MS));
+      std::cout << "[rank " << rank << " port " << port->index << "] warmup "
+                << (complete ? "complete" : "incomplete") << " after " << rounds << " round(s), " << std::fixed
+                << std::setprecision(1) << elapsed_s << " s" << std::endl;
     }
-    std::cout << "[rank " << rank << "] warmup " << (complete ? "complete" : "incomplete") << " after " << rounds
-              << " round(s), " << std::fixed << std::setprecision(1) << elapsed_s << " s" << std::endl;
   }
 
   std::ofstream csv;
@@ -306,12 +367,18 @@ int main(int argc, char *argv[]) {
   for (uint32_t size : config.sizes) {
     for (uint32_t packets : config.packets) {
       const uint32_t expected = roles.recv && roles.member ? packets * config.iterations * roles.sources : 0;
-      RankRecord record = benchmark.run_case(size, packets, config.iterations, roles.dst, roles.send, roles.recv,
-                                             expected, true, roles.member);
-      print_summary(std::cout, config.label, record);
-      std::vector<RankRecord> all = gather(record, rank, world);
-      int timeout = record.send_timeout || record.recv_timeout ? 1 : 0, any_timeout = 0;
-      MPI_Allreduce(&timeout, &any_timeout, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+      std::vector<PortCase> cases;
+      for (auto &port : ports) {
+        const uint32_t dst_port = config.cross_ports ? 1 - port->index : port->index;
+        const MacAddress dst =
+            roles.group ? MacAddress::group(dst_port) : MacAddress::unicast(roles.dst_rank, dst_port);
+        cases.push_back({port.get(), dst, roles.send, roles.recv, roles.member, expected});
+      }
+      std::vector<RankRecord> records = benchmark.run_case(cases, size, packets, config.iterations, true);
+      for (const RankRecord &record : records) print_summary(std::cout, config.label, record);
+      std::vector<RankRecord> all = gather(records, rank, world);
+      int timeout = any_timeout(records) ? 1 : 0, timeout_count = 0;
+      MPI_Allreduce(&timeout, &timeout_count, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
       if (rank == 0) {
         for (const RankRecord &r : all) {
           print_csv_row(csv, config.label, config.mode, world, r);
@@ -319,7 +386,7 @@ int main(int argc, char *argv[]) {
         }
         csv.flush();
       }
-      if (any_timeout) {
+      if (timeout_count) {
         timeouts++;
         break;
       }
@@ -331,7 +398,7 @@ int main(int argc, char *argv[]) {
   MPI_Bcast(&failures, 1, MPI_INT, 0, MPI_COMM_WORLD);
   if (status == EXIT_SUCCESS && config.strict && failures) status = 2;
   if (rank == 0)
-    std::cout << "results in " << config.csv_path << ", " << failures << " failing rank rows"
+    std::cout << "results in " << config.csv_path << ", " << failures << " failing rows"
               << (timeouts ? ", stopped after a kernel timeout" : "") << std::endl;
   MPI_Finalize();
   return status;

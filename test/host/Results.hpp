@@ -20,6 +20,7 @@ constexpr int32_t PAUSE_OFF = -2;
 // One rank's measurement of one case, gathered to rank zero as plain bytes.
 struct RankRecord {
   uint32_t rank = 0;
+  uint32_t port = 0;
   uint32_t role = 0;
   uint32_t size = 0;
   uint32_t packets = 0;
@@ -105,7 +106,7 @@ inline void print_csv_header(std::ostream &out) {
          "cmac_pause_requests,cmac_pause_inflight_max,"
          "link_rx_status,link_rx_aligned,link_rx_misaligned,link_rx_aligned_err,link_rx_hi_ber,"
          "link_rx_remote_fault,link_rx_local_fault,link_rx_got_signal_os,link_tx_local_fault,"
-         "pause,rx_interval,cmac_rx_filtered,non_member\n";
+         "pause,rx_interval,cmac_rx_filtered,non_member,port\n";
 }
 
 inline void print_csv_row(std::ostream &out, const std::string &label, const std::string &mode, int ranks,
@@ -134,12 +135,12 @@ inline void print_csv_row(std::ostream &out, const std::string &label, const std
       << r.link.rx_aligned << ',' << r.link.rx_misaligned << ',' << r.link.rx_aligned_err << ',' << r.link.rx_hi_ber
       << ',' << r.link.rx_remote_fault << ',' << r.link.rx_local_fault << ',' << r.link.rx_got_signal_os << ','
       << r.link.tx_local_fault << ',' << pause_text(r.pause) << ',' << r.read_interval << ',' << r.mac.rx_filtered_frames
-      << ',' << r.non_member << '\n';
+      << ',' << r.non_member << ',' << r.port << '\n';
 }
 
 inline void print_summary(std::ostream &out, const std::string &label, const RankRecord &r) {
   using namespace ethernet_flow_test;
-  out << "[rank " << r.rank << "] " << label << " size=" << r.size << " packets=" << r.packets
+  out << "[rank " << r.rank << " port " << r.port << "] " << label << " size=" << r.size << " packets=" << r.packets
       << " iterations=" << r.iterations << " role=" << role_name(r.role) << " sent=" << r.tx[TX_FRAMES]
       << " stalls=" << RankRecord::pair(r.tx, TX_STALL_CYCLES_LO) << " recv=" << r.rx[RX_FRAMES] << "/"
       << r.expected_frames << " lost=" << r.rx[RX_LOST] << " reordered=" << r.rx[RX_REORDERED]
@@ -156,18 +157,19 @@ inline void print_summary(std::ostream &out, const std::string &label, const Ran
 
 struct LinkRecord {
   uint32_t rank = 0;
+  uint32_t port = 0;
   uint32_t rs_fec = 0;
   LinkStatus link;
 };
 
 inline void print_link_csv(std::ostream &out, const LinkRecord *records, int count) {
   out << "rank,rs_fec,rx_status,rx_aligned,rx_misaligned,rx_aligned_err,rx_hi_ber,rx_remote_fault,"
-         "rx_local_fault,rx_got_signal_os,tx_local_fault\n";
+         "rx_local_fault,rx_got_signal_os,tx_local_fault,port\n";
   for (int i = 0; i < count; i++) {
     const LinkRecord &r = records[i];
     out << r.rank << ',' << r.rs_fec << ',' << r.link.rx_status << ',' << r.link.rx_aligned << ','
         << r.link.rx_misaligned << ',' << r.link.rx_aligned_err << ',' << r.link.rx_hi_ber << ','
         << r.link.rx_remote_fault << ',' << r.link.rx_local_fault << ',' << r.link.rx_got_signal_os << ','
-        << r.link.tx_local_fault << '\n';
+        << r.link.tx_local_fault << ',' << r.port << '\n';
   }
 }

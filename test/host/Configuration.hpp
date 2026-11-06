@@ -17,11 +17,11 @@ struct MacAddress {
   uint32_t hi = 0; // bytes zero and one
   uint32_t lo = 0; // bytes two to five
 
-  // The emulated port of a rank registers under the same address.
-  static MacAddress unicast(uint32_t rank) { return {0x0200u, rank}; }
-  static MacAddress group() { return {0x0300u, 1u}; }
+  // Every port forms its own plane, byte four carries the port, so the planes never share an address.
+  static MacAddress unicast(uint32_t rank, uint32_t port = 0) { return {0x0200u, port << 8 | rank}; }
+  static MacAddress group(uint32_t port = 0) { return {0x0300u, port << 8 | 1u}; }
   // Ranks outside the multicast group listen for this one, so a frame of the test group is foreign to them.
-  static MacAddress other_group() { return {0x0300u, 2u}; }
+  static MacAddress other_group(uint32_t port = 0) { return {0x0300u, port << 8 | 2u}; }
   static MacAddress broadcast() { return {0xffffu, 0xffffffffu}; }
 
   uint64_t value() const { return uint64_t(hi & 0xffffu) << 32 | lo; }
@@ -82,6 +82,8 @@ public:
   uint32_t expect_pause = 0;
   bool rx_filter = true;
   uint32_t group_members = 0; // ranks one to N join the multicast group, zero lets every receiver join.
+  std::vector<uint32_t> ports{0};
+  bool cross_ports = false;
 
   Configuration(int argc, char **argv) {
     cxxopts::Options options("host_ethernet_flow_test", "EthernetFlow validation");
@@ -120,6 +122,10 @@ public:
          cxxopts::value<std::string>()->default_value("on"))
         ("group-members", "In multicast mode only ranks one to N join the group, the others must receive nothing, zero lets every receiver join",
          cxxopts::value<uint32_t>()->default_value("0"))
+        ("ports", "Comma separated QSFP ports that carry the traffic at the same time, every port forms its own plane",
+         cxxopts::value<std::string>()->default_value("0"))
+        ("cross-ports", "Frames from port p go to port 1 - p of the destination, which needs both ports",
+         cxxopts::value<bool>()->default_value("false"))
         ("csv", "Result CSV written by rank zero", cxxopts::value<std::string>()->default_value("results.csv"))
         ("link-csv", "Link CSV written by rank zero", cxxopts::value<std::string>()->default_value("link.csv"))
         ("h,help", "Print usage");
@@ -170,6 +176,13 @@ public:
     if (rx_filter_text != "on" && rx_filter_text != "off") fail_configuration("rx-filter must be on or off");
     rx_filter = rx_filter_text == "on";
     group_members = result["group-members"].as<uint32_t>();
+    ports = parse_list(result["ports"].as<std::string>(), "port");
+    for (uint32_t port : ports)
+      if (port > 1) fail_configuration("ports must be 0 or 1");
+    if (ports.size() == 2 && ports[0] == ports[1]) fail_configuration("ports must differ");
+    if (ports.size() > 2) fail_configuration("at most two ports");
+    cross_ports = result["cross-ports"].as<bool>();
+    if (cross_ports && ports.size() != 2) fail_configuration("cross-ports needs both ports");
 
     static const std::set<std::string> modes = {"unicast", "bidir", "multicast", "incast"};
     if (!modes.count(mode)) fail_configuration("unknown mode " + mode);
