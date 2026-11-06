@@ -33,6 +33,7 @@ struct RankRecord {
   int32_t pause = ethernet_flow::PAUSE_GLOBAL;
   uint32_t read_interval = 1;
   uint32_t expect_pause = 0;
+  uint32_t non_member = 0;
   uint32_t tx[ethernet_flow_test::TX_WORDS] = {};
   uint32_t rx[ethernet_flow_test::RX_WORDS] = {};
   Counters mac;
@@ -67,6 +68,7 @@ struct RankRecord {
   bool ok() const {
     if (send_timeout || recv_timeout) return false;
     if (expect_pause && !pause_seen()) return false;
+    if (non_member && rx[ethernet_flow_test::RX_FOREIGN] != 0) return false;
     if ((role & ROLE_SEND) && tx[ethernet_flow_test::TX_FRAMES] != frames()) return false;
     if (role & ROLE_RECV)
       return rx[ethernet_flow_test::RX_FRAMES] == expected_frames && rx[ethernet_flow_test::RX_LOST] == 0 && rx[ethernet_flow_test::RX_HEADER_ERRORS] == 0 &&
@@ -103,7 +105,7 @@ inline void print_csv_header(std::ostream &out) {
          "cmac_pause_requests,cmac_pause_inflight_max,"
          "link_rx_status,link_rx_aligned,link_rx_misaligned,link_rx_aligned_err,link_rx_hi_ber,"
          "link_rx_remote_fault,link_rx_local_fault,link_rx_got_signal_os,link_tx_local_fault,"
-         "pause,rx_interval\n";
+         "pause,rx_interval,cmac_rx_filtered,non_member\n";
 }
 
 inline void print_csv_row(std::ostream &out, const std::string &label, const std::string &mode, int ranks,
@@ -131,7 +133,8 @@ inline void print_csv_row(std::ostream &out, const std::string &label, const std
       << r.mac.pause_inflight_max << ',' << r.link.rx_status << ','
       << r.link.rx_aligned << ',' << r.link.rx_misaligned << ',' << r.link.rx_aligned_err << ',' << r.link.rx_hi_ber
       << ',' << r.link.rx_remote_fault << ',' << r.link.rx_local_fault << ',' << r.link.rx_got_signal_os << ','
-      << r.link.tx_local_fault << ',' << pause_text(r.pause) << ',' << r.read_interval << '\n';
+      << r.link.tx_local_fault << ',' << pause_text(r.pause) << ',' << r.read_interval << ',' << r.mac.rx_filtered_frames
+      << ',' << r.non_member << '\n';
 }
 
 inline void print_summary(std::ostream &out, const std::string &label, const RankRecord &r) {
@@ -145,7 +148,8 @@ inline void print_summary(std::ostream &out, const std::string &label, const Ran
       << std::fixed
       << std::setprecision(3) << " device=" << r.device_gbps() << " Gbit/s host=" << r.host_gbps()
       << " Gbit/s mac_tx=" << r.mac.tx_good_packets << " mac_rx=" << r.mac.rx_good_packets
-      << " bad_fcs=" << r.mac.rx_bad_fcs << " dropped=" << r.mac.rx_dropped_frames << " pause_rx="
+      << " bad_fcs=" << r.mac.rx_bad_fcs << " dropped=" << r.mac.rx_dropped_frames
+      << " filtered=" << r.mac.rx_filtered_frames << " pause_rx="
       << r.mac.rx_pause_frames << " pause_tx=" << r.mac.tx_pause_frames
       << (r.send_timeout || r.recv_timeout ? " TIMEOUT" : "") << (r.ok() ? " ok" : " FAILED") << std::endl;
 }

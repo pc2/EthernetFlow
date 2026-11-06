@@ -9,7 +9,8 @@ The [CI evaluation](analysis/) renders the measured frame loss, throughput and l
 
 - A packaged RTL kernel (`ethernet_flow_hw_0.xo`, `ethernet_flow_hw_1.xo`) per QSFP port around the UltraScale+ Integrated 100G Ethernet Subsystem with RS-FEC, running on four lanes at 25.78 Gb/s each.
 - Two 512 bit AXI-Stream interfaces at the kernel clock, the kernel pads short frames, buffers whole frames in front of the MAC and crosses into the MAC clocks.
-- Flow control in both directions, a received pause frame stops the transmitter between frames, and the RX FIFO thresholds request pause frames from the link partner.
+- Flow control in both directions, global pause or priority flow control on one priority, a received pause frame stops the transmitter between frames, and the RX FIFO thresholds request pause frames from the link partner.
+- A receive address filter in front of the RX FIFO, only the own address, broadcast and the joined groups, 32 by default, enter, everything else is dropped at line rate and counted.
 - A frame guard at the RX FIFO, a frame that does not fit is dropped as a whole and counted, so the stream stays framed.
 - A monitoring module with the MAC statistics (packets, bytes, FCS and code errors, size classes, pause frames) and the kernel counters (frames, dropped frames, pause requests, paused cycles).
 - A header only host API (`include/EthernetFlow.hpp`) that wraps the AXI-Lite control register interface.
@@ -27,10 +28,10 @@ Tested on the Alveo U280 with XRT 2.16.
 EthernetFlow/
 ├── rtl/
 │   ├── ethernet_flow.v.template.v  kernel top, one copy per QSFP port
-│   ├── core/                    MAC independent modules, register block, FIFOs, padding, pause gate, counters
+│   ├── core/                    MAC independent modules, register block, FIFOs, address filter, padding, pause gate, counters
 │   ├── mac/cmac_usplus/         bring up and reset of the UltraScale+ CMAC
 │   ├── mac/stub/                DPI-C pipe stub that replaces the CMAC in hw_emu
-│   └── tb/                      Verilog testbenches, register block, padding, pause, link, hw_emu loopback
+│   └── tb/                      Verilog testbenches, register block, padding, pause, filter, link, hw_emu loopback
 ├── boards/
 │   └── u280/                    part, platform, MAC sites, GT quads, clocks and constraints of the Alveo U280
 ├── tcl/                         IP creation, kernel packaging and testbench scripts
@@ -84,6 +85,8 @@ All parameters are also forwarded automatically when the library is built throug
 | `PAUSE_QUANTA`       | `65535` | Pause time a sent pause frame asks for, in units of 512 bit times |
 | `PAUSE_REFRESH`      | `32767` | Quanta after which a pause frame is repeated while the request holds |
 | `PAUSE_PRIORITY`     | `global` | Pause class at reset, `global` for 802.3x pause or a priority from 0 to 7 for priority flow control |
+| `RX_FILTER`          | `1`     | Receive address filter at reset, `1` drops every frame until the host accepts addresses, `0` passes every frame |
+| `RX_FILTER_GROUPS`   | `32`    | Group entries of the receive filter, 1 to 64 |
 | `RX_FIFO_SIZE`       | `65536` | RX FIFO size in bytes, 64 bytes per beat |
 | `RX_FIFO_PROG_FULL`  | depth / 2 | RX FIFO fill in beats that requests a pause |
 | `RX_FIFO_PROG_EMPTY` | depth / 8 | RX FIFO fill in beats that releases the pause |
@@ -111,6 +114,15 @@ A port with priority flow control ignores global pause, so the kernel needs the 
 The switch assigns untagged frames the priority of their port, so that port priority must be the lossless priority.
 With flow control a receiver that stops reading blocks its senders instead of losing frames, and through such a switch the pause stops all traffic of the sender on that priority.
 
+### Receive address filter
+
+The filter sits in front of the RX FIFO in the MAC receive clock domain and decides at the first beat of a frame.
+A frame enters when its destination is the own unicast address, broadcast while accepted, any group address while all groups are accepted, or one of the `RX_FILTER_GROUPS` joined groups.
+Every other frame is dropped as a whole at line rate and counted as filtered, so traffic for other ports never occupies the FIFO and never causes a pause request.
+With `RX_FILTER=1` the filter starts enabled without any accepted address, nothing enters until the host sets the own address, joins groups or accepts broadcast.
+A switch floods unicast frames for addresses it has not learned yet, group addresses without a membership entry and the traffic of other jobs while VLAN isolation is missing, the filter keeps all of it out.
+The settings cross into the MAC clock as consistent snapshots, a change applies from the next frame on.
+
 ### Receive frame guard
 
 The MAC receiver has no ready signal.
@@ -129,7 +141,7 @@ The software switch learns the source address of every frame on the port it arri
 Pause frames travel through the pipes as MAC control frames of one record.
 The hw_emu stub sends one when the request of the kernel changes and after every refresh, turns received ones into the pause request of the kernel, and counts a quanta as one cycle, the time of one beat.
 Its transmit pipe holds one page, about 50 beats, so as little data is in flight after a pause as on a short cable.
-The sw_emu kernel discards received pause frames, its streams never lose a frame.
+The sw_emu kernel discards received pause frames and applies the receive address filter, its streams never lose a frame.
 The software switch models ports with priority flow control on priority 3 that give every frame this priority, `--pfc-priority` selects another priority and `--no-pfc` a switch without flow control.
 It ignores global pause, stops the output of a port while the port pauses the priority, and pauses a port whose frames occupy more than `--xoff-beats` in the queues until they fall below `--xon-beats`.
 A pause lasts until its release, because emulated time does not follow the wall clock, and the output pipes of the switch hold one page as well.
@@ -145,6 +157,7 @@ The host API starts the sw_emu kernel itself and ends it when the `EthernetFlow`
 make run_control_s_axi_tb  # AXI-Lite control protocol and register map
 make run_padding_tb        # padding of short frames
 make run_pause_tb          # pause request thresholds and the transmit gate
+make run_filter_tb         # receive address filter
 make run_link_tb           # link bring up sequence
 make run_hw_emu_tb         # hw_emu kernel top through the pipe stub in loopback
 ```
@@ -227,6 +240,9 @@ The consumer links XRT itself.
 
 ethernet_flow::EthernetFlow mac(0, device, uuid);
 if (!mac.wait_for_link(20000)) throw std::runtime_error("link down");
+// Nothing enters before the host accepts addresses.
+mac.set_address(0x020000000001);
+mac.join_group(0x030000000001);
 mac.reset_counters();
 // run kernels
 ethernet_flow::Counters counters = mac.counters();
@@ -236,6 +252,7 @@ A link counts as up once two reads half a second apart show it aligned and trans
 In sw_emu the object runs the pipe kernel, the link is up while the pipes of the port exist, the counters read as zero and the controls are kept in the object, in hw_emu everything works as on hardware.
 The counters run since the last counter reset, 64 bit counters are read with a stable high word.
 `set_rs_fec` changes RS-FEC with a core reset, so the link comes up again afterwards, `set_rx_pause` and `set_tx_pause` switch the two flow control directions, `set_pause_priority` selects global pause with `PAUSE_GLOBAL` or priority flow control on a priority, and `set_pause_timing` the quanta of sent pause frames.
+`set_address`, `set_broadcast`, `join_group` and `leave_group` choose what the receive filter accepts, `set_all_groups` accepts every group address and `set_filter` turns the filter off or on, an address is the 48 bit value with the first byte on the wire most significant.
 
 ### Register map
 
@@ -249,7 +266,10 @@ The counters run since the last counter reset, 64 bit counters are read with a s
 | `0x024` | control         | RS-FEC, loopback, honor received pause, request pause, priority, priority flow control |
 | `0x028` | pause timing    | Pause quanta and refresh |
 | `0x02c` | fifo status     | FIFO threshold flags |
-| `0x030` | counters        | 39 words, see `CounterWord` in the host header |
+| `0x030` | counters        | 40 words, see `CounterWord` in the host header |
+| `0x100` | filter          | Enable, accept broadcast, accept every group |
+| `0x104` | own address     | Low word with the last four bytes, high word with the first two bytes |
+| `0x110` | group table     | Two words per entry like the own address, bit 31 of the high word marks the entry valid |
 
 ## Validation
 
@@ -260,7 +280,7 @@ The test is also the reference for using the library from CMake and for running 
 ## CI
 
 The pipeline uses the PC2 `hpc-ci-component`, every step is content addressed and a cached result skips its Slurm job.
-`check:host` builds the validation host, runs the kernel C simulation, compiles the switch and the sw_emu kernel, dry runs the library Makefile, runs the five testbenches in xsim and validates the scripts and matrices on the shell runner.
+`check:host` builds the validation host, runs the kernel C simulation, compiles the switch and the sw_emu kernel, dry runs the library Makefile, runs the six testbenches in xsim and validates the scripts and matrices on the shell runner.
 `emu-build` builds the sw_emu and hw_emu images, `emu-run` runs loopback, direct and switch topologies on them, the small hw_emu cases in the simulator.
 `hw-build` packages the kernels and synthesizes the validation image, `hw-run` executes the hardware matrix with Slurm parameters from `ci/slurm-hw-run.sh`.
 The hardware jobs share one Slurm job name with a singleton dependency, so they run one at a time on the switch.

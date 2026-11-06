@@ -8,6 +8,7 @@
 
 // Verifies the hw_emu kernel top, frames written to tx_axis leave through the pipe stub,
 // return over a loopback pipe and arrive on rx_axis with the padding applied,
+// the receive filter passes the own address and joined groups and holds back the rest,
 // and the frame counters and MAC statistics account for them.
 // The pipe directory of the port must be prepared as a loopback before the run.
 module ethernet_flow_hw_emu_tb();
@@ -17,6 +18,10 @@ module ethernet_flow_hw_emu_tb();
                                    (`ETHERNET_FLOW_PADDING_MODE == 1 ? 60 : 0);
     localparam [11:0] LINK_STATUS_ADDRESS = 12'h020;
     localparam [11:0] COUNTERS_ADDRESS = 12'h030;
+    localparam [11:0] FILTER_ADDRESS = 12'h100;
+    localparam [11:0] OWN_ADDRESS = 12'h104;
+    localparam [11:0] GROUPS_ADDRESS = 12'h110;
+    localparam integer LAST_GROUP = `ETHERNET_FLOW_RX_FILTER_GROUPS - 1;
     // rx status, rx aligned and tx enabled
     localparam [31:0] LINK_UP = 32'h0000_4003;
     localparam integer WORD_TX_FRAMES = 0;
@@ -25,6 +30,7 @@ module ethernet_flow_hw_emu_tb();
     localparam integer WORD_RX_BYTES = 13;
     localparam integer WORD_TX_PACKETS = 28;
     localparam integer WORD_TX_BYTES = 32;
+    localparam integer WORD_RX_FILTERED = 39;
 
     reg ap_clk = 1'b0;
     reg ap_rst_n = 1'b0;
@@ -47,9 +53,14 @@ module ethernet_flow_hw_emu_tb();
     reg          RREADY = 1'b0;
     wire [31:0]  RDATA;
     wire [1:0]   RRESP;
+    reg          AWVALID = 1'b0;
+    reg  [11:0]  AWADDR = 12'b0;
     wire         AWREADY;
+    reg          WVALID = 1'b0;
+    reg  [31:0]  WDATA = 32'b0;
     wire         WREADY;
     wire         BVALID;
+    reg          BREADY = 1'b0;
     wire [1:0]   BRESP;
 
     integer cycles;
@@ -61,6 +72,8 @@ module ethernet_flow_hw_emu_tb();
     reg [511:0] frame_b1;
     reg [511:0] frame_b2;
     reg [511:0] frame_c;
+    reg [511:0] foreign_unicast;
+    reg [511:0] foreign_group;
 
     always #(CLK_PERIOD_NS / 2.0) ap_clk = ~ap_clk;
 
@@ -77,13 +90,13 @@ module ethernet_flow_hw_emu_tb();
         .tx_axis_tready(tx_tready),
         .tx_axis_tlast(tx_tlast),
         .tx_axis_tkeep(tx_tkeep),
-        .s_axi_control_awvalid(1'b0),
+        .s_axi_control_awvalid(AWVALID),
         .s_axi_control_awready(AWREADY),
-        .s_axi_control_awaddr(12'b0),
-        .s_axi_control_wvalid(1'b0),
+        .s_axi_control_awaddr(AWADDR),
+        .s_axi_control_wvalid(WVALID),
         .s_axi_control_wready(WREADY),
-        .s_axi_control_wdata(32'b0),
-        .s_axi_control_wstrb(4'b0),
+        .s_axi_control_wdata(WDATA),
+        .s_axi_control_wstrb(4'hf),
         .s_axi_control_arvalid(ARVALID),
         .s_axi_control_arready(ARREADY),
         .s_axi_control_araddr(ARADDR),
@@ -92,7 +105,7 @@ module ethernet_flow_hw_emu_tb();
         .s_axi_control_rdata(RDATA),
         .s_axi_control_rresp(RRESP),
         .s_axi_control_bvalid(BVALID),
-        .s_axi_control_bready(1'b0),
+        .s_axi_control_bready(BREADY),
         .s_axi_control_bresp(BRESP)
     );
 
@@ -146,6 +159,60 @@ module ethernet_flow_hw_emu_tb();
             @(negedge ap_clk);
             RREADY = 1'b0;
             ARADDR = 12'b0;
+        end
+    endtask
+
+    // The ready signals are checked before the clock edge that completes the handshake.
+    task automatic axi_write;
+        input [11:0] address;
+        input [31:0] data;
+        begin
+            @(negedge ap_clk);
+            AWADDR = address;
+            AWVALID = 1'b1;
+            cycles = 0;
+            while (!AWREADY && cycles < TIMEOUT_CYCLES) begin
+                @(negedge ap_clk);
+                cycles = cycles + 1;
+            end
+            if (!AWREADY) $fatal(1, "AWREADY timeout at 0x%03h", address);
+            @(posedge ap_clk);
+            #0.001;
+            AWVALID = 1'b0;
+            @(negedge ap_clk);
+            WDATA = data;
+            WVALID = 1'b1;
+            cycles = 0;
+            while (!WREADY && cycles < TIMEOUT_CYCLES) begin
+                @(negedge ap_clk);
+                cycles = cycles + 1;
+            end
+            if (!WREADY) $fatal(1, "WREADY timeout at 0x%03h", address);
+            @(posedge ap_clk);
+            #0.001;
+            WVALID = 1'b0;
+            BREADY = 1'b1;
+            cycles = 0;
+            while (!BVALID && cycles < TIMEOUT_CYCLES) begin
+                @(posedge ap_clk);
+                #0.001;
+                cycles = cycles + 1;
+            end
+            if (!BVALID) $fatal(1, "BVALID timeout at 0x%03h", address);
+            @(posedge ap_clk);
+            #0.001;
+            BREADY = 1'b0;
+        end
+    endtask
+
+    // An address takes a low word with its last four bytes and a high word with its first two bytes.
+    task automatic write_address;
+        input [11:0] register;
+        input [47:0] address;
+        input valid;
+        begin
+            axi_write(register, address[31:0]);
+            axi_write(register + 12'h4, {valid, 15'b0, address[47:32]});
         end
     endtask
 
@@ -226,15 +293,32 @@ module ethernet_flow_hw_emu_tb();
         if (!tx_tready) $fatal(1, "transmit not ready after link up");
 
         // A short single beat frame, a three beat frame and a full beat frame.
+        // Byte i carries i + seed, so the frames go to the group 01:02:03:04:05:06, the own address
+        // 02:03:04:05:06:07 and the group 05:06:07:08:09:0a, the other two frames go to a foreign unicast
+        // address and a group that was not joined.
         frame_a = pattern(20, 1);
         frame_b0 = pattern(64, 2);
         frame_b1 = pattern(64, 3);
         frame_b2 = pattern(20, 4);
         frame_c = pattern(64, 5);
+        foreign_unicast = pattern(64, 8);
+        foreign_group = pattern(64, 9);
         sent_bytes = padded(20) + 64 + 64 + 20 + 64;
+
+        axi_write(FILTER_ADDRESS, 32'h3);
+        write_address(OWN_ADDRESS, 48'h020304050607, 1'b0);
+        write_address(GROUPS_ADDRESS, 48'h010203040506, 1'b1);
+        write_address(GROUPS_ADDRESS + LAST_GROUP * 8, 48'h05060708090a, 1'b1);
+        axi_read(GROUPS_ADDRESS + LAST_GROUP * 8 + 4, value);
+        if (value !== 32'h8000_0506) $fatal(1, "last group entry reads 0x%08h", value);
+        // The settings reach the MAC receive clock through the handshake synchronizers.
+        repeat (50) @(posedge ap_clk);
 
         send_beat(frame_a, keep_of(20), 1'b1);
         expect_beat(frame_a, keep_of(padded(20)), 1'b1, "short frame");
+
+        send_beat(foreign_unicast, keep_of(64), 1'b1);
+        send_beat(foreign_group, keep_of(64), 1'b1);
 
         send_beat(frame_b0, keep_of(64), 1'b0);
         send_beat(frame_b1, keep_of(64), 1'b0);
@@ -251,12 +335,13 @@ module ethernet_flow_hw_emu_tb();
 
         // The MAC statistics cross into the kernel clock through the handshake synchronizers.
         repeat (500) @(posedge ap_clk);
-        read_counter(WORD_TX_FRAMES, 32'd3, "transmitted frames");
+        read_counter(WORD_TX_FRAMES, 32'd5, "transmitted frames");
         read_counter(WORD_RX_FRAMES, 32'd3, "received frames");
-        read_counter(WORD_TX_PACKETS, 32'd3, "MAC transmitted packets");
-        read_counter(WORD_RX_PACKETS, 32'd3, "MAC received packets");
-        read_counter(WORD_TX_BYTES, sent_bytes, "MAC transmitted bytes");
-        read_counter(WORD_RX_BYTES, sent_bytes, "MAC received bytes");
+        read_counter(WORD_TX_PACKETS, 32'd5, "MAC transmitted packets");
+        read_counter(WORD_RX_PACKETS, 32'd5, "MAC received packets");
+        read_counter(WORD_TX_BYTES, sent_bytes + 128, "MAC transmitted bytes");
+        read_counter(WORD_RX_BYTES, sent_bytes + 128, "MAC received bytes");
+        read_counter(WORD_RX_FILTERED, 32'd2, "filtered frames");
 
         $display("PASS: EthernetFlow hw_emu loopback through the pipe stub");
         $finish;

@@ -4,8 +4,8 @@ import sys
 from pathlib import Path
 
 DIRECT_TESTS = {'check_direct', 'direct', 'pause', 'pfc', 'nopause'}
-TESTS = DIRECT_TESTS | {'check_link', 'unicast', 'bidir', 'incast', 'multicast', 'sizes', 'depth', 'soak', 'pfc_switch',
-                        'pfc_incast'}
+TESTS = DIRECT_TESTS | {'check_link', 'unicast', 'bidir', 'incast', 'multicast', 'groups', 'sizes', 'depth', 'soak',
+                        'pfc_switch', 'pfc_incast'}
 PAUSE_VALUES = {'off', 'global'} | {str(priority) for priority in range(8)}
 MODES = {'unicast', 'bidir', 'multicast', 'incast'}
 TARGETS = {'sw_emu', 'hw_emu'}
@@ -60,6 +60,8 @@ def main(directory):
             raise ValueError('{} needs at least two ranks'.format(test))
         if test == 'pfc_incast' and ranks < 3:
             raise ValueError('incast through the switch needs at least two senders')
+        if test == 'groups' and ranks < 3:
+            raise ValueError('groups need a sender, a member and a non-member')
         if combination['STRICT'] not in ('0', '1'):
             raise ValueError('STRICT must be 0 or 1')
         count += 1
@@ -67,13 +69,17 @@ def main(directory):
     count = 0
     for combination in groups(directory / 'emu-run.txt'):
         check_run(combination, {'TARGET', 'TOPOLOGY', 'RUN_RANKS', 'MODE', 'SIZES', 'PKTS', 'ITERATIONS'},
-                  {'PAUSE', 'RX_INTERVAL', 'EXPECT_PAUSE'})
+                  {'PAUSE', 'RX_INTERVAL', 'EXPECT_PAUSE', 'GROUP_MEMBERS'})
         topology, ranks = combination['TOPOLOGY'], int(combination['RUN_RANKS'])
         if combination.get('PAUSE', 'global') not in PAUSE_VALUES:
             raise ValueError('PAUSE must be off, global or a priority from 0 to 7')
         numbers(combination.get('RX_INTERVAL', '1'), 'read interval', 1, 1024)
         if combination.get('EXPECT_PAUSE', 'receivers') not in ('receivers', 'senders', 'both'):
             raise ValueError('EXPECT_PAUSE must be receivers, senders or both')
+        if 'GROUP_MEMBERS' in combination:
+            members = numbers(combination['GROUP_MEMBERS'], 'group members', 1, MAX_RANKS)[0]
+            if combination['MODE'] != 'multicast' or topology != 'switch' or members >= ranks - 1:
+                raise ValueError('GROUP_MEMBERS needs multicast through the switch with at least one non-member')
         if combination['TARGET'] not in TARGETS:
             raise ValueError('unknown TARGET {}'.format(combination['TARGET']))
         if topology not in TOPOLOGIES:

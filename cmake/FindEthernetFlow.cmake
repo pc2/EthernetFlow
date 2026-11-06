@@ -69,7 +69,7 @@ endif()
 
 # Forward ETHERNET_FLOW_<VAR> into <VAR>=value on the Makefile invocation.
 set(_ETHERNET_FLOW_MAKE_ARGS BUILD_DIR=${ETHERNET_FLOW_BUILD_DIR})
-foreach(var BOARD PLATFORM PART PADDING_MODE RS_FEC PAUSE_QUANTA PAUSE_REFRESH PAUSE_PRIORITY
+foreach(var BOARD PLATFORM PART PADDING_MODE RS_FEC PAUSE_QUANTA PAUSE_REFRESH PAUSE_PRIORITY RX_FILTER RX_FILTER_GROUPS
             RX_FIFO_SIZE RX_FIFO_PROG_FULL RX_FIFO_PROG_EMPTY TX_FIFO_SIZE
             INIT_CLK CMAC_VERSION)
     if(DEFINED ETHERNET_FLOW_${var})
@@ -84,6 +84,7 @@ set(_ETHERNET_FLOW_RTL
     ${ETHERNET_FLOW_DIR}/rtl/ethernet_flow.v.template.v
     ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_control_s_axi.v
     ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_configuration.v
+    ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_filter.v
     ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_io.v
     ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_monitor.v
     ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_padding.v

@@ -52,11 +52,13 @@ int local_rank_in_node() {
 struct Roles {
   bool send = false;
   bool recv = false;
+  bool member = true;
   MacAddress dst;
   uint32_t sources = 1;
 };
 
-Roles assign_roles(const std::string &mode, int rank, int world, bool loopback) {
+// A multicast receiver outside the configured members joins nothing and expects nothing.
+Roles assign_roles(const std::string &mode, int rank, int world, bool loopback, uint32_t group_members) {
   Roles roles;
   if (loopback) {
     roles.send = roles.recv = true;
@@ -71,6 +73,7 @@ Roles assign_roles(const std::string &mode, int rank, int world, bool loopback) 
   } else if (mode == "multicast") {
     roles.send = rank == 0;
     roles.recv = rank != 0;
+    roles.member = rank != 0 && (group_members == 0 || uint32_t(rank) <= group_members);
     roles.dst = MacAddress::group();
   } else {
     roles.send = rank != 0;
@@ -112,9 +115,10 @@ struct Benchmark {
   // Receivers start before any sender and both sides wait for their kernels.
   // The warmup runs at full receive speed without pause expectations, the measured cases use the configuration.
   RankRecord run_case(uint32_t size, uint32_t packets, uint32_t iterations, MacAddress dst, bool do_send,
-                      bool do_recv, uint32_t expected_frames, bool measured = false) {
+                      bool do_recv, uint32_t expected_frames, bool measured = false, bool member = true) {
     RankRecord record;
     record.rank = uint32_t(rank);
+    record.non_member = do_recv && !member ? 1 : 0;
     record.read_interval = measured ? config.rx_interval : 1;
     record.expect_pause = measured ? config.expect_pause : 0;
     record.role = (do_send ? ROLE_SEND : 0) | (do_recv ? ROLE_RECV : 0);
@@ -130,8 +134,9 @@ struct Benchmark {
     if (mac) mac->reset_counters();
     MPI_Barrier(MPI_COMM_WORLD);
     if (do_recv)
-      recv.start(local, MacAddress::group(), config.ethertype, size, expected_frames, config.capture_beats,
-                 cycles(config.idle_timeout_ms), PATTERN_SEED, record.read_interval);
+      recv.start(local, member ? MacAddress::group() : MacAddress::other_group(), config.ethertype, size,
+                 expected_frames, config.capture_beats, cycles(config.idle_timeout_ms), PATTERN_SEED,
+                 record.read_interval);
     MPI_Barrier(MPI_COMM_WORLD);
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
 
@@ -237,10 +242,22 @@ int main(int argc, char *argv[]) {
             << (mac.rx_pause_enabled() || mac.tx_pause_enabled() ? EthernetFlow::pause_name(mac.pause_priority()) : "off")
             << std::endl;
 
+  // The filter passes the own address, the warmup broadcasts and the test group of its members, nothing else.
+  const Roles roles = assign_roles(config.mode, rank, world, loopback, config.group_members);
+  if (config.rx_filter) {
+    mac.set_address(MacAddress::unicast(uint32_t(rank)).value());
+    mac.set_broadcast(true);
+    if (roles.member) mac.join_group(MacAddress::group().value());
+    mac.set_filter(true);
+  } else {
+    mac.set_filter(false);
+  }
+  std::cout << "[rank " << rank << "] receive filter " << (config.rx_filter ? "on" : "off")
+            << (config.rx_filter && roles.member ? ", group member" : "") << std::endl;
+
   SendKernel send(device, uuid);
   RecvKernel recv(device, uuid);
   Benchmark benchmark{config, rank, world, clock_hz, send, recv, &mac};
-  const Roles roles = assign_roles(config.mode, rank, world, loopback);
 
   // Every rank broadcasts so the switch learns all source addresses before the measurement, then sends to the
   // next rank, because the switch floods frames for an address it has not learned yet to every port and a
@@ -266,7 +283,9 @@ int main(int argc, char *argv[]) {
         MPI_Abort(MPI_COMM_WORLD, EXIT_FAILURE);
       }
       elapsed_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-      const bool learned = broadcast.ok() && unicast.ok() && unicast.rx[ethernet_flow_test::RX_FOREIGN] == 0;
+      // A flooded unicast frame arrives at a third rank, its filter drops it or its receiver counts it as foreign.
+      const bool learned = broadcast.ok() && unicast.ok() && unicast.rx[ethernet_flow_test::RX_FOREIGN] == 0 &&
+                           unicast.mac.rx_filtered_frames == 0;
       // All ranks must take the same decision, so the incomplete and expired flags are combined collectively.
       int flags[2] = {learned ? 0 : 1, elapsed_s * 1000.0 >= config.warmup_timeout_ms ? 1 : 0}, any[2];
       MPI_Allreduce(flags, any, 2, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
@@ -286,9 +305,9 @@ int main(int argc, char *argv[]) {
   int failures = 0, timeouts = 0;
   for (uint32_t size : config.sizes) {
     for (uint32_t packets : config.packets) {
-      const uint32_t expected = roles.recv ? packets * config.iterations * roles.sources : 0;
-      RankRecord record =
-          benchmark.run_case(size, packets, config.iterations, roles.dst, roles.send, roles.recv, expected, true);
+      const uint32_t expected = roles.recv && roles.member ? packets * config.iterations * roles.sources : 0;
+      RankRecord record = benchmark.run_case(size, packets, config.iterations, roles.dst, roles.send, roles.recv,
+                                             expected, true, roles.member);
       print_summary(std::cout, config.label, record);
       std::vector<RankRecord> all = gather(record, rank, world);
       int timeout = record.send_timeout || record.recv_timeout ? 1 : 0, any_timeout = 0;

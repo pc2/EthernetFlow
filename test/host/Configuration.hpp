@@ -20,7 +20,11 @@ struct MacAddress {
   // The emulated port of a rank registers under the same address.
   static MacAddress unicast(uint32_t rank) { return {0x0200u, rank}; }
   static MacAddress group() { return {0x0300u, 1u}; }
+  // Ranks outside the multicast group listen for this one, so a frame of the test group is foreign to them.
+  static MacAddress other_group() { return {0x0300u, 2u}; }
   static MacAddress broadcast() { return {0xffffu, 0xffffffffu}; }
+
+  uint64_t value() const { return uint64_t(hi & 0xffffu) << 32 | lo; }
 
   std::string to_string() const {
     char text[18];
@@ -76,6 +80,8 @@ public:
   std::string pause;  // off, global or a priority, empty keeps the image default.
   uint32_t rx_interval = 1;
   uint32_t expect_pause = 0;
+  bool rx_filter = true;
+  uint32_t group_members = 0; // ranks one to N join the multicast group, zero lets every receiver join.
 
   Configuration(int argc, char **argv) {
     cxxopts::Options options("host_ethernet_flow_test", "EthernetFlow validation");
@@ -110,6 +116,10 @@ public:
          cxxopts::value<uint32_t>()->default_value("1"))
         ("expect-pause", "Rows fail without pause frames: receivers, senders or both, receivers must have sent them and senders must have been paused",
          cxxopts::value<std::string>()->default_value(""))
+        ("rx-filter", "Receive address filter: on accepts the own address, broadcast and the joined group, off passes every frame",
+         cxxopts::value<std::string>()->default_value("on"))
+        ("group-members", "In multicast mode only ranks one to N join the group, the others must receive nothing, zero lets every receiver join",
+         cxxopts::value<uint32_t>()->default_value("0"))
         ("csv", "Result CSV written by rank zero", cxxopts::value<std::string>()->default_value("results.csv"))
         ("link-csv", "Link CSV written by rank zero", cxxopts::value<std::string>()->default_value("link.csv"))
         ("h,help", "Print usage");
@@ -155,6 +165,11 @@ public:
     else if (expect == "senders") expect_pause = EXPECT_PAUSE_SENDERS;
     else if (expect == "both") expect_pause = EXPECT_PAUSE_RECEIVERS | EXPECT_PAUSE_SENDERS;
     else if (!expect.empty()) fail_configuration("expect-pause must be receivers, senders or both");
+
+    const std::string rx_filter_text = result["rx-filter"].as<std::string>();
+    if (rx_filter_text != "on" && rx_filter_text != "off") fail_configuration("rx-filter must be on or off");
+    rx_filter = rx_filter_text == "on";
+    group_members = result["group-members"].as<uint32_t>();
 
     static const std::set<std::string> modes = {"unicast", "bidir", "multicast", "incast"};
     if (!modes.count(mode)) fail_configuration("unknown mode " + mode);

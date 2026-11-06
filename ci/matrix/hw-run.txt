@@ -64,6 +64,14 @@ PKTS=10000
 ITERATIONS=1
 STRICT=0
 
+# Half of the receivers join the multicast group, the others must receive nothing.
+TEST=groups
+RUN_RANKS=3,9
+SIZES=64+1500+9000
+PKTS=10000
+ITERATIONS=1
+STRICT=1
+
 # Sustained bidirectional traffic for about two minutes.
 TEST=soak
 RUN_RANKS=2

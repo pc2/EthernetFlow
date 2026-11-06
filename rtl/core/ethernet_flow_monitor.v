@@ -8,7 +8,7 @@
 // Accumulates the MAC statistics and the frame counters, every counter lives in the clock domain
 // of its source and the buses are carried over as snapshots.
 // Word order of counters_rx from the lowest word, dropped frames, pause in flight maximum,
-// received pause frames, then the receive statistics with 64 bit values as low and high word.
+// received pause frames, then the receive statistics with 64 bit values as low and high word, then filtered frames.
 // Word order of counters_tx, sent pause frames, then the transmit statistics.
 module ethernet_flow_monitor(
     input wire        clk,
@@ -27,6 +27,7 @@ module ethernet_flow_monitor(
     input wire        rx_rst,
     input wire        counter_reset_r,
     input wire        rx_dropped,
+    input wire        rx_filtered,
     input wire        rx_written,
     input wire        fifo_rx_prog_full,
     input wire [2:0]  stat_rx_total_packets,
@@ -45,7 +46,7 @@ module ethernet_flow_monitor(
     input wire        stat_rx_pause,
     input wire        stat_rx_user_pause,
     input wire [2:0]  stat_rx_bad_code,
-    output wire [22*32-1:0] counters_rx,
+    output wire [23*32-1:0] counters_rx,
 
     input wire        tx_clk,
     input wire        tx_rst,
@@ -76,6 +77,7 @@ always @(posedge clk) begin
 end
 
 reg [31:0] rx_dropped_frames;
+reg [31:0] rx_filtered_frames;
 reg [31:0] pause_inflight;
 reg [31:0] pause_inflight_max;
 reg [31:0] rx_pause_frames;
@@ -99,6 +101,7 @@ reg [31:0] rx_bad_code;
 always @(posedge rx_clk) begin
     if (rx_rst || counter_reset_r) begin
         rx_dropped_frames <= 32'b0;
+        rx_filtered_frames <= 32'b0;
         pause_inflight <= 32'b0;
         pause_inflight_max <= 32'b0;
         rx_pause_frames <= 32'b0;
@@ -120,6 +123,9 @@ always @(posedge rx_clk) begin
     end else begin
         if (rx_dropped) begin
             rx_dropped_frames <= rx_dropped_frames + 1'b1;
+        end
+        if (rx_filtered) begin
+            rx_filtered_frames <= rx_filtered_frames + 1'b1;
         end
         if (!fifo_rx_prog_full) begin
             pause_inflight <= 32'b0;
@@ -149,6 +155,7 @@ always @(posedge rx_clk) begin
 end
 
 assign counters_rx = {
+    rx_filtered_frames,
     rx_bad_code,
     rx_user_pause,
     rx_large,

@@ -35,6 +35,10 @@ module ethernet_flow_control_s_axi_tb();
     wire counter_reset;
     wire [7:0] control;
     wire [31:0] pause_timing;
+    wire [2:0] filter_control;
+    wire [47:0] filter_own_address;
+    wire [`ETHERNET_FLOW_RX_FILTER_GROUPS*48-1:0] filter_group_address;
+    wire [`ETHERNET_FLOW_RX_FILTER_GROUPS-1:0] filter_group_valid;
 
     reg [31:0] configuration = 32'h00002a55;
     reg [31:0] fifo_thresholds = 32'h02000080;
@@ -78,6 +82,10 @@ module ethernet_flow_control_s_axi_tb();
         .counter_reset(counter_reset),
         .control(control),
         .pause_timing(pause_timing),
+        .filter_control(filter_control),
+        .filter_own_address(filter_own_address),
+        .filter_group_address(filter_group_address),
+        .filter_group_valid(filter_group_valid),
         .configuration(configuration),
         .fifo_thresholds(fifo_thresholds),
         .link_status(link_status),
@@ -237,6 +245,30 @@ module ethernet_flow_control_s_axi_tb();
         axi_write(12'h028, 32'hffffabcd, 4'b0011);
         if (pause_timing !== 32'h1234abcd)
             $fatal(1, "pause timing byte strobes failed, value is 0x%08h", pause_timing);
+
+        // The filter starts as built without any accepted address.
+        if (filter_control !== {2'b00, `ETHERNET_FLOW_RX_FILTER} || filter_own_address !== 48'b0 ||
+            filter_group_valid !== {`ETHERNET_FLOW_RX_FILTER_GROUPS{1'b0}})
+            $fatal(1, "filter reset values are wrong");
+        axi_read(12'h100, {29'b0, 2'b00, `ETHERNET_FLOW_RX_FILTER}, 0);
+        axi_write(12'h100, 32'h00000005, 4'b0001);
+        if (filter_control !== 3'b101)
+            $fatal(1, "filter control write failed");
+        axi_write(12'h104, 32'h04050607, 4'b1111);
+        axi_write(12'h108, 32'h00000203, 4'b1111);
+        if (filter_own_address !== 48'h020304050607)
+            $fatal(1, "own address is 0x%012h", filter_own_address);
+        axi_read(12'h108, 32'h00000203, 0);
+
+        // Group entry 1 sits at 0x118 and 0x11c, its valid bit is bit 31 of the high word.
+        axi_write(12'h118, 32'h00000001, 4'b1111);
+        axi_write(12'h11c, 32'h80000300, 4'b1111);
+        if (filter_group_address[48 +: 48] !== 48'h030000000001 || filter_group_valid !== 2)
+            $fatal(1, "group entry 1 write failed");
+        axi_read(12'h11c, 32'h80000300, 0);
+        axi_write(12'h11c, 32'h00000000, 4'b1000);
+        if (filter_group_valid !== 0 || filter_group_address[48 +: 48] !== 48'h030000000001)
+            $fatal(1, "clearing the valid bit changed more than the valid bit");
 
         axi_write(12'h010, 32'h00000001, 4'b0001);
         if (core_reset !== 1'b1)

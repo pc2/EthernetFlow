@@ -255,6 +255,44 @@ wire            fifo_rx_prog_empty;
 wire            fifo_rx_almost_empty;
 wire            rx_written;
 wire            rx_dropped;
+wire            rx_filtered;
+
+// Receive filter settings, written in the kernel clock domain and used in the MAC receive clock domain.
+// Every bus crosses as one consistent snapshot, the group table in parts that the handshake width allows,
+// so a change applies from a frame boundary on and never mixes two addresses.
+localparam integer FILTER_GROUPS = `ETHERNET_FLOW_RX_FILTER_GROUPS;
+localparam integer FILTER_PART = 16;
+localparam integer FILTER_PARTS = (FILTER_GROUPS + FILTER_PART - 1) / FILTER_PART;
+
+wire [2:0]                  filter_control;
+wire [47:0]                 filter_own_address;
+wire [FILTER_GROUPS*48-1:0] filter_group_address;
+wire [FILTER_GROUPS-1:0]    filter_group_valid;
+wire [2:0]                  filter_control_r;
+wire [47:0]                 filter_own_address_r;
+wire [FILTER_GROUPS*48-1:0] filter_group_address_r;
+wire [FILTER_GROUPS-1:0]    filter_group_valid_r;
+
+ethernet_flow_sync_bus #(.WIDTH(51)) filter_sync (
+    .src_clk    (ap_clk),
+    .src_in     ({filter_control, filter_own_address}),
+    .dest_clk   (rx_clk),
+    .dest_out   ({filter_control_r, filter_own_address_r})
+);
+
+genvar filter_part;
+generate
+    for (filter_part = 0; filter_part < FILTER_PARTS; filter_part = filter_part + 1) begin : filter_group_sync
+        localparam integer FIRST = filter_part * FILTER_PART;
+        localparam integer COUNT = FILTER_GROUPS - FIRST < FILTER_PART ? FILTER_GROUPS - FIRST : FILTER_PART;
+        ethernet_flow_sync_bus #(.WIDTH(COUNT*49)) group_sync (
+            .src_clk    (ap_clk),
+            .src_in     ({filter_group_valid[FIRST +: COUNT], filter_group_address[FIRST*48 +: COUNT*48]}),
+            .dest_clk   (rx_clk),
+            .dest_out   ({filter_group_valid_r[FIRST +: COUNT], filter_group_address_r[FIRST*48 +: COUNT*48]})
+        );
+    end
+endgenerate
 
 ethernet_flow_padding #(
     .PADDING_MODE   (`ETHERNET_FLOW_PADDING_MODE)
@@ -298,6 +336,12 @@ ethernet_flow_io ethernet_flow_io_0 (
     .mac_rx_tkeep           (mac_rx_tkeep),
     .mac_rx_tlast           (mac_rx_tlast),
     .mac_rx_tvalid          (mac_rx_tvalid),
+    .filter_enable          (filter_control_r[0]),
+    .filter_broadcast       (filter_control_r[1]),
+    .filter_all_groups      (filter_control_r[2]),
+    .filter_own_address     (filter_own_address_r),
+    .filter_group_address   (filter_group_address_r),
+    .filter_group_valid     (filter_group_valid_r),
     .fifo_tx_prog_full      (fifo_tx_prog_full),
     .fifo_tx_almost_full    (fifo_tx_almost_full),
     .fifo_tx_prog_empty_t   (fifo_tx_prog_empty_t),
@@ -307,7 +351,8 @@ ethernet_flow_io ethernet_flow_io_0 (
     .fifo_rx_prog_empty     (fifo_rx_prog_empty),
     .fifo_rx_almost_empty   (fifo_rx_almost_empty),
     .rx_written             (rx_written),
-    .rx_dropped             (rx_dropped)
+    .rx_dropped             (rx_dropped),
+    .rx_filtered            (rx_filtered)
 );
 
 ethernet_flow_link ethernet_flow_link_0 (
@@ -693,13 +738,13 @@ assign fifo_status = {
 // counters
 wire [31:0]     tx_frames;
 wire [31:0]     rx_frames;
-wire [22*32-1:0] counters_rx_r;
-wire [22*32-1:0] counters_rx;
+wire [23*32-1:0] counters_rx_r;
+wire [23*32-1:0] counters_rx;
 wire [12*32-1:0] counters_tx_t;
 wire [12*32-1:0] counters_tx;
 wire [3*32-1:0]  counters_pause_t;
 wire [3*32-1:0]  counters_pause;
-wire [39*32-1:0] counters;
+wire [40*32-1:0] counters;
 
 ethernet_flow_monitor ethernet_flow_monitor_0 (
     .clk                        (ap_clk),
@@ -717,6 +762,7 @@ ethernet_flow_monitor ethernet_flow_monitor_0 (
     .rx_rst                     (rx_rst),
     .counter_reset_r            (counter_reset_r),
     .rx_dropped                 (rx_dropped),
+    .rx_filtered                (rx_filtered),
     .rx_written                 (rx_written),
     .fifo_rx_prog_full          (fifo_rx_prog_full_r),
     .stat_rx_total_packets      (stat_rx_total_packets),
@@ -752,7 +798,7 @@ ethernet_flow_monitor ethernet_flow_monitor_0 (
 
 assign counters_pause_t = {pause_request_count_t, tx_paused_cycles_t, tx_paused_count_t};
 
-ethernet_flow_sync_bus #(.WIDTH(22*32)) counters_rx_sync (
+ethernet_flow_sync_bus #(.WIDTH(23*32)) counters_rx_sync (
     .src_clk    (rx_clk),
     .src_in     (counters_rx_r),
     .dest_clk   (ap_clk),
@@ -776,8 +822,9 @@ ethernet_flow_sync_bus #(.WIDTH(3*32)) counters_pause_sync (
 // Word order of the counter registers from the lowest word:
 //   0 tx frames, 1 rx frames, 2 rx dropped frames, 3 tx paused count, 4 tx paused cycles,
 //   5 pause request count, 6 pause in flight maximum, 7 rx pause frames, 8 tx pause frames,
-//   9 to 27 receive statistics, 28 to 38 transmit statistics
+//   9 to 27 receive statistics, 28 to 38 transmit statistics, 39 rx filtered frames
 assign counters = {
+    counters_rx[23*32-1:22*32],
     counters_tx[12*32-1:32],
     counters_rx[22*32-1:3*32],
     counters_tx[31:0],
@@ -794,7 +841,8 @@ ethernet_flow_configuration ethernet_flow_configuration_0 (
 );
 
 ethernet_flow_control_s_axi #(
-    .COUNTER_WORDS      (39)
+    .COUNTER_WORDS      (40),
+    .FILTER_GROUPS      (FILTER_GROUPS)
 ) axi_control_slave (
   .ACLK                 (ap_clk),
   .ARESETn              (ap_rst_n),
@@ -819,6 +867,10 @@ ethernet_flow_control_s_axi #(
   .counter_reset        (counter_reset),
   .control              (control),
   .pause_timing         (pause_timing),
+  .filter_control       (filter_control),
+  .filter_own_address   (filter_own_address),
+  .filter_group_address (filter_group_address),
+  .filter_group_valid   (filter_group_valid),
   .configuration        (configuration),
   .fifo_thresholds      (fifo_thresholds),
   .link_status          (link_status),

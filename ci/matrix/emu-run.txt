@@ -27,6 +27,16 @@ SIZES=64+1500
 PKTS=1+100
 ITERATIONS=1
 
+# Only one of two receivers joins the group, the switch floods and the filter of the other one drops the frames.
+TARGET=sw_emu
+TOPOLOGY=switch
+RUN_RANKS=3
+MODE=multicast
+SIZES=64+1500
+PKTS=1+100
+ITERATIONS=1
+GROUP_MEMBERS=1
+
 # The RTL kernel in the simulator, small cases only.
 TARGET=hw_emu
 TOPOLOGY=direct
@@ -78,3 +88,13 @@ PKTS=200
 ITERATIONS=1
 PAUSE=3
 EXPECT_PAUSE=senders
+
+# The receive filter of a non-member in the simulator.
+TARGET=hw_emu
+TOPOLOGY=switch
+RUN_RANKS=3
+MODE=multicast
+SIZES=64
+PKTS=10
+ITERATIONS=1
+GROUP_MEMBERS=1

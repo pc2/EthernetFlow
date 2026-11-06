@@ -16,9 +16,15 @@
 //   0x028 pause timing      RW  bits 15:0 pause quanta, bits 31:16 refresh quanta
 //   0x02c fifo status       RO  FIFO threshold flags
 //   0x030 counters          RO  COUNTER_WORDS consecutive words, the monitor defines their order
+//   0x100 filter            RW  bit 0 drop frames for addresses not accepted, bit 1 accept broadcast, bit 2 accept every group
+//   0x104 own address low   RW  last four bytes of the own unicast address, an address of zero is unset
+//   0x108 own address high  RW  bits 15:0 first two bytes of the own unicast address
+//   0x110 group table       RW  two words per entry, the low word like the own address, the high word bits 15:0
+//                               the first two bytes and bit 31 valid
 // A write takes effect once its address and its data arrived in either order, a read answers one cycle after its address.
 module ethernet_flow_control_s_axi #(
-    parameter integer COUNTER_WORDS = 39
+    parameter integer COUNTER_WORDS = 40,
+    parameter integer FILTER_GROUPS = `ETHERNET_FLOW_RX_FILTER_GROUPS
 )(
     input wire          ACLK,
     input wire          ARESETn,
@@ -45,6 +51,10 @@ module ethernet_flow_control_s_axi #(
     output reg          counter_reset,
     output reg  [7:0]   control,
     output reg  [31:0]  pause_timing,
+    output reg  [2:0]   filter_control,
+    output reg  [47:0]  filter_own_address,
+    output wire [FILTER_GROUPS*48-1:0] filter_group_address,
+    output reg  [FILTER_GROUPS-1:0]    filter_group_valid,
     input wire  [31:0]  configuration,
     input wire  [31:0]  fifo_thresholds,
     input wire  [31:0]  link_status,
@@ -62,11 +72,26 @@ localparam [9:0]
     WORD_CONTROL         = 10'h009,
     WORD_PAUSE_TIMING    = 10'h00a,
     WORD_FIFO_STATUS     = 10'h00b,
-    WORD_COUNTERS        = 10'h00c;
+    WORD_COUNTERS        = 10'h00c,
+    WORD_FILTER          = 10'h040,
+    WORD_OWN_LOW         = 10'h041,
+    WORD_OWN_HIGH        = 10'h042,
+    WORD_GROUPS          = 10'h044;
 
 // Both pause directions are active at reset, with the pause class of the build.
 localparam [7:0]  CONTROL_DEFAULT      = {`ETHERNET_FLOW_PAUSE_CLASS, 2'b11, 1'b0, `ETHERNET_FLOW_RS_FEC};
 localparam [31:0] PAUSE_TIMING_DEFAULT = {`ETHERNET_FLOW_PAUSE_REFRESH, `ETHERNET_FLOW_PAUSE_QUANTA};
+// An enabled filter starts without any accepted address, so no frame enters before the host configures it.
+localparam [2:0]  FILTER_DEFAULT       = {2'b00, `ETHERNET_FLOW_RX_FILTER};
+
+reg [47:0] group_address [0:FILTER_GROUPS-1];
+
+genvar group;
+generate
+    for (group = 0; group < FILTER_GROUPS; group = group + 1) begin : group_bus
+        assign filter_group_address[group*48 +: 48] = group_address[group];
+    end
+endgenerate
 
 assign BRESP = 2'b00;
 assign RRESP = 2'b00;
@@ -81,6 +106,9 @@ reg         write_done;
 
 wire        write_now  = address_held && data_held && !write_done;
 wire [31:0] write_mask = {{8{write_strobe[3]}}, {8{write_strobe[2]}}, {8{write_strobe[1]}}, {8{write_strobe[0]}}};
+wire [9:0]  group_write_word = write_word - WORD_GROUPS;
+wire        group_write = write_word >= WORD_GROUPS && group_write_word < 2 * FILTER_GROUPS;
+wire [9:0]  group_write_index = group_write_word >> 1;
 
 assign AWREADY = !address_held && !write_done;
 assign WREADY  = !data_held && !write_done;
@@ -118,12 +146,27 @@ always @(posedge ACLK) begin
         counter_reset <= 1'b0;
         control <= CONTROL_DEFAULT;
         pause_timing <= PAUSE_TIMING_DEFAULT;
+        filter_control <= FILTER_DEFAULT;
+        filter_own_address <= 48'b0;
+        filter_group_valid <= {FILTER_GROUPS{1'b0}};
     end else if (write_now) begin
+        if (group_write && !group_write_word[0]) begin
+            group_address[group_write_index][31:0] <=
+                (group_address[group_write_index][31:0] & ~write_mask) | (write_data & write_mask);
+        end else if (group_write) begin
+            group_address[group_write_index][47:32] <=
+                (group_address[group_write_index][47:32] & ~write_mask[15:0]) | (write_data[15:0] & write_mask[15:0]);
+            if (write_strobe[3]) filter_group_valid[group_write_index] <= write_data[31];
+        end
         case (write_word)
             WORD_CORE_RESET:    if (write_strobe[0]) core_reset <= write_data[0];
             WORD_COUNTER_RESET: if (write_strobe[0]) counter_reset <= write_data[0];
             WORD_CONTROL:       if (write_strobe[0]) control <= write_data[7:0];
             WORD_PAUSE_TIMING:  pause_timing <= (pause_timing & ~write_mask) | (write_data & write_mask);
+            WORD_FILTER:        if (write_strobe[0]) filter_control <= write_data[2:0];
+            WORD_OWN_LOW:       filter_own_address[31:0] <= (filter_own_address[31:0] & ~write_mask) | (write_data & write_mask);
+            WORD_OWN_HIGH:      filter_own_address[47:32] <=
+                                    (filter_own_address[47:32] & ~write_mask[15:0]) | (write_data[15:0] & write_mask[15:0]);
             default: ;
         endcase
     end
@@ -135,6 +178,9 @@ reg  [31:0] read_data;
 wire [9:0]  read_word    = ARADDR[11:2];
 wire [9:0]  counter_word = read_word - WORD_COUNTERS;
 wire        counter_hit  = read_word >= WORD_COUNTERS && counter_word < COUNTER_WORDS;
+wire [9:0]  group_read_word = read_word - WORD_GROUPS;
+wire        group_read = read_word >= WORD_GROUPS && group_read_word < 2 * FILTER_GROUPS;
+wire [9:0]  group_read_index = group_read_word >> 1;
 
 assign ARREADY = !read_done;
 assign RVALID  = read_done;
@@ -147,6 +193,10 @@ always @(posedge ACLK) begin
         read_done <= 1'b1;
         if (counter_hit) begin
             read_data <= counters[counter_word*32 +: 32];
+        end else if (group_read && !group_read_word[0]) begin
+            read_data <= group_address[group_read_index][31:0];
+        end else if (group_read) begin
+            read_data <= {filter_group_valid[group_read_index], 15'b0, group_address[group_read_index][47:32]};
         end else begin
             case (read_word)
                 WORD_CORE_RESET:      read_data <= {31'b0, core_reset};
@@ -157,6 +207,9 @@ always @(posedge ACLK) begin
                 WORD_CONTROL:         read_data <= {24'b0, control};
                 WORD_PAUSE_TIMING:    read_data <= pause_timing;
                 WORD_FIFO_STATUS:     read_data <= {24'b0, fifo_status};
+                WORD_FILTER:          read_data <= {29'b0, filter_control};
+                WORD_OWN_LOW:         read_data <= filter_own_address[31:0];
+                WORD_OWN_HIGH:        read_data <= {16'b0, filter_own_address[47:32]};
                 default:              read_data <= 32'b0;
             endcase
         end

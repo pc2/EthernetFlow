@@ -10,6 +10,8 @@
 // The TX FIFO holds whole frames, so the MAC never waits inside a frame.
 // The MAC receiver has no ready signal, so the RX FIFO accepts a frame only when a maximum frame fits,
 // a frame that does not fit is dropped as a whole and counted.
+// The receive address filter decides before the FIFO, a frame it rejects never occupies the FIFO and counts as filtered.
+// The filter settings arrive in the MAC receive clock domain.
 module ethernet_flow_io (
     input wire          ap_clk,
     input wire          ap_rst_n,
@@ -40,6 +42,13 @@ module ethernet_flow_io (
     input wire          mac_rx_tlast,
     input wire          mac_rx_tvalid,
 
+    input wire          filter_enable,
+    input wire          filter_broadcast,
+    input wire          filter_all_groups,
+    input wire  [47:0]  filter_own_address,
+    input wire  [`ETHERNET_FLOW_RX_FILTER_GROUPS*48-1:0] filter_group_address,
+    input wire  [`ETHERNET_FLOW_RX_FILTER_GROUPS-1:0]    filter_group_valid,
+
     output wire         fifo_tx_prog_full,
     output wire         fifo_tx_almost_full,
     output wire         fifo_tx_prog_empty_t,
@@ -50,7 +59,8 @@ module ethernet_flow_io (
     output wire         fifo_rx_almost_empty,
 
     output wire         rx_written,
-    output reg          rx_dropped
+    output reg          rx_dropped,
+    output reg          rx_filtered
 );
 
 localparam integer RX_DEPTH = `ETHERNET_FLOW_RX_FIFO_DEPTH;
@@ -107,24 +117,52 @@ xpm_fifo_axis #(
 
 wire [RX_COUNT_WIDTH-1:0] rx_count;
 wire                      rx_fifo_tready;
+wire [511:0]              guard_tdata;
+wire [63:0]               guard_tkeep;
+wire                      guard_tlast;
+wire                      guard_tvalid;
+wire                      guard_accept;
 reg                       in_frame;
 reg                       lost;
+reg                       filtered;
 reg                       written_any;
 reg                       terminate;
+
+ethernet_flow_filter #(
+    .GROUPS         (`ETHERNET_FLOW_RX_FILTER_GROUPS)
+) ethernet_flow_filter_0 (
+    .clk            (rx_clk),
+    .enable         (filter_enable),
+    .broadcast      (filter_broadcast),
+    .all_groups     (filter_all_groups),
+    .own_address    (filter_own_address),
+    .group_address  (filter_group_address),
+    .group_valid    (filter_group_valid),
+    .s_tdata        (mac_rx_tdata),
+    .s_tkeep        (mac_rx_tkeep),
+    .s_tlast        (mac_rx_tlast),
+    .s_tvalid       (mac_rx_tvalid),
+    .m_tdata        (guard_tdata),
+    .m_tkeep        (guard_tkeep),
+    .m_tlast        (guard_tlast),
+    .m_tvalid       (guard_tvalid),
+    .m_accept       (guard_accept)
+);
 
 // The decision for a frame falls at its first beat and holds until its last beat.
 wire room = rx_count <= RX_DEPTH - MAX_FRAME_BEATS;
 wire first = !in_frame;
-wire frame_ok = first ? (!terminate && room) : !lost;
-wire write = mac_rx_tvalid && frame_ok && !terminate;
-wire beat_lost = mac_rx_tvalid && !(write && rx_fifo_tready);
+wire frame_ok = first ? (!terminate && room && guard_accept) : !lost;
+wire write = guard_tvalid && frame_ok && !terminate;
+wire beat_lost = guard_tvalid && !(write && rx_fifo_tready);
 wire frame_lost = first ? beat_lost : (lost || beat_lost);
+wire frame_filtered = first ? !guard_accept : filtered;
 
 // A frame that loses a beat after others entered the FIFO gets a closing beat, so the stream stays framed.
 wire         rx_fifo_tvalid = write || terminate;
-wire         rx_fifo_tlast = terminate ? 1'b1 : mac_rx_tlast;
-wire [63:0]  rx_fifo_tkeep = terminate ? 64'd1 : mac_rx_tkeep;
-wire [511:0] rx_fifo_tdata = terminate ? 512'd0 : mac_rx_tdata;
+wire         rx_fifo_tlast = terminate ? 1'b1 : guard_tlast;
+wire [63:0]  rx_fifo_tkeep = terminate ? 64'd1 : guard_tkeep;
+wire [511:0] rx_fifo_tdata = terminate ? 512'd0 : guard_tdata;
 
 assign rx_written = write && rx_fifo_tready;
 
@@ -132,22 +170,28 @@ always @(posedge rx_clk) begin
     if (!rx_rst_n) begin
         in_frame <= 1'b0;
         lost <= 1'b0;
+        filtered <= 1'b0;
         written_any <= 1'b0;
         terminate <= 1'b0;
         rx_dropped <= 1'b0;
+        rx_filtered <= 1'b0;
     end else begin
         rx_dropped <= 1'b0;
+        rx_filtered <= 1'b0;
         if (terminate && rx_fifo_tready) begin
             terminate <= 1'b0;
         end
-        if (mac_rx_tvalid) begin
-            in_frame <= !mac_rx_tlast;
+        if (guard_tvalid) begin
+            in_frame <= !guard_tlast;
             lost <= frame_lost;
+            filtered <= frame_filtered;
             written_any <= first ? rx_written : (written_any || rx_written);
             if (beat_lost && !first && !lost && written_any) begin
                 terminate <= 1'b1;
             end
-            if (mac_rx_tlast && frame_lost) begin
+            if (guard_tlast && frame_filtered) begin
+                rx_filtered <= 1'b1;
+            end else if (guard_tlast && frame_lost) begin
                 rx_dropped <= 1'b1;
             end
         end

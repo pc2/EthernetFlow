@@ -1,10 +1,6 @@
 set -euo pipefail
 host="$PWD/host-build/host_ethernet_flow_test"
 xclbin="$PWD/ethernet_flow_test_hw.xclbin"
-mkdir -p tmp
-export TMPDIR="$PWD/tmp" TMP="$PWD/tmp" TEMP="$PWD/tmp"
-# The MPI session directory holds the shared memory backing files of every rank and must not live on Lustre, /tmp is memory backed on the FPGA nodes.
-export PRTE_MCA_prte_tmpdir_base=/tmp OMPI_MCA_orte_tmpdir_base=/tmp
 mpi=(mpirun --map-by slot --rank-by slot --tag-output -n "$RUN_RANKS")
 
 links=switch
@@ -23,6 +19,7 @@ case "$TEST" in
   soak) mode=bidir; timeout_ms=1800000; wall=55m ;;
   incast) mode=incast ;;
   multicast) mode=multicast ;;
+  groups) mode=multicast; host_args+=(--group-members "$(( (RUN_RANKS - 1) / 2 ))") ;;
   pause) mode=unicast; links=direct; host_args+=(--pause global "${slow_receiver[@]}" --expect-pause both) ;;
   pfc) mode=unicast; links=direct; host_args+=(--pause "$pfc_priority" "${slow_receiver[@]}" --expect-pause both) ;;
   nopause) mode=unicast; links=direct; host_args+=(--pause off "${slow_receiver[@]}") ;;

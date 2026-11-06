@@ -54,6 +54,16 @@ else
   $(error PAUSE_PRIORITY must be global or a priority from 0 to 7)
 endif
 
+# Receive address filter state at reset and the number of group entries.
+RX_FILTER ?= 1
+ifeq ($(filter $(RX_FILTER),0 1),)
+  $(error RX_FILTER must be 0 or 1)
+endif
+RX_FILTER_GROUPS ?= 32
+ifneq ($(shell [ "$(RX_FILTER_GROUPS)" -ge 1 ] 2>/dev/null && [ "$(RX_FILTER_GROUPS)" -le 64 ] && echo ok),ok)
+  $(error RX_FILTER_GROUPS must be a number from 1 to 64)
+endif
+
 # Stream width in bytes and FIFO sizes in bytes.
 STREAM_WIDTH := 64
 
@@ -111,7 +121,7 @@ $(BUILD_DIR)/rtl/hw_emu/ethernet_flow_1.v: $(ETHERNET_FLOW_DIR)/rtl/ethernet_flo
 	sed -i 's/@@@instance@@@/1/g' $@
 
 # The define file follows the variables on the command line, not only the Makefile.
-SETTINGS := $(PADDING_MODE):$(RX_FIFO_DEPTH):$(RX_FIFO_PROG_FULL):$(RX_FIFO_PROG_EMPTY):$(TX_FIFO_DEPTH):$(RS_FEC):$(PAUSE_QUANTA):$(PAUSE_REFRESH):$(PAUSE_CLASS)
+SETTINGS := $(PADDING_MODE):$(RX_FIFO_DEPTH):$(RX_FIFO_PROG_FULL):$(RX_FIFO_PROG_EMPTY):$(TX_FIFO_DEPTH):$(RS_FEC):$(PAUSE_QUANTA):$(PAUSE_REFRESH):$(PAUSE_CLASS):$(RX_FILTER):$(RX_FILTER_GROUPS)
 SETTINGS_FILE := $(BUILD_DIR)/rtl/.settings
 
 .PHONY: FORCE
@@ -139,6 +149,8 @@ $(BUILD_DIR)/rtl/ethernet_flow_define.v: $(ETHERNET_FLOW_DIR)/Makefile $(SETTING
 		"\`undef ETHERNET_FLOW_PAUSE_QUANTA" \
 		"\`undef ETHERNET_FLOW_PAUSE_REFRESH" \
 		"\`undef ETHERNET_FLOW_PAUSE_CLASS" \
+		"\`undef ETHERNET_FLOW_RX_FILTER" \
+		"\`undef ETHERNET_FLOW_RX_FILTER_GROUPS" \
 		"\`define ETHERNET_FLOW_PADDING_MODE $(PADDING_MODE)" \
 		"\`define ETHERNET_FLOW_RX_FIFO_DEPTH $(RX_FIFO_DEPTH)" \
 		"\`define ETHERNET_FLOW_RX_FIFO_DEPTH_LOG2 $(RX_FIFO_DEPTH_LOG2)" \
@@ -149,7 +161,9 @@ $(BUILD_DIR)/rtl/ethernet_flow_define.v: $(ETHERNET_FLOW_DIR)/Makefile $(SETTING
 		"\`define ETHERNET_FLOW_RS_FEC 1'b$(RS_FEC)" \
 		"\`define ETHERNET_FLOW_PAUSE_QUANTA 16'd$(PAUSE_QUANTA)" \
 		"\`define ETHERNET_FLOW_PAUSE_REFRESH 16'd$(PAUSE_REFRESH)" \
-		"\`define ETHERNET_FLOW_PAUSE_CLASS 4'd$(PAUSE_CLASS)" > $@
+		"\`define ETHERNET_FLOW_PAUSE_CLASS 4'd$(PAUSE_CLASS)" \
+		"\`define ETHERNET_FLOW_RX_FILTER 1'b$(RX_FILTER)" \
+		"\`define ETHERNET_FLOW_RX_FILTER_GROUPS $(RX_FILTER_GROUPS)" > $@
 
 $(BUILD_DIR)/rtl/hw/ethernet_flow_define.v: $(BUILD_DIR)/rtl/ethernet_flow_define.v
 	mkdir -p $(BUILD_DIR)/rtl/hw
@@ -166,6 +180,7 @@ $(BUILD_DIR)/rtl/hw_emu/ethernet_flow_define.v: $(BUILD_DIR)/rtl/ethernet_flow_d
 
 RTL_STATIC := $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_control_s_axi.v \
               $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_configuration.v \
+              $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_filter.v \
               $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_io.v \
               $(ETHERNET_FLOW_DIR)/rtl/mac/cmac_usplus/ethernet_flow_link.v \
               $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_monitor.v \
@@ -246,12 +261,13 @@ ethernet_sw_emu: $(BUILD_DIR)/ethernet_flow_sw_emu.xo
 SW_EMU_LAYOUT_FILE := $(BUILD_DIR)/.ethernet_flow_sw_emu_layout
 
 $(SW_EMU_LAYOUT_FILE): FORCE | $(BUILD_DIR)
-	printf '%s:%s:%s:%s\n' '$(PLATFORM)' '$(PADDING_MODE)' '$(RS_FEC)' '$(PAUSE_CLASS)' > $@.tmp
+	printf '%s:%s:%s:%s:%s:%s\n' '$(PLATFORM)' '$(PADDING_MODE)' '$(RS_FEC)' '$(PAUSE_CLASS)' '$(RX_FILTER)' '$(RX_FILTER_GROUPS)' > $@.tmp
 	if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm -f $@.tmp; fi
 
 $(BUILD_DIR)/ethernet_flow_sw_emu.xo: $(ETHERNET_FLOW_DIR)/hls/ethernet_flow_sw_emu.cpp $(ETHERNET_FLOW_DIR)/include/ethernet_flow_pipe.h $(SW_EMU_LAYOUT_FILE) | $(BUILD_DIR)
 	v++ --compile --platform $(PLATFORM) --target sw_emu --save-temps --debug \
-	    -DPADDING_MODE=$(PADDING_MODE) -DRS_FEC=$(RS_FEC) -DPAUSE_CLASS=$(PAUSE_CLASS) -I$(ETHERNET_FLOW_DIR)/include \
+	    -DPADDING_MODE=$(PADDING_MODE) -DRS_FEC=$(RS_FEC) -DPAUSE_CLASS=$(PAUSE_CLASS) -DRX_FILTER=$(RX_FILTER) \
+	    -DRX_FILTER_GROUPS=$(RX_FILTER_GROUPS) -I$(ETHERNET_FLOW_DIR)/include \
 	    --temp_dir $(BUILD_DIR)/_x_ethernet_flow_sw_emu \
 	    --kernel ethernet_flow_sw_emu --output $@ $<
 
@@ -327,6 +343,25 @@ run_pause_tb: pause_tb
 
 run_pause_tb_gui: pause_tb
 	xsim --gui pause_tb
+
+.PHONY: filter_tb run_filter_tb run_filter_tb_gui
+
+xsim.dir/work/ethernet_flow_filter.sdb: $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_filter.v
+	xvlog $<
+
+xsim.dir/work/ethernet_flow_filter_tb.sdb: $(ETHERNET_FLOW_DIR)/rtl/tb/ethernet_flow_filter_tb.v
+	xvlog $<
+
+xsim.dir/filter_tb/xsimk: xsim.dir/work/ethernet_flow_filter.sdb xsim.dir/work/ethernet_flow_filter_tb.sdb
+	xelab -mt 4 -timescale 1ns/1ps -debug typical ethernet_flow_filter_tb -s filter_tb
+
+filter_tb: xsim.dir/filter_tb/xsimk
+
+run_filter_tb: filter_tb
+	xsim --tclbatch $(ETHERNET_FLOW_DIR)/tcl/run_filter_tb.tcl filter_tb --wdb filter_tb.wdb
+
+run_filter_tb_gui: filter_tb
+	xsim --gui filter_tb
 
 .PHONY: link_tb run_link_tb run_link_tb_gui
 

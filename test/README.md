@@ -38,6 +38,12 @@ Before the measurement every rank broadcasts a few frames so the switch learns a
 A switch port starts forwarding a few seconds after link up and learning lags behind forwarding, so the rounds repeat until both checks pass on every rank or `--warmup-timeout-ms` expires, and the host prints the rounds and seconds it took.
 With one rank the sender feeds its own receiver.
 
+## Receive Filter
+
+Every rank sets its own address, accepts broadcast for the warmup and joins the test group before the warmup, `--rx-filter off` passes every frame instead.
+With `--group-members N` only ranks one to N join the group in multicast mode, the other receivers expect nothing and fail on any frame of the group, which the switch or their filter must keep away.
+A flooded unicast frame of the warmup counts as filtered on a third rank, so the warmup repeats until no rank filtered or received a foreign frame.
+
 ## Flow Control
 
 `--pause` sets flow control on every rank before the warmup, `off`, `global`, or a priority from 0 to 7 for priority flow control, unset keeps the image default.
@@ -77,7 +83,7 @@ BUILD_DIR=work/emu test/scripts/run_emu.sh sw_emu direct 2 --mode bidir --sizes 
   --idle-timeout-ms 200 --strict
 ```
 
-The CI command files `ci/emu-build.sh` and `ci/emu-run.sh` take `TARGET`, `TOPOLOGY`, `RUN_RANKS` and the case from the environment, the optional `PAUSE`, `RX_INTERVAL` and `EXPECT_PAUSE` select a flow control case, `ci/matrix/emu-run.txt` lists the combinations.
+The CI command files `ci/emu-build.sh` and `ci/emu-run.sh` take `TARGET`, `TOPOLOGY`, `RUN_RANKS` and the case from the environment, the optional `PAUSE`, `RX_INTERVAL` and `EXPECT_PAUSE` select a flow control case and `GROUP_MEMBERS` a multicast case with non-members, `ci/matrix/emu-run.txt` lists the combinations.
 In hw_emu the idle timeout and the drain idle time count simulated cycles, so both stay at a millisecond, `--idle-timeout-ms 1 --drain-idle-ms 1`.
 The host polls the kernel state instead of blocking in `xrt::run::wait`, which sleeps for its whole timeout in hw_emu.
 
@@ -110,6 +116,7 @@ Results land in `work/<job>-hw/<test>/results.csv` and `link.csv`, `host.log` ho
 | `depth` | 2 | Bursts from one to a million frames into one receiver to find where loss starts. |
 | `incast` | 3, 5, 9 | Two to eight senders into one port. |
 | `multicast` | 3, 5, 9 | One sender replicated to two to eight ports. |
+| `groups` | 3, 9 | Half of the receivers join the group, the others must receive nothing, strict. |
 | `soak` | 2 | A thousand bursts of a million frames in both directions. |
 | `pause` | 2 | A receiver reading one beat in four cycles over a point to point link with global pause, which must stay lossless and pause the sender, strict. |
 | `pfc` | 2 | The same with priority flow control on `PFC_PRIORITY`, strict. |
@@ -117,5 +124,5 @@ Results land in `work/<job>-hw/<test>/results.csv` and `link.csv`, `host.log` ho
 | `pfc_switch` | 2 | The slow receiver behind the switch with priority flow control, the receiver must send pause frames. |
 | `pfc_incast` | 3, 9 | Senders into one port behind the switch with priority flow control, the switch must pause the senders. |
 
-The matrix in `ci/matrix/hw-run.txt` defines 23 jobs, `ci/check_matrix.py` validates it.
+The matrix in `ci/matrix/hw-run.txt` defines 25 jobs, `ci/check_matrix.py` validates it.
 The CI pipeline and the evaluation book are described in the [library README](../README.md).

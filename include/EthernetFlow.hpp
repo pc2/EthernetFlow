@@ -13,6 +13,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include <sys/stat.h>
 #include <unistd.h>
@@ -34,6 +35,9 @@ static const uint32_t CONTROL_ADDRESS         = 0x00000024;
 static const uint32_t PAUSE_TIMING_ADDRESS    = 0x00000028;
 static const uint32_t FIFO_STATUS_ADDRESS     = 0x0000002c;
 static const uint32_t COUNTERS_ADDRESS        = 0x00000030;
+static const uint32_t FILTER_ADDRESS          = 0x00000100;
+static const uint32_t FILTER_OWN_ADDRESS      = 0x00000104;
+static const uint32_t FILTER_GROUPS_ADDRESS   = 0x00000110;
 
 // counter words in the order the kernel presents them, 64 bit counters take a low and a high word
 enum CounterWord : uint32_t {
@@ -76,6 +80,7 @@ enum CounterWord : uint32_t {
     TX_BAD_FCS,
     TX_USER_PAUSE,
     TX_FRAME_ERROR,
+    RX_FILTERED_FRAMES,
     COUNTER_WORDS
 };
 
@@ -122,6 +127,17 @@ static const uint32_t RS_FEC_DEFAULT     = 0x00001000;
 static const uint32_t HW_EMU             = 0x00002000;
 static const uint32_t PAUSE_CLASS_DEFAULT = 0x0003c000;
 static const unsigned PAUSE_CLASS_DEFAULT_SHIFT = 14;
+static const uint32_t FILTER_GROUPS          = 0x01fc0000;
+static const unsigned FILTER_GROUPS_SHIFT    = 18;
+
+// masks for the receive filter, an address is the 48 bit value with the first byte on the wire most significant
+static const uint32_t FILTER_ENABLE      = 0x00000001;
+static const uint32_t FILTER_BROADCAST   = 0x00000002;
+static const uint32_t FILTER_ALL_GROUPS  = 0x00000004;
+static const uint32_t FILTER_GROUP_VALID = 0x80000000;
+static const unsigned MAX_FILTER_GROUPS  = 64;
+// The filter words mirror the registers from FILTER_ADDRESS on, the sw_emu kernel reads them from a buffer.
+static const unsigned FILTER_WORDS       = (FILTER_GROUPS_ADDRESS - FILTER_ADDRESS) / 4 + 2 * MAX_FILTER_GROUPS;
 
 inline int pause_priority_of_class(uint32_t pause_class)
 {
@@ -223,6 +239,7 @@ struct Counters {
     uint32_t tx_bad_fcs = 0;
     uint32_t tx_user_pause = 0;
     uint32_t tx_frame_error = 0;
+    uint32_t rx_filtered_frames = 0;
 };
 
 // In hw and hw_emu the class talks to the kernel registers.
@@ -252,16 +269,21 @@ public:
 
             control_bo = xrt::bo(device, sizeof(unsigned int), pipe_kernel.group_id(3));
             configuration_bo = xrt::bo(device, sizeof(unsigned int), pipe_kernel.group_id(4));
+            filter_bo = xrt::bo(device, FILTER_WORDS * sizeof(unsigned int), pipe_kernel.group_id(5));
             unsigned int zero = 0;
             control_bo.write(&zero);
             control_bo.sync(XCL_BO_SYNC_BO_TO_DEVICE);
             configuration_bo.write(&zero);
             configuration_bo.sync(XCL_BO_SYNC_BO_TO_DEVICE);
+            sw_emu_filter.assign(FILTER_WORDS, 0);
+            filter_bo.write(sw_emu_filter.data());
+            filter_bo.sync(XCL_BO_SYNC_BO_TO_DEVICE);
 
             pipe_run = xrt::run(pipe_kernel);
             pipe_run.set_arg(2, instance_id);
             pipe_run.set_arg(3, control_bo);
             pipe_run.set_arg(4, configuration_bo);
+            pipe_run.set_arg(5, filter_bo);
             pipe_run.start();
 
             read_sw_emu_configuration();
@@ -353,6 +375,7 @@ public:
         std::cout << "RX FIFO pause release threshold: " << fifo_prog_empty_threshold << std::endl;
         std::cout << "RS-FEC at reset: " << rs_fec_default << std::endl;
         std::cout << "pause at reset: " << pause_name(pause_priority_default) << std::endl;
+        std::cout << "receive filter group entries: " << filter_groups << std::endl;
         std::cout << "hardware emulation: " << hw_emu << std::endl;
     }
 
@@ -539,6 +562,85 @@ public:
         }
     }
 
+    // Receive address filter
+    // An enabled filter drops every frame before the RX FIFO whose destination is not the own address, broadcast
+    // while accepted, a group while all groups are accepted, or a joined group, a disabled filter passes every frame.
+    // A change applies from the next frame on.
+
+    bool filter_enabled()
+    {
+        return get_filter_word(FILTER_ADDRESS) & FILTER_ENABLE;
+    }
+
+    void set_filter(bool enable)
+    {
+        set_filter_bit(FILTER_ENABLE, enable);
+    }
+
+    bool broadcast_accepted()
+    {
+        return get_filter_word(FILTER_ADDRESS) & FILTER_BROADCAST;
+    }
+
+    void set_broadcast(bool accept)
+    {
+        set_filter_bit(FILTER_BROADCAST, accept);
+    }
+
+    bool all_groups_accepted()
+    {
+        return get_filter_word(FILTER_ADDRESS) & FILTER_ALL_GROUPS;
+    }
+
+    void set_all_groups(bool accept)
+    {
+        set_filter_bit(FILTER_ALL_GROUPS, accept);
+    }
+
+    // The own unicast address, zero leaves it unset.
+    uint64_t address()
+    {
+        return read_address(FILTER_OWN_ADDRESS) & 0xffffffffffffull;
+    }
+
+    void set_address(uint64_t mac)
+    {
+        if (mac >> 48 || (mac >> 40) & 1) throw std::invalid_argument("the own address must be a 48 bit unicast address");
+        write_address(FILTER_OWN_ADDRESS, mac, false);
+    }
+
+    std::vector<uint64_t> groups()
+    {
+        std::vector<uint64_t> joined;
+        for (unsigned i = 0; i < filter_groups; i++) {
+            const uint64_t entry = read_address(group_address(i));
+            if (entry >> 63) joined.push_back(entry & 0xffffffffffffull);
+        }
+        return joined;
+    }
+
+    // A group occupies one entry of the table, joining a joined group changes nothing.
+    void join_group(uint64_t mac)
+    {
+        if (mac >> 48 || !((mac >> 40) & 1)) throw std::invalid_argument("a group address needs the group bit");
+        unsigned free_entry = filter_groups;
+        for (unsigned i = 0; i < filter_groups; i++) {
+            const uint64_t entry = read_address(group_address(i));
+            if ((entry >> 63) && (entry & 0xffffffffffffull) == mac) return;
+            if (!(entry >> 63) && free_entry == filter_groups) free_entry = i;
+        }
+        if (free_entry == filter_groups) throw std::runtime_error("the group table of the receive filter is full");
+        write_address(group_address(free_entry), mac, true);
+    }
+
+    void leave_group(uint64_t mac)
+    {
+        for (unsigned i = 0; i < filter_groups; i++) {
+            const uint64_t entry = read_address(group_address(i));
+            if ((entry >> 63) && (entry & 0xffffffffffffull) == mac) set_filter_word(group_address(i) + 4, uint32_t(mac >> 32));
+        }
+    }
+
     // FIFO status
 
     uint32_t get_fifo_status()
@@ -653,6 +755,7 @@ public:
         c.tx_bad_fcs = get_counter(TX_BAD_FCS);
         c.tx_user_pause = get_counter(TX_USER_PAUSE);
         c.tx_frame_error = get_counter(TX_FRAME_ERROR);
+        c.rx_filtered_frames = get_counter(RX_FILTERED_FRAMES);
         return c;
     }
 
@@ -662,6 +765,7 @@ public:
         std::cout << "TX frames: " << c.tx_frames << std::endl;
         std::cout << "RX frames: " << c.rx_frames << std::endl;
         std::cout << "RX dropped frames: " << c.rx_dropped_frames << std::endl;
+        std::cout << "RX filtered frames: " << c.rx_filtered_frames << std::endl;
         std::cout << "TX packets: " << c.tx_packets << " good " << c.tx_good_packets << std::endl;
         std::cout << "TX bytes: " << c.tx_bytes << " good " << c.tx_good_bytes << std::endl;
         std::cout << "RX packets: " << c.rx_packets << " good " << c.rx_good_packets << std::endl;
@@ -703,6 +807,7 @@ public:
     bool hw_emu = false;
     uint16_t fifo_prog_full_threshold = 0;
     uint16_t fifo_prog_empty_threshold = 0;
+    unsigned filter_groups = 0;
 
 private:
     xrt::ip ip;
@@ -710,6 +815,7 @@ private:
     xrt::run pipe_run;
     xrt::bo control_bo;
     xrt::bo configuration_bo;
+    xrt::bo filter_bo;
     bool is_emulation = false;
     bool is_sw_emu = false;
     bool sw_emu_shutdown_requested = false;
@@ -717,6 +823,49 @@ private:
     uint32_t sw_emu_configuration = 0;
     uint32_t sw_emu_control = CONTROL_RX_PAUSE | CONTROL_TX_PAUSE;
     uint32_t sw_emu_pause_timing = 0x7fffffff;
+    std::vector<unsigned int> sw_emu_filter;
+
+    static uint32_t group_address(unsigned entry)
+    {
+        return FILTER_GROUPS_ADDRESS + 8 * entry;
+    }
+
+    uint32_t get_filter_word(uint32_t address)
+    {
+        if (is_sw_emu) return sw_emu_filter[(address - FILTER_ADDRESS) / 4];
+        return ip.read_register(address);
+    }
+
+    void set_filter_word(uint32_t address, uint32_t value)
+    {
+        if (is_sw_emu) {
+            sw_emu_filter[(address - FILTER_ADDRESS) / 4] = value;
+            filter_bo.write(sw_emu_filter.data());
+            filter_bo.sync(XCL_BO_SYNC_BO_TO_DEVICE);
+        } else {
+            ip.write_register(address, value);
+        }
+    }
+
+    void set_filter_bit(uint32_t mask, bool enable)
+    {
+        const uint32_t control = get_filter_word(FILTER_ADDRESS);
+        set_filter_word(FILTER_ADDRESS, enable ? (control | mask) : (control & ~mask));
+    }
+
+    // Bit 63 of the result carries the valid bit of a group entry.
+    uint64_t read_address(uint32_t address)
+    {
+        const uint64_t high = get_filter_word(address + 4);
+        return (high & 0x80000000u) << 32 | (high & 0xffffu) << 32 | get_filter_word(address);
+    }
+
+    // The low word goes first, so a free group entry turns valid only with its complete address.
+    void write_address(uint32_t address, uint64_t mac, bool valid)
+    {
+        set_filter_word(address, uint32_t(mac));
+        set_filter_word(address + 4, (uint32_t(mac >> 32) & 0xffffu) | (valid ? FILTER_GROUP_VALID : 0));
+    }
 
     void read_configuration()
     {
@@ -725,6 +874,7 @@ private:
         rx_fifo_depth = 1u << ((configuration & RX_FIFO_DEPTH_LOG2) >> 2);
         tx_fifo_depth = 1u << ((configuration & TX_FIFO_DEPTH_LOG2) >> 7);
         rs_fec_default = configuration & RS_FEC_DEFAULT;
+        filter_groups = (configuration & FILTER_GROUPS) >> FILTER_GROUPS_SHIFT;
         pause_priority_default = pause_priority_of_class((configuration & PAUSE_CLASS_DEFAULT) >> PAUSE_CLASS_DEFAULT_SHIFT);
         hw_emu = configuration & HW_EMU;
         uint32_t fifo_thresholds = ip.read_register(FIFO_THRESHOLDS_ADDRESS);
@@ -746,6 +896,9 @@ private:
                 rx_fifo_depth = 0;
                 tx_fifo_depth = 0;
                 rs_fec_default = configuration & RS_FEC_DEFAULT;
+                filter_groups = (configuration & FILTER_GROUPS) >> FILTER_GROUPS_SHIFT;
+                filter_bo.sync(XCL_BO_SYNC_BO_FROM_DEVICE);
+                filter_bo.read(sw_emu_filter.data());
                 if (rs_fec_default) sw_emu_control |= CONTROL_RS_FEC;
                 const uint32_t pause_class = (configuration & PAUSE_CLASS_DEFAULT) >> PAUSE_CLASS_DEFAULT_SHIFT;
                 pause_priority_default = pause_priority_of_class(pause_class);
@@ -769,6 +922,9 @@ private:
         pipe_run = std::move(other.pipe_run);
         control_bo = std::move(other.control_bo);
         configuration_bo = std::move(other.configuration_bo);
+        filter_bo = std::move(other.filter_bo);
+        sw_emu_filter = std::move(other.sw_emu_filter);
+        filter_groups = other.filter_groups;
         padding_mode = other.padding_mode;
         rx_fifo_depth = other.rx_fifo_depth;
         tx_fifo_depth = other.tx_fifo_depth;
