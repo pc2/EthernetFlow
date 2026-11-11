@@ -4,7 +4,8 @@ xclbin="$PWD/ethernet_flow_test_hw.xclbin"
 mpi=(mpirun --map-by slot --rank-by slot --tag-output -n "$RUN_RANKS")
 
 links=switch
-ports=1
+# PORTS lists the ports of every card separated by plus signs, the two port cases set both themselves.
+port_list="${PORTS:-0}"
 timeout_ms=120000
 wall=25m
 host_args=()
@@ -14,9 +15,9 @@ slow_receiver=(--rx-interval 4)
 case "$TEST" in
   check_link) mode=unicast; host_args+=(--check-link) ;;
   check_direct) mode=unicast; links=direct; host_args+=(--check-link) ;;
-  check_pair) mode=unicast; links=pair; ports=2; host_args+=(--check-link --ports 0,1) ;;
-  pair) mode=bidir; links=pair; ports=2; host_args+=(--ports 0,1 --cross-ports) ;;
-  dual) mode=bidir; ports=2; host_args+=(--ports 0,1) ;;
+  check_pair) mode=unicast; links=pair; port_list=0+1; host_args+=(--check-link) ;;
+  pair) mode=bidir; links=pair; port_list=0+1; host_args+=(--cross-ports) ;;
+  dual) mode=bidir; port_list=0+1 ;;
   unicast|sizes|depth) mode=unicast ;;
   direct) mode=unicast; links=direct ;;
   bidir) mode=bidir ;;
@@ -31,6 +32,9 @@ case "$TEST" in
   pfc_incast) mode=incast; host_args+=(--pause "$pfc_priority" --expect-pause senders) ;;
   *) echo "unknown TEST: $TEST" >&2; exit 1 ;;
 esac
+host_args+=(--ports "${port_list//+/,}")
+ports=1
+if [[ "$port_list" == *1* ]]; then ports=2; fi
 if [[ "${STRICT:-0}" == 1 ]]; then host_args+=(--strict); fi
 if [[ -n "${RS_FEC:-}" ]]; then host_args+=(--rs-fec "$RS_FEC"); fi
 

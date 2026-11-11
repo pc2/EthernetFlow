@@ -40,7 +40,7 @@ if (( ${#switch_tests[@]} > 0 || ${#direct_tests[@]} + ${#pair_tests[@]} == 0 ))
   tests+=(check_link "${switch_tests[@]}")
 fi
 
-work="$CI_PROJECT_DIR/work/${SLURM_JOB_ID:-local}-hw"
+work="${WORK_DIR:-$CI_PROJECT_DIR/work/${SLURM_JOB_ID:-local}-hw}"
 mkdir -p "$work"
 cp "$xclbin" "$work/ethernet_flow_test_hw.xclbin"
 cd "$work"
