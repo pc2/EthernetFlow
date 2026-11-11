@@ -9,6 +9,7 @@ const RESULT_COLUMNS = [
     :foreign_frames, :header_errors, :payload_errors, :length_errors, :lost, :reordered, :recv_timeout,
     :host_elapsed_s, :host_gbps, :device_gbps, :ok, :cmac_tx_good_packets, :cmac_rx_good_packets,
     :cmac_rx_oversize, :cmac_rx_toolong, :cmac_rx_bad_fcs, :cmac_rx_pause, :cmac_tx_pause,
+    :cmac_rx_user_pause, :cmac_tx_user_pause,
 ]
 const LINK_COLUMNS = [
     :rank, :rs_fec, :rx_status, :rx_aligned, :rx_misaligned, :rx_aligned_err, :rx_hi_ber,
@@ -131,7 +132,7 @@ function case_summary(results)
             device_gbps_max=nrow(active) == 0 ? NaN : maximum(active.device_gbps),
             host_gbps_max=nrow(active) == 0 ? NaN : maximum(active.host_gbps),
             stall_percent=nrow(tx) == 0 ? NaN : maximum(100 .* tx.send_stall_cycles ./ tx.send_active_cycles),
-            bad_fcs=sum(rows.cmac_rx_bad_fcs), pause=sum(rows.cmac_rx_pause) + sum(rows.cmac_tx_pause),
+            bad_fcs=sum(rows.cmac_rx_bad_fcs), pause=sum(rows.cmac_rx_pause) + sum(rows.cmac_tx_pause) + sum(rows.cmac_rx_user_pause) + sum(rows.cmac_tx_user_pause),
             oversize=sum(rows.cmac_rx_oversize) + sum(rows.cmac_rx_toolong),
             strict=any(rows.strict), ok=all(rows.ok .== 1), job_url=first(rows.job_url),
         )

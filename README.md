@@ -106,7 +106,7 @@ A received pause frame raises the pause request of the MAC for the requested tim
 In global mode every received class stops the transmitter, with a priority only that priority and global pause stop it.
 The RX FIFO raises a pause request of the class when its fill reaches `RX_FIFO_PROG_FULL` beats and releases it below `RX_FIFO_PROG_EMPTY` beats, the MAC sends the pause frames, repeats them every `PAUSE_REFRESH` quanta and sends a zero quanta frame on release.
 A request holds for at least 16 MAC cycles as the MAC requires, and a new class takes effect between two requests.
-The counters record the pause frames in both directions, the number of requests, the beats that arrived while the FIFO was above the request threshold, and the cycles the transmitter was paused.
+The counters record global and priority pause frames separately in both directions, the number of requests, the beats that arrived while the FIFO was above the request threshold, and the cycles the transmitter was paused.
 Both directions can be switched off at runtime through the control register.
 
 A switch never forwards pause frames, a port with flow control acts on them and pauses its own senders when its buffer fills, a port without discards them.

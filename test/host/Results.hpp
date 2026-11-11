@@ -57,12 +57,14 @@ struct RankRecord {
     return cycles && clock_hz ? recv_bytes() * 8.0 / (double(cycles) / clock_hz) / 1e9 : 0.0;
   }
   double host_gbps() const { return host_elapsed_s > 0.0 ? recv_bytes() * 8.0 / host_elapsed_s / 1e9 : 0.0; }
+  // The MAC counts global and priority pause frames separately.
+  uint64_t pause_sent() const { return uint64_t(mac.tx_pause_frames) + mac.tx_user_pause; }
+  uint64_t pause_received() const { return uint64_t(mac.rx_pause_frames) + mac.rx_user_pause; }
   // A pause expectation proves that the case congested the path, receivers sent pause frames and senders were paused.
   bool pause_seen() const {
     if (!mac_present) return false;
-    if ((expect_pause & EXPECT_PAUSE_RECEIVERS) && (role & ROLE_RECV) && mac.tx_pause_frames == 0) return false;
-    if ((expect_pause & EXPECT_PAUSE_SENDERS) && (role & ROLE_SEND) &&
-        (mac.rx_pause_frames == 0 || mac.tx_paused_cycles == 0))
+    if ((expect_pause & EXPECT_PAUSE_RECEIVERS) && (role & ROLE_RECV) && pause_sent() == 0) return false;
+    if ((expect_pause & EXPECT_PAUSE_SENDERS) && (role & ROLE_SEND) && (pause_received() == 0 || mac.tx_paused_cycles == 0))
       return false;
     return true;
   }
@@ -151,7 +153,7 @@ inline void print_summary(std::ostream &out, const std::string &label, const Ran
       << " Gbit/s mac_tx=" << r.mac.tx_good_packets << " mac_rx=" << r.mac.rx_good_packets
       << " bad_fcs=" << r.mac.rx_bad_fcs << " dropped=" << r.mac.rx_dropped_frames
       << " filtered=" << r.mac.rx_filtered_frames << " pause_rx="
-      << r.mac.rx_pause_frames << " pause_tx=" << r.mac.tx_pause_frames
+      << r.pause_received() << " pause_tx=" << r.pause_sent()
       << (r.send_timeout || r.recv_timeout ? " TIMEOUT" : "") << (r.ok() ? " ok" : " FAILED") << std::endl;
 }
 

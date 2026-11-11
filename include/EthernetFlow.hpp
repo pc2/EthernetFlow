@@ -773,6 +773,7 @@ public:
         std::cout << "RX bad FCS: " << c.rx_bad_fcs << std::endl;
         std::cout << "RX bad code: " << c.rx_bad_code << std::endl;
         std::cout << "pause frames: received " << c.rx_pause_frames << " sent " << c.tx_pause_frames << std::endl;
+        std::cout << "priority pause frames: received " << c.rx_user_pause << " sent " << c.tx_user_pause << std::endl;
         std::cout << "TX paused: " << c.tx_paused_count << " times, " << c.tx_paused_cycles << " cycles" << std::endl;
         std::cout << "pause requests: " << c.pause_request_count << ", in flight maximum "
                   << c.pause_inflight_max << " beats" << std::endl;

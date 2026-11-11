@@ -7,6 +7,7 @@
 // Uses named pipes to a software switch for inter-FPGA communication.
 // Keeps the port names of the CMAC IP (relevant signals only), both MAC clocks are the kernel clock.
 // Pause frames travel through the pipes like on the link, global pause with opcode 0x0001 and priority pause with 0x0101.
+// Like the CMAC the statistics count global pause frames in stat_*_pause and priority pause frames in stat_*_user_pause.
 // A quanta lasts one cycle, the time the stub takes for one 64 byte beat, and one quanta and refresh time serve every class.
 `include "ethernet_flow_define.v"
 
@@ -59,7 +60,7 @@ module ethernet_flow_cmac_stub #(
     output wire         stat_rx_packet_large,
     output wire [2:0]   stat_rx_packet_small,
     output reg          stat_rx_pause,
-    output wire         stat_rx_user_pause,
+    output reg          stat_rx_user_pause,
     output wire [2:0]   stat_rx_stomped_fcs,
     output wire         stat_rx_toolong,
     output reg  [6:0]   stat_rx_total_bytes,
@@ -74,7 +75,7 @@ module ethernet_flow_cmac_stub #(
     output reg          stat_tx_total_good_packets,
     output reg          stat_tx_total_packets,
     output reg          stat_tx_pause,
-    output wire         stat_tx_user_pause
+    output reg          stat_tx_user_pause
 );
 
     import "DPI-C" function int  ethernet_flow_dpi_open(input int inst);
@@ -116,13 +117,11 @@ module ethernet_flow_cmac_stub #(
     assign stat_rx_oversize = 1'b0;
     assign stat_rx_packet_large = 1'b0;
     assign stat_rx_packet_small = 3'b0;
-    assign stat_rx_user_pause = 1'b0;
     assign stat_rx_stomped_fcs = 3'b0;
     assign stat_rx_toolong = 1'b0;
     assign stat_rx_undersize = 3'b0;
     assign stat_tx_bad_fcs = 1'b0;
     assign stat_tx_frame_error = 1'b0;
-    assign stat_tx_user_pause = 1'b0;
 
     always @(posedge ap_clk) begin
         usr_rx_reset <= sys_reset;
@@ -220,6 +219,7 @@ module ethernet_flow_cmac_stub #(
         stat_tx_total_good_bytes <= 14'b0;
         tx_bytes = 7'd0;
         stat_tx_pause <= 1'b0;
+        stat_tx_user_pause <= 1'b0;
         pause_req_d <= ctl_tx_pause_req;
         if (sys_reset || !connected) begin
             tx_pending <= 1'b0;
@@ -250,7 +250,8 @@ module ethernet_flow_cmac_stub #(
                 if (global_due) global_due <= 1'b0;
                 else priority_due <= 1'b0;
                 refresh_left <= ctl_tx_pause_refresh_timer;
-                stat_tx_pause <= 1'b1;
+                stat_tx_pause <= global_due;
+                stat_tx_user_pause <= !global_due;
                 stat_tx_total_packets <= 1'b1;
                 stat_tx_total_good_packets <= 1'b1;
                 tx_bytes = 7'd60;
@@ -297,6 +298,7 @@ module ethernet_flow_cmac_stub #(
     always @(posedge ap_clk) begin
         rx_axis_tvalid <= 1'b0;
         stat_rx_pause <= 1'b0;
+        stat_rx_user_pause <= 1'b0;
         stat_rx_total_packets <= 3'b0;
         stat_rx_total_good_packets <= 1'b0;
         stat_rx_total_bytes <= 7'b0;
@@ -321,7 +323,7 @@ module ethernet_flow_cmac_stub #(
                     stat_rx_pause <= 1'b1;
                     pause_timer[8] <= field(rx_data, 16);
                 end else if (rx_opcode == 16'h0101) begin
-                    stat_rx_pause <= 1'b1;
+                    stat_rx_user_pause <= 1'b1;
                     for (int i = 0; i < 8; i++) begin
                         if (rx_data[17*8 + i]) pause_timer[i] <= field(rx_data, 18 + 2 * i);
                     end

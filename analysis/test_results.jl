@@ -14,7 +14,7 @@ function result_row(; rank=0, role="recv", size=1500, packets=1000, expected=100
         "recv_timeout" => 0, "host_elapsed_s" => 0.01, "host_gbps" => 50.0, "device_gbps" => device,
         "ok" => ok, "cmac_tx_good_packets" => packets, "cmac_rx_good_packets" => received,
         "cmac_rx_oversize" => oversize, "cmac_rx_toolong" => 0, "cmac_rx_bad_fcs" => 0,
-        "cmac_rx_pause" => 0, "cmac_tx_pause" => 0,
+        "cmac_rx_pause" => 0, "cmac_tx_pause" => 0, "cmac_rx_user_pause" => 0, "cmac_tx_user_pause" => 0,
     )
     join([string(values[column]) for column in RESULT_HEADER], ",")
 end

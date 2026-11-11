@@ -22,7 +22,7 @@ end
 if nrow(soak) > 0
     table(sort(select(soak, :ranks, :rank, :role, :size, :packets, :iterations, :expected_frames, :recv_frames,
                       :lost, :reordered, :header_errors, :payload_errors, :length_errors, :foreign_frames,
-                      :stale_frames, :cmac_rx_bad_fcs, :cmac_rx_pause, :cmac_tx_pause,
+                      :stale_frames, :cmac_rx_bad_fcs, :cmac_rx_pause, :cmac_tx_pause, :cmac_rx_user_pause, :cmac_tx_user_pause,
                       :host_elapsed_s => ByRow(round1) => :elapsed_s,
                       :device_gbps => ByRow(round3) => :device_gbps, :ok), [:ranks, :rank]))
 end
