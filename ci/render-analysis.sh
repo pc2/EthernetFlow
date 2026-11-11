@@ -10,7 +10,7 @@ export QUARTO_USER_DATA_PATH="$PWD/work/analysis/quarto"
 
 ml devel/quarto/1.8.26
 ml lang/JuliaHPC/1.12.6-foss-2025a
-export HPC_CI_STORAGE_DIR="${HPC_CI_STORAGE_DIR:-/scratch/pc2-mitarbeiter/fpga-ci-storage/ethernet-flow}"
+export HPC_CI_STORAGE_DIR="${HPC_CI_STORAGE_DIR:-/scratch/hpc-prf-devccl/router/ethernet/storage}"
 export HPC_CI_PACKAGE_NAME="${HPC_CI_PACKAGE_NAME:-ethernet-flow}"
 export HPC_CI_PACKAGE_VERSION="${HPC_CI_PACKAGE_VERSION:-1.0.0}"
 # The depot keeps the compiled packages between pipelines, a colon separated list reads from further depots.
