@@ -103,9 +103,9 @@ void eth_recv(hls::stream<axis_word_t> &rx_axis, data_t *capture_mem, unsigned *
   }
   data_t capture[CAPTURE_BEATS];
 
-  unsigned frames = 0, beats = 0, foreign = 0, payload_errors = 0, captured = 0, idle = 0, wait = 0;
+  unsigned frames = 0, foreign = 0, payload_errors = 0, captured = 0, idle = 0, wait = 0;
   const unsigned read_gap = read_interval > 1 ? read_interval - 1 : 0;
-  ap_uint<64> bytes = 0, cycle = 0, first_cycle = 0, last_cycle = 0;
+  ap_uint<64> beats = 0, bytes = 0, cycle = 0, first_cycle = 0, last_cycle = 0;
   unsigned beat_in_frame = 0, frame_sequence = 0, frame_source = 0;
   bool frame_accepted = false, frame_valid = false, frame_length_error = false;
   FrameEnd end;
@@ -205,7 +205,8 @@ capture_loop:
   }
 
   status[RX_FRAMES] = frames;
-  status[RX_BEATS] = beats;
+  status[RX_BEATS_LO] = beats.range(31, 0);
+  status[RX_BEATS_HI] = beats.range(63, 32);
   status[RX_BYTES_LO] = bytes.range(31, 0);
   status[RX_BYTES_HI] = bytes.range(63, 32);
   status[RX_FOREIGN] = foreign;

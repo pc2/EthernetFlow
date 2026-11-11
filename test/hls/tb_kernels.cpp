@@ -70,7 +70,7 @@ void complete_burst_is_counted_without_errors() {
     auto frames = send(size, 50, 0);
     auto rx = receive(frames, size, 50);
     const unsigned beats = (size + 63) / 64;
-    check(rx[RX_FRAMES] == 50 && rx[RX_BEATS] == 50 * beats, test, "frames and beats");
+    check(rx[RX_FRAMES] == 50 && rx[RX_BEATS_LO] == 50 * beats && rx[RX_BEATS_HI] == 0, test, "frames and beats");
     check(rx[RX_BYTES_LO] == 50 * size && rx[RX_BYTES_HI] == 0, test, "bytes");
     check(rx[RX_LOST] == 0 && rx[RX_REORDERED] == 0 && rx[RX_HEADER_ERRORS] == 0, test, "sequence");
     check(rx[RX_PAYLOAD_ERRORS] == 0 && rx[RX_LENGTH_ERRORS] == 0 && rx[RX_FOREIGN] == 0, test, "payload");
@@ -86,7 +86,7 @@ void read_interval_spaces_the_beats_without_errors() {
     auto frames = send(size, 20, 0);
     auto rx = receive(frames, size, 20, 4);
     const unsigned beats = 20 * ((size + 63) / 64);
-    check(rx[RX_FRAMES] == 20 && rx[RX_BEATS] == beats, test, "frames and beats");
+    check(rx[RX_FRAMES] == 20 && rx[RX_BEATS_LO] == beats && rx[RX_BEATS_HI] == 0, test, "frames and beats");
     check(rx[RX_LOST] == 0 && rx[RX_PAYLOAD_ERRORS] == 0 && rx[RX_LENGTH_ERRORS] == 0, test, "errors");
     check(rx[RX_LAST_CYCLE_LO] - rx[RX_FIRST_CYCLE_LO] + 1 == 4 * (beats - 1) + 1, test, "active cycles");
   }

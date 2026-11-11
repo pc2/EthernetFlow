@@ -54,8 +54,8 @@ generate_loop:
 
 // Forwards the beats to the CMAC and counts the cycles in which the CMAC withholds ready.
 void forward(hls::stream<beat_t> &words, hls::stream<axis_word_t> &tx_axis, unsigned *status, unsigned frames) {
-  ap_uint<64> cycle = 0, stall_cycles = 0, first_cycle = 0, last_cycle = 0;
-  unsigned sent_frames = 0, sent_beats = 0;
+  ap_uint<64> cycle = 0, stall_cycles = 0, first_cycle = 0, last_cycle = 0, sent_beats = 0;
+  unsigned sent_frames = 0;
   bool pending = false, stop = false, complete = false;
   beat_t beat_word;
 
@@ -88,7 +88,8 @@ forward_loop:
   }
 
   status[TX_FRAMES] = sent_frames;
-  status[TX_BEATS] = sent_beats;
+  status[TX_BEATS_LO] = sent_beats.range(31, 0);
+  status[TX_BEATS_HI] = sent_beats.range(63, 32);
   status[TX_STALL_CYCLES_LO] = stall_cycles.range(31, 0);
   status[TX_STALL_CYCLES_HI] = stall_cycles.range(63, 32);
   status[TX_FIRST_CYCLE_LO] = first_cycle.range(31, 0);

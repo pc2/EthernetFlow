@@ -46,11 +46,13 @@ struct RankRecord {
   }
   uint32_t frames() const { return packets * iterations; }
   uint64_t recv_bytes() const { return pair(rx, ethernet_flow_test::RX_BYTES_LO); }
+  uint64_t recv_beats() const { return pair(rx, ethernet_flow_test::RX_BEATS_LO); }
+  uint64_t sent_beats() const { return pair(tx, ethernet_flow_test::TX_BEATS_LO); }
   uint64_t recv_active_cycles() const {
-    return rx[ethernet_flow_test::RX_BEATS] ? pair(rx, ethernet_flow_test::RX_LAST_CYCLE_LO) - pair(rx, ethernet_flow_test::RX_FIRST_CYCLE_LO) + 1 : 0;
+    return recv_beats() ? pair(rx, ethernet_flow_test::RX_LAST_CYCLE_LO) - pair(rx, ethernet_flow_test::RX_FIRST_CYCLE_LO) + 1 : 0;
   }
   uint64_t send_active_cycles() const {
-    return tx[ethernet_flow_test::TX_BEATS] ? pair(tx, ethernet_flow_test::TX_LAST_CYCLE_LO) - pair(tx, ethernet_flow_test::TX_FIRST_CYCLE_LO) + 1 : 0;
+    return sent_beats() ? pair(tx, ethernet_flow_test::TX_LAST_CYCLE_LO) - pair(tx, ethernet_flow_test::TX_FIRST_CYCLE_LO) + 1 : 0;
   }
   double device_gbps() const {
     uint64_t cycles = recv_active_cycles();
@@ -116,9 +118,9 @@ inline void print_csv_row(std::ostream &out, const std::string &label, const std
   using namespace ethernet_flow_test;
   out << label << ',' << mode << ',' << ranks << ',' << r.rank << ',' << role_name(r.role) << ',' << r.size << ','
       << r.packets << ',' << r.iterations << ',' << r.expected_frames << ',' << r.tx[TX_FRAMES] << ','
-      << r.tx[TX_BEATS] << ',' << RankRecord::pair(r.tx, TX_STALL_CYCLES_LO) << ',' << r.send_active_cycles()
+      << r.sent_beats() << ',' << RankRecord::pair(r.tx, TX_STALL_CYCLES_LO) << ',' << r.send_active_cycles()
       << ',' << RankRecord::pair(r.tx, TX_TOTAL_CYCLES_LO) << ',' << r.send_timeout << ',' << r.rx[RX_FRAMES]
-      << ',' << r.rx[RX_BEATS] << ',' << r.recv_bytes() << ',' << r.rx[RX_FOREIGN] << ',' << r.stale_frames << ','
+      << ',' << r.recv_beats() << ',' << r.recv_bytes() << ',' << r.rx[RX_FOREIGN] << ',' << r.stale_frames << ','
       << r.rx[RX_HEADER_ERRORS]
       << ',' << r.rx[RX_PAYLOAD_ERRORS] << ',' << r.rx[RX_LENGTH_ERRORS] << ',' << r.rx[RX_LOST] << ','
       << r.rx[RX_REORDERED] << ',' << r.rx[RX_FIRST_LOST] << ',' << r.recv_active_cycles() << ','

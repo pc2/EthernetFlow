@@ -20,7 +20,8 @@ enum BenchHeader : unsigned { HDR_MAGIC = 4, HDR_SEQUENCE = 5, HDR_SIZE = 6, HDR
 
 enum SendStatus : unsigned {
   TX_FRAMES = 0,
-  TX_BEATS,
+  TX_BEATS_LO,
+  TX_BEATS_HI,
   TX_STALL_CYCLES_LO,
   TX_STALL_CYCLES_HI,
   TX_FIRST_CYCLE_LO,
@@ -34,7 +35,8 @@ enum SendStatus : unsigned {
 
 enum RecvStatus : unsigned {
   RX_FRAMES = 0,
-  RX_BEATS,
+  RX_BEATS_LO,
+  RX_BEATS_HI,
   RX_BYTES_LO,
   RX_BYTES_HI,
   RX_FOREIGN,
