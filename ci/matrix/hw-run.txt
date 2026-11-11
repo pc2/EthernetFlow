@@ -1,12 +1,16 @@
 # Lists inside one value use plus signs, commas separate matrix combinations.
+# FIXED_LINKS=1 runs on the node in PC2_FIXED_LINKS_NODES, whose ports are cabled to the Ethernet switch without the optical switch.
+# Such a node allows only switch cases with at most three ranks.
 
-# Link state of every card on one node.
+# Link state of both ports of every card on one node.
 TEST=check_link
 RUN_RANKS=3
+PORTS=0+1
 SIZES=64
 PKTS=1
 ITERATIONS=1
 STRICT=1
+FIXED_LINKS=1
 
 # Baseline cases that must stay lossless.
 TEST=unicast,bidir
@@ -15,22 +19,7 @@ SIZES=1500
 PKTS=1000
 ITERATIONS=10
 STRICT=1
-
-# Link state of a point to point optical link between two cards.
-TEST=check_direct
-RUN_RANKS=2
-SIZES=64
-PKTS=1
-ITERATIONS=1
-STRICT=1
-
-# Both ports of one card connected to each other through the optical switch.
-TEST=check_pair,pair
-RUN_RANKS=1
-SIZES=64+1500+9000
-PKTS=10000
-ITERATIONS=10
-STRICT=1
+FIXED_LINKS=1
 
 # Both ports of every card on the switch at the same time.
 TEST=dual
@@ -39,22 +28,16 @@ SIZES=64+1500+9000
 PKTS=10000
 ITERATIONS=10
 STRICT=0
-
-# Point to point optical link without the switch.
-TEST=direct
-RUN_RANKS=2
-SIZES=64+1500+9000
-PKTS=1000
-ITERATIONS=10
-STRICT=1
+FIXED_LINKS=1
 
 # Every rank sends to its neighbour around the switch.
 TEST=bidir
-RUN_RANKS=3,6,9
+RUN_RANKS=3
 SIZES=64+1500+9000
 PKTS=10000
 ITERATIONS=1
 STRICT=0
+FIXED_LINKS=1
 
 # Frame size limit of the CMAC and the switch.
 TEST=sizes
@@ -63,6 +46,7 @@ SIZES=64+65+127+128+255+256+511+512+1023+1024+1500+1518+2047+2048+4095+4096+8191
 PKTS=1000
 ITERATIONS=1
 STRICT=0
+FIXED_LINKS=1
 
 # Burst depth into one receiver.
 TEST=depth
@@ -71,22 +55,35 @@ SIZES=64+1500+9000
 PKTS=1+10+100+1000+10000+100000+1000000
 ITERATIONS=1
 STRICT=0
+FIXED_LINKS=1
 
-# Many senders into one port and one sender into many ports.
+# Two senders into one port and one sender into two ports.
 TEST=incast,multicast
-RUN_RANKS=3,5,9
+RUN_RANKS=3
 SIZES=64+1500+9000
 PKTS=10000
 ITERATIONS=1
 STRICT=0
+FIXED_LINKS=1
 
-# Half of the receivers join the multicast group, the others must receive nothing.
+# One of the two receivers joins the multicast group, the other must receive nothing.
 TEST=groups
-RUN_RANKS=3,9
+RUN_RANKS=3
 SIZES=64+1500+9000
 PKTS=10000
 ITERATIONS=1
 STRICT=1
+FIXED_LINKS=1
+
+# Group traffic on both ports of every card, the switch must keep the group frames of each port number apart.
+TEST=multicast,groups
+RUN_RANKS=3
+PORTS=0+1
+SIZES=64+1500+9000
+PKTS=10000
+ITERATIONS=1
+STRICT=0
+FIXED_LINKS=1
 
 # Sustained bidirectional traffic for about two minutes.
 TEST=soak
@@ -95,34 +92,89 @@ SIZES=1500
 PKTS=1000000
 ITERATIONS=1000
 STRICT=0
+FIXED_LINKS=1
 
-# Flow control on a point to point link, the receiver reads one beat in four cycles, below the line rate.
-TEST=pause,pfc
-RUN_RANKS=2
-SIZES=64+1500+9000
-PKTS=100000
-ITERATIONS=1
-STRICT=1
-
-# The same receiver without flow control must lose frames, which shows that the cases above congest the link.
-TEST=nopause
-RUN_RANKS=2
-SIZES=64+1500+9000
-PKTS=100000
-ITERATIONS=1
-STRICT=0
-
-# Priority flow control through the switch, a slow receiver and many senders into one port.
+# Priority flow control through the switch, a slow receiver and two senders into one port.
 TEST=pfc_switch
 RUN_RANKS=2
 SIZES=64+1500+9000
 PKTS=100000
 ITERATIONS=1
 STRICT=0
+FIXED_LINKS=1
 
 TEST=pfc_incast
-RUN_RANKS=3,9
+RUN_RANKS=3
 SIZES=1500+9000
 PKTS=100000
 ITERATIONS=1
 STRICT=0
+FIXED_LINKS=1
+
+# The cases below need the optical switch and run without FIXED_LINKS.
+# Point to point links between two cards and both ports of one card connected to each other.
+# TEST=check_direct
+# RUN_RANKS=2
+# SIZES=64
+# PKTS=1
+# ITERATIONS=1
+# STRICT=1
+#
+# TEST=direct
+# RUN_RANKS=2
+# SIZES=64+1500+9000
+# PKTS=1000
+# ITERATIONS=10
+# STRICT=1
+#
+# TEST=check_pair,pair
+# RUN_RANKS=1
+# SIZES=64+1500+9000
+# PKTS=10000
+# ITERATIONS=10
+# STRICT=1
+#
+# Flow control on a point to point link, the receiver reads one beat in four cycles, below the line rate.
+# TEST=pause,pfc
+# RUN_RANKS=2
+# SIZES=64+1500+9000
+# PKTS=100000
+# ITERATIONS=1
+# STRICT=1
+#
+# The same receiver without flow control must lose frames, which shows that the cases above congest the link.
+# TEST=nopause
+# RUN_RANKS=2
+# SIZES=64+1500+9000
+# PKTS=100000
+# ITERATIONS=1
+# STRICT=0
+#
+# More than one node, the optical switch connects the cards of all nodes to the Ethernet switch.
+# TEST=bidir
+# RUN_RANKS=6,9
+# SIZES=64+1500+9000
+# PKTS=10000
+# ITERATIONS=1
+# STRICT=0
+#
+# TEST=incast,multicast
+# RUN_RANKS=5,9
+# SIZES=64+1500+9000
+# PKTS=10000
+# ITERATIONS=1
+# STRICT=0
+#
+# TEST=groups
+# RUN_RANKS=9
+# SIZES=64+1500+9000
+# PKTS=10000
+# ITERATIONS=1
+# STRICT=1
+#
+# TEST=pfc_incast
+# RUN_RANKS=9
+# SIZES=1500+9000
+# PKTS=100000
+# ITERATIONS=1
+# STRICT=0

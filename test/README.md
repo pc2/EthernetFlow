@@ -137,5 +137,6 @@ Results land in `work/<job>-hw/<test>/results.csv` and `link.csv`, `host.log` ho
 | `pfc_switch` | 2 | The slow receiver behind the switch with priority flow control, the receiver must send pause frames. |
 | `pfc_incast` | 3, 9 | Senders into one port behind the switch with priority flow control, the switch must pause the senders. |
 
-The matrix in `ci/matrix/hw-run.txt` defines 29 jobs, `ci/check_matrix.py` validates it.
+The matrix in `ci/matrix/hw-run.txt` defines 16 jobs with `FIXED_LINKS=1`, so CI runs only the switch cases with up to three ranks on n2fpga01, `ci/check_matrix.py` validates it.
+The direct, pair and multi node cases stay in the matrix as comments for nodes behind the optical switch.
 The CI pipeline and the evaluation book are described in the [library README](../README.md).

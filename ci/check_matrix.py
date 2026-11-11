@@ -49,8 +49,17 @@ def main(directory):
     directory = Path(directory)
     count = 0
     for combination in groups(directory / 'hw-run.txt'):
-        check_run(combination, {'TEST', 'RUN_RANKS', 'SIZES', 'PKTS', 'ITERATIONS', 'STRICT'})
+        check_run(combination, {'TEST', 'RUN_RANKS', 'SIZES', 'PKTS', 'ITERATIONS', 'STRICT'}, {'PORTS', 'FIXED_LINKS'})
         test, ranks = combination['TEST'], int(combination['RUN_RANKS'])
+        if combination.get('PORTS', '0') not in ('0', '1', '0+1'):
+            raise ValueError('PORTS must be 0, 1 or 0+1')
+        if combination.get('FIXED_LINKS', '0') not in ('0', '1'):
+            raise ValueError('FIXED_LINKS must be 0 or 1')
+        if combination.get('FIXED_LINKS') == '1':
+            if test in DIRECT_TESTS | PAIR_TESTS:
+                raise ValueError('{} needs the optical switch, fixed links reach only the Ethernet switch'.format(test))
+            if ranks > 3:
+                raise ValueError('fixed links run on one node with three cards')
         if test not in TESTS:
             raise ValueError('unknown TEST {}'.format(test))
         if not 1 <= ranks <= MAX_RANKS:

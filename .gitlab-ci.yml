@@ -21,6 +21,7 @@ variables:
   PC2_SLURM_RUNNER_TAG: "noctua2-slurm"
   PC2_VITIS_ENV: "env.sh"
   PC2_VITIS_EXCLUDE_NODES: "n2fpga01,n2fpga02,n2fpga04,n2fpga08,n2fpga09,n2fpga12"
+  PC2_FIXED_LINKS_NODES: "n2fpga01"
 
   HPC_CI_PACKAGE_NAME: "ethernet-flow"
   HPC_CI_PACKAGE_VERSION: "1.0.0"
