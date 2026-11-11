@@ -36,7 +36,8 @@ host_args+=(--ports "${port_list//+/,}")
 ports=1
 if [[ "$port_list" == *1* ]]; then ports=2; fi
 if [[ "${STRICT:-0}" == 1 ]]; then host_args+=(--strict); fi
-if [[ -n "${RS_FEC:-}" ]]; then host_args+=(--rs-fec "$RS_FEC"); fi
+# The Ethernet switch ports run without RS-FEC, both ends of a link must agree.
+host_args+=(--rs-fec "${RS_FEC:-0}")
 
 # A card that does not come back from the reset keeps xbutil retrying, so the reset step is bounded.
 timeout --signal=TERM --kill-after=30s 5m "${mpi[@]}" bash "$CI_PROJECT_DIR/test/scripts/rank.sh" reset 2>&1 | tee reset.log

@@ -8,7 +8,7 @@ set -euo pipefail
 
 xclbin="${1:?path to ethernet_flow_test_hw.xclbin required}"
 : "${RUN_RANKS:?RUN_RANKS required}"
-export SIZES="${SIZES:-1500}" PKTS="${PKTS:-1000}" ITERATIONS="${ITERATIONS:-1}" STRICT="${STRICT:-0}" RS_FEC="${RS_FEC:-}"
+export SIZES="${SIZES:-1500}" PKTS="${PKTS:-1000}" ITERATIONS="${ITERATIONS:-1}" STRICT="${STRICT:-0}" RS_FEC="${RS_FEC:-0}"
 export PFC_PRIORITY="${PFC_PRIORITY:-3}"
 # Slurm runs a copy of this script from its spool directory, the submit directory is the repository root.
 export CI_PROJECT_DIR="${CI_PROJECT_DIR:-${SLURM_SUBMIT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}}"
