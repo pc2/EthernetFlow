@@ -285,7 +285,7 @@ The pipeline uses the PC2 `hpc-ci-component`, every step is content addressed an
 `emu-build` builds the sw_emu and hw_emu images, `emu-run` runs loopback, direct, switch and pair topologies on them, the small hw_emu cases in the simulator.
 `hw-build` packages the kernels and synthesizes the validation image, `hw-run` executes the hardware matrix with Slurm parameters from `ci/slurm-hw-run.sh`.
 Cases with `FIXED_LINKS=1` run on the node in `PC2_FIXED_LINKS_NODES`, whose ports are cabled to the Ethernet switch, the others on FPGA nodes outside `PC2_VITIS_EXCLUDE_NODES`.
-The hardware jobs share one Slurm job name with a singleton dependency, so they run one at a time on the switch.
+The fixed links jobs run in the Slurm reservation `PC2_FIXED_LINKS_RESERVATION` of their node, which the fpga partition allocates whole, so they run one at a time.
 `eval` collects the CSV extracts and renders the evaluation book into `public`, which `pages` publishes.
 Hardware stages skip on `SKIP_HW=true` or a `[skip hw]` commit message.
 `SKIP_HW_RUN=true` or a `[skip hw-run]` commit message skips only the hardware runs and the evaluation, the image still builds.
