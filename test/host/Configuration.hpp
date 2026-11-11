@@ -84,6 +84,7 @@ public:
   uint32_t group_members = 0; // ranks one to N join the multicast group, zero lets every receiver join.
   std::vector<uint32_t> ports{0};
   bool cross_ports = false;
+  bool tolerate_link_errors = false;
 
   Configuration(int argc, char **argv) {
     cxxopts::Options options("host_ethernet_flow_test", "EthernetFlow validation");
@@ -125,6 +126,8 @@ public:
         ("ports", "Comma separated QSFP ports that carry the traffic at the same time, every port forms its own plane",
          cxxopts::value<std::string>()->default_value("0"))
         ("cross-ports", "Frames from port p go to port 1 - p of the destination, which needs both ports",
+         cxxopts::value<bool>()->default_value("false"))
+        ("tolerate-link-errors", "A port whose MAC flagged damaged frames passes when it missed at most that many frames and nothing else failed",
          cxxopts::value<bool>()->default_value("false"))
         ("csv", "Result CSV written by rank zero", cxxopts::value<std::string>()->default_value("results.csv"))
         ("link-csv", "Link CSV written by rank zero", cxxopts::value<std::string>()->default_value("link.csv"))
@@ -183,6 +186,7 @@ public:
     if (ports.size() > 2) fail_configuration("at most two ports");
     cross_ports = result["cross-ports"].as<bool>();
     if (cross_ports && ports.size() != 2) fail_configuration("cross-ports needs both ports");
+    tolerate_link_errors = result["tolerate-link-errors"].as<bool>();
 
     static const std::set<std::string> modes = {"unicast", "bidir", "multicast", "incast"};
     if (!modes.count(mode)) fail_configuration("unknown mode " + mode);

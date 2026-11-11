@@ -151,6 +151,7 @@ struct Benchmark {
       record.non_member = c.recv && !c.member ? 1 : 0;
       record.read_interval = measured ? config.rx_interval : 1;
       record.expect_pause = measured ? config.expect_pause : 0;
+      record.tolerate_link_errors = measured && config.tolerate_link_errors ? 1 : 0;
       record.role = (c.send ? ROLE_SEND : 0) | (c.recv ? ROLE_RECV : 0);
       record.size = size;
       record.packets = packets;

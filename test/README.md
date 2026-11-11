@@ -110,6 +110,7 @@ sbatch -A <account> -N 1 -n 3 --ntasks-per-node=3 \
 Every case resets the cards, lets topomux connect their QSFP0 ports, or both ports for the two port cases, to the Ethernet switch through the optical switch, `direct` pairs the cards and `pair` connects the two ports of each card instead, and runs the host under `mpirun`.
 A failed link check skips the traffic cases of its topology.
 Results land in `work/<job>-hw/<test>/results.csv` and `link.csv`, `host.log` holds one summary line per rank and case.
+A row fails when the MAC of its port flagged damaged frames, `--tolerate-link-errors` passes such a port when it missed at most that many frames and nothing else failed.
 `--strict` makes the host exit with status 2 when any rank saw loss, errors, reordering or a timeout, the job exits with the status of the first failing case.
 `--check-link` writes the link CSV and exits.
 
@@ -130,7 +131,7 @@ Results land in `work/<job>-hw/<test>/results.csv` and `link.csv`, `host.log` ho
 | `check_pair` | 1 | Link state of both ports of one card connected to each other. |
 | `pair` | 1 | Both directions between the two ports of one card, strict. |
 | `dual` | 2, 3 | Both ports of every card on the switch at the same time. |
-| `soak` | 2 | A thousand bursts of a million frames in both directions. |
+| `soak` | 2 | A thousand bursts of a million frames in both directions, which tolerates link errors without RS-FEC. |
 | `pause` | 2 | A receiver reading one beat in four cycles over a point to point link with global pause, which must stay lossless and pause the sender, strict. |
 | `pfc` | 2 | The same with priority flow control on `PFC_PRIORITY`, strict. |
 | `nopause` | 2 | The same receiver without flow control, which must lose frames to show that the link congests. |

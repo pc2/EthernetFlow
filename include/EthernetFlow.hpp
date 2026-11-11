@@ -240,6 +240,10 @@ struct Counters {
     uint32_t tx_user_pause = 0;
     uint32_t tx_frame_error = 0;
     uint32_t rx_filtered_frames = 0;
+
+    // Received frames the MAC flagged as damaged, with a bad or stomped FCS or cut at the maximum length.
+    // They reach the receive stream without a mark, so frames received since the last counter reset are intact only while this stays zero.
+    uint64_t frames_with_errors() const { return uint64_t(rx_bad_fcs) + rx_stomped_fcs + rx_toolong; }
 };
 
 // In hw and hw_emu the class talks to the kernel registers.
@@ -770,6 +774,7 @@ public:
         std::cout << "TX bytes: " << c.tx_bytes << " good " << c.tx_good_bytes << std::endl;
         std::cout << "RX packets: " << c.rx_packets << " good " << c.rx_good_packets << std::endl;
         std::cout << "RX bytes: " << c.rx_bytes << " good " << c.rx_good_bytes << std::endl;
+        std::cout << "RX frames with errors: " << c.frames_with_errors() << std::endl;
         std::cout << "RX bad FCS: " << c.rx_bad_fcs << std::endl;
         std::cout << "RX bad code: " << c.rx_bad_code << std::endl;
         std::cout << "pause frames: received " << c.rx_pause_frames << " sent " << c.tx_pause_frames << std::endl;

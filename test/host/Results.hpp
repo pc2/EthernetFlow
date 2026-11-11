@@ -35,6 +35,7 @@ struct RankRecord {
   uint32_t read_interval = 1;
   uint32_t expect_pause = 0;
   uint32_t non_member = 0;
+  uint32_t tolerate_link_errors = 0;
   uint32_t tx[ethernet_flow_test::TX_WORDS] = {};
   uint32_t rx[ethernet_flow_test::RX_WORDS] = {};
   Counters mac;
@@ -70,11 +71,18 @@ struct RankRecord {
       return false;
     return true;
   }
+  bool link_errors() const { return mac_present && mac.frames_with_errors() != 0; }
   bool ok() const {
     if (send_timeout || recv_timeout) return false;
     if (expect_pause && !pause_seen()) return false;
     if (non_member && rx[ethernet_flow_test::RX_FOREIGN] != 0) return false;
     if ((role & ROLE_SEND) && tx[ethernet_flow_test::TX_FRAMES] != frames()) return false;
+    if (link_errors()) {
+      // One damaged header can disturb the loss, order and error counts, but each damaged frame removes at most itself.
+      if (!tolerate_link_errors) return false;
+      return !(role & ROLE_RECV) || (rx[ethernet_flow_test::RX_FRAMES] <= expected_frames &&
+                                     rx[ethernet_flow_test::RX_FRAMES] + mac.frames_with_errors() >= expected_frames);
+    }
     if (role & ROLE_RECV)
       return rx[ethernet_flow_test::RX_FRAMES] == expected_frames && rx[ethernet_flow_test::RX_LOST] == 0 && rx[ethernet_flow_test::RX_HEADER_ERRORS] == 0 &&
              rx[ethernet_flow_test::RX_PAYLOAD_ERRORS] == 0 && rx[ethernet_flow_test::RX_LENGTH_ERRORS] == 0 && rx[ethernet_flow_test::RX_REORDERED] == 0;
@@ -153,7 +161,8 @@ inline void print_summary(std::ostream &out, const std::string &label, const Ran
       << std::fixed
       << std::setprecision(3) << " device=" << r.device_gbps() << " Gbit/s host=" << r.host_gbps()
       << " Gbit/s mac_tx=" << r.mac.tx_good_packets << " mac_rx=" << r.mac.rx_good_packets
-      << " bad_fcs=" << r.mac.rx_bad_fcs << " dropped=" << r.mac.rx_dropped_frames
+      << " frames_with_errors=" << r.mac.frames_with_errors() << " bad_fcs=" << r.mac.rx_bad_fcs
+      << " dropped=" << r.mac.rx_dropped_frames
       << " filtered=" << r.mac.rx_filtered_frames << " pause_rx="
       << r.pause_received() << " pause_tx=" << r.pause_sent()
       << (r.send_timeout || r.recv_timeout ? " TIMEOUT" : "") << (r.ok() ? " ok" : " FAILED") << std::endl;

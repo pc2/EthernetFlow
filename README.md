@@ -247,11 +247,18 @@ mac.join_group(0x030000000001);
 mac.reset_counters();
 // run kernels
 ethernet_flow::Counters counters = mac.counters();
+if (counters.frames_with_errors() > 0) {
+    // damaged frames reached the receive stream
+}
+if (counters.rx_dropped_frames > 0) {
+    // the receive FIFO was full and dropped frames
+}
 ```
 
 A link counts as up once two reads half a second apart show it aligned and transmitting without local or remote fault.
 In sw_emu the object runs the pipe kernel, the link is up while the pipes of the port exist, the counters read as zero and the controls are kept in the object, in hw_emu everything works as on hardware.
 The counters run since the last counter reset, 64 bit counters are read with a stable high word.
+Frames with a bad FCS or cut at the maximum length of the MAC reach the receive stream without a mark, so received data is intact only while `frames_with_errors()` stays zero.
 `set_rs_fec` changes RS-FEC with a core reset, so the link comes up again afterwards, `set_rx_pause` and `set_tx_pause` switch the two flow control directions, `set_pause_priority` selects global pause with `PAUSE_GLOBAL` or priority flow control on a priority, and `set_pause_timing` the quanta of sent pause frames.
 `set_address`, `set_broadcast`, `join_group` and `leave_group` choose what the receive filter accepts, `set_all_groups` accepts every group address and `set_filter` turns the filter off or on, an address is the 48 bit value with the first byte on the wire most significant.
 

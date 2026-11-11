@@ -12,6 +12,8 @@ host_args=()
 # The flow control cases read one beat in four cycles, which keeps the receiver well below the line rate.
 pfc_priority="${PFC_PRIORITY:-3}"
 slow_receiver=(--rx-interval 4)
+# The Ethernet switch ports run without RS-FEC, both ends of a link must agree.
+rs_fec="${RS_FEC:-0}"
 case "$TEST" in
   check_link) mode=unicast; host_args+=(--check-link) ;;
   check_direct) mode=unicast; links=direct; host_args+=(--check-link) ;;
@@ -21,7 +23,10 @@ case "$TEST" in
   unicast|sizes|depth) mode=unicast ;;
   direct) mode=unicast; links=direct ;;
   bidir) mode=bidir ;;
-  soak) mode=bidir; timeout_ms=1800000; wall=55m ;;
+  soak)
+    mode=bidir; timeout_ms=1800000; wall=55m
+    # Without RS-FEC a link damages a few frames in a billion, the soak passes them when the MAC flagged them.
+    if [[ "$rs_fec" == 0 ]]; then host_args+=(--tolerate-link-errors); fi ;;
   incast) mode=incast ;;
   multicast) mode=multicast ;;
   groups) mode=multicast; host_args+=(--group-members "$(( (RUN_RANKS - 1) / 2 ))") ;;
@@ -36,8 +41,7 @@ host_args+=(--ports "${port_list//+/,}")
 ports=1
 if [[ "$port_list" == *1* ]]; then ports=2; fi
 if [[ "${STRICT:-0}" == 1 ]]; then host_args+=(--strict); fi
-# The Ethernet switch ports run without RS-FEC, both ends of a link must agree.
-host_args+=(--rs-fec "${RS_FEC:-0}")
+host_args+=(--rs-fec "$rs_fec")
 
 # A card that does not come back from the reset keeps xbutil retrying, so the reset step is bounded.
 timeout --signal=TERM --kill-after=30s 5m "${mpi[@]}" bash "$CI_PROJECT_DIR/test/scripts/rank.sh" reset 2>&1 | tee reset.log
