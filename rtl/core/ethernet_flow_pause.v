@@ -38,7 +38,7 @@ module ethernet_flow_pause(
     input wire        counter_reset,
     output reg [31:0] pause_request_count,
     output reg [31:0] tx_paused_count,
-    output reg [31:0] tx_paused_cycles
+    output reg [63:0] tx_paused_cycles
 );
 
 reg       in_frame;
@@ -105,7 +105,7 @@ always @(posedge clk) begin
         tx_paused <= 1'b0;
         pause_request_count <= 32'b0;
         tx_paused_count <= 32'b0;
-        tx_paused_cycles <= 32'b0;
+        tx_paused_cycles <= 64'b0;
     end else begin
         tx_paused <= paused_now;
         if (paused_now) begin

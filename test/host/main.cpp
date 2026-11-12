@@ -178,7 +178,7 @@ struct Benchmark {
     for (PortCase &c : cases)
       if (c.send)
         c.port->send.start(c.dst, MacAddress::unicast(rank, c.port->index), config.ethertype, size, frames,
-                           uint32_t(rank), PATTERN_SEED);
+                           uint32_t(rank), PATTERN_SEED, measured ? config.gap_frames : 0, config.gap_cycles);
     for (size_t i = 0; i < cases.size(); i++) {
       PortCase &c = cases[i];
       RankRecord &record = records[i];

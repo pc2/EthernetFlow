@@ -9,7 +9,7 @@
 extern "C" {
 void eth_send(hls::stream<axis_word_t> &tx_axis, unsigned *status, unsigned dst_mac_hi, unsigned dst_mac_lo,
               unsigned src_mac_hi, unsigned src_mac_lo, unsigned ethertype, unsigned packet_size, unsigned frames,
-              unsigned source_id, unsigned pattern_seed);
+              unsigned source_id, unsigned pattern_seed, unsigned gap_frames, unsigned gap_cycles);
 void eth_recv(hls::stream<axis_word_t> &rx_axis, data_t *capture_mem, unsigned *status, unsigned local_mac_hi,
               unsigned local_mac_lo, unsigned group_mac_hi, unsigned group_mac_lo, unsigned ethertype,
               unsigned packet_size, unsigned expected_frames, unsigned capture_beats, unsigned idle_timeout_cycles,
@@ -33,10 +33,11 @@ void check(bool condition, const char *test, const char *detail) {
 }
 
 std::vector<Frame> send(unsigned size, unsigned frames, unsigned source, unsigned dst_hi = LOCAL_HI,
-                        unsigned dst_lo = LOCAL_LO) {
+                        unsigned dst_lo = LOCAL_LO, unsigned gap_frames = 0, unsigned gap_cycles = 0) {
   hls::stream<axis_word_t> stream;
   unsigned status[TX_WORDS] = {};
-  eth_send(stream, status, dst_hi, dst_lo, 0x0200, source + 1, ETHERTYPE, size, frames, source, SEED);
+  eth_send(stream, status, dst_hi, dst_lo, 0x0200, source + 1, ETHERTYPE, size, frames, source, SEED, gap_frames,
+           gap_cycles);
   check(status[TX_FRAMES] == frames && status[TX_STALL_CYCLES_LO] == 0, "send", "frame count or stalls");
   std::vector<Frame> result;
   Frame frame;
@@ -77,6 +78,22 @@ void complete_burst_is_counted_without_errors() {
     check(rx[RX_IDLE_TIMEOUT] == 0 && rx[RX_FIRST_LOST] == NO_SEQUENCE && rx[RX_SOURCES] == 1, test, "exit");
     check(rx[RX_LAST_CYCLE_LO] - rx[RX_FIRST_CYCLE_LO] + 1 == 50 * beats, test, "active cycles");
     check(rx[RX_CAPTURED_BEATS] == 8, test, "captured beats");
+  }
+}
+
+void gaps_send_the_same_frames() {
+  const char *test = __func__;
+  for (unsigned size : {64u, 65u, 448u, 449u}) {
+    auto continuous = send(size, 50, 0);
+    auto gaps = send(size, 50, 0, LOCAL_HI, LOCAL_LO, 16, 64);
+    bool same = continuous.size() == gaps.size();
+    for (size_t f = 0; same && f < continuous.size(); f++) {
+      same = continuous[f].size() == gaps[f].size();
+      for (size_t b = 0; same && b < continuous[f].size(); b++)
+        same = continuous[f][b].data == gaps[f][b].data && continuous[f][b].keep == gaps[f][b].keep &&
+               continuous[f][b].last == gaps[f][b].last;
+    }
+    check(same, test, "frames");
   }
 }
 
@@ -183,6 +200,7 @@ void listening_receiver_ends_on_idle_timeout() {
 
 int main() {
   complete_burst_is_counted_without_errors();
+  gaps_send_the_same_frames();
   read_interval_spaces_the_beats_without_errors();
   dropped_frames_are_counted_as_lost_with_the_first_sequence();
   corrupted_payload_is_a_payload_error();

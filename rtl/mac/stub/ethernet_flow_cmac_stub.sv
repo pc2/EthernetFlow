@@ -8,6 +8,7 @@
 // Keeps the port names of the CMAC IP (relevant signals only), both MAC clocks are the kernel clock.
 // Pause frames travel through the pipes like on the link, global pause with opcode 0x0001 and priority pause with 0x0101.
 // Like the CMAC the statistics count global pause frames in stat_*_pause and priority pause frames in stat_*_user_pause.
+// The received pause classes and times come out on one bus with 16 bits per class instead of the nine ports of the CMAC.
 // A quanta lasts one cycle, the time the stub takes for one 64 byte beat, and one quanta and refresh time serve every class.
 `include "ethernet_flow_define.v"
 
@@ -75,7 +76,18 @@ module ethernet_flow_cmac_stub #(
     output reg          stat_tx_total_good_packets,
     output reg          stat_tx_total_packets,
     output reg          stat_tx_pause,
-    output reg          stat_tx_user_pause
+    output reg          stat_tx_user_pause,
+    output reg  [8:0]   stat_tx_pause_valid,
+    output reg          stat_tx_unicast,
+    output reg          stat_tx_multicast,
+    output reg          stat_tx_broadcast,
+    output reg          stat_tx_vlan,
+    output reg  [8:0]   stat_rx_pause_valid,
+    output reg  [143:0] stat_rx_pause_quanta,
+    output reg          stat_rx_unicast,
+    output reg          stat_rx_multicast,
+    output reg          stat_rx_broadcast,
+    output reg          stat_rx_vlan
 );
 
     import "DPI-C" function int  ethernet_flow_dpi_open(input int inst);
@@ -166,6 +178,15 @@ module ethernet_flow_cmac_stub #(
         control_opcode = last && frame[47:0] == 48'h010000c28001 && field(frame, 12) == 16'h8808 ? field(frame, 14) : 16'h0;
     endfunction
 
+    // Destination class of a frame from its first beat, broadcast, multicast or unicast, and a VLAN tag.
+    function automatic [3:0] frame_kind(input [511:0] frame);
+        reg broadcast;
+        begin
+            broadcast = frame[47:0] == 48'hffffffffffff;
+            frame_kind = {field(frame, 12) == 16'h8100, broadcast, frame[0] && !broadcast, !frame[0]};
+        end
+    endfunction
+
     function automatic [6:0] byte_count(input [63:0] keep);
         integer i;
         begin
@@ -206,6 +227,8 @@ module ethernet_flow_cmac_stub #(
     reg [6:0] tx_bytes;
     reg [31:0] tx_bytes_due;
     reg [31:0] tx_bytes_backlog = 32'd0;
+    reg [3:0] tx_kind = 4'b0;
+    reg [3:0] tx_kind_now;
 
     wire [8:0] pause_held = ctl_tx_pause_req & ctl_tx_pause_enable;
     wire [8:0] pause_changed = (ctl_tx_pause_req ^ pause_req_d) & ctl_tx_pause_enable;
@@ -220,6 +243,8 @@ module ethernet_flow_cmac_stub #(
         tx_bytes = 7'd0;
         stat_tx_pause <= 1'b0;
         stat_tx_user_pause <= 1'b0;
+        stat_tx_pause_valid <= 9'b0;
+        {stat_tx_vlan, stat_tx_broadcast, stat_tx_multicast, stat_tx_unicast} <= 4'b0;
         pause_req_d <= ctl_tx_pause_req;
         if (sys_reset || !connected) begin
             tx_pending <= 1'b0;
@@ -252,6 +277,8 @@ module ethernet_flow_cmac_stub #(
                 refresh_left <= ctl_tx_pause_refresh_timer;
                 stat_tx_pause <= global_due;
                 stat_tx_user_pause <= !global_due;
+                stat_tx_pause_valid <= global_due ? 9'h100 : {1'b0, ctl_tx_pause_enable[7:0]};
+                stat_tx_multicast <= 1'b1;
                 stat_tx_total_packets <= 1'b1;
                 stat_tx_total_good_packets <= 1'b1;
                 tx_bytes = 7'd60;
@@ -262,6 +289,9 @@ module ethernet_flow_cmac_stub #(
                 tx_keep = tx_axis_tkeep;
                 tx_last = int'(tx_axis_tlast);
                 tx_bytes = byte_count(tx_axis_tkeep);
+                tx_kind_now = tx_in_frame ? tx_kind : frame_kind(tx_axis_tdata);
+                tx_kind <= tx_kind_now;
+                if (tx_axis_tlast) {stat_tx_vlan, stat_tx_broadcast, stat_tx_multicast, stat_tx_unicast} <= tx_kind_now;
                 result = ethernet_flow_dpi_write(INSTANCE, tx_data, tx_keep, tx_last);
                 if (result < 0) $fatal(1, "Ethernet pipe write failed.");
                 tx_pending <= result != 1;
@@ -285,6 +315,8 @@ module ethernet_flow_cmac_stub #(
     int rx_last;
     reg rx_in_frame = 1'b0;
     reg [15:0] rx_opcode;
+    reg [3:0] rx_kind = 4'b0;
+    reg [3:0] rx_kind_now;
     reg [15:0] pause_timer [0:8];
 
     genvar pause_class;
@@ -303,6 +335,8 @@ module ethernet_flow_cmac_stub #(
         stat_rx_total_good_packets <= 1'b0;
         stat_rx_total_bytes <= 7'b0;
         stat_rx_total_good_bytes <= 14'b0;
+        stat_rx_pause_valid <= 9'b0;
+        {stat_rx_vlan, stat_rx_broadcast, stat_rx_multicast, stat_rx_unicast} <= 4'b0;
         for (int i = 0; i < 9; i++) begin
             if (sys_reset || !connected) pause_timer[i] <= 16'd0;
             else if (pause_timer[i] != 16'd0) pause_timer[i] <= pause_timer[i] - 1'b1;
@@ -319,16 +353,26 @@ module ethernet_flow_cmac_stub #(
                 stat_rx_total_good_packets <= 1'b1;
                 stat_rx_total_bytes <= byte_count(rx_keep);
                 stat_rx_total_good_bytes <= byte_count(rx_keep);
+                stat_rx_multicast <= 1'b1;
                 if (rx_opcode == 16'h0001) begin
                     stat_rx_pause <= 1'b1;
                     pause_timer[8] <= field(rx_data, 16);
+                    stat_rx_pause_valid[8] <= 1'b1;
+                    stat_rx_pause_quanta[8*16 +: 16] <= field(rx_data, 16);
                 end else if (rx_opcode == 16'h0101) begin
                     stat_rx_user_pause <= 1'b1;
                     for (int i = 0; i < 8; i++) begin
-                        if (rx_data[17*8 + i]) pause_timer[i] <= field(rx_data, 18 + 2 * i);
+                        if (rx_data[17*8 + i]) begin
+                            pause_timer[i] <= field(rx_data, 18 + 2 * i);
+                            stat_rx_pause_valid[i] <= 1'b1;
+                            stat_rx_pause_quanta[i*16 +: 16] <= field(rx_data, 18 + 2 * i);
+                        end
                     end
                 end
             end else if (result == 1) begin
+                rx_kind_now = rx_in_frame ? rx_kind : frame_kind(rx_data);
+                rx_kind <= rx_kind_now;
+                if (rx_last != 0) {stat_rx_vlan, stat_rx_broadcast, stat_rx_multicast, stat_rx_unicast} <= rx_kind_now;
                 rx_axis_tvalid <= 1'b1;
                 rx_axis_tdata <= rx_data;
                 rx_axis_tkeep <= rx_keep;

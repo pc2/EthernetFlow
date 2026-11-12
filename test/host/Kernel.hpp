@@ -39,7 +39,7 @@ public:
         status_bo(device, ethernet_flow_test::TX_WORDS * sizeof(uint32_t), xrt::bo::flags::normal, kernel.group_id(1)) {}
 
   void start(MacAddress dst, MacAddress src, uint32_t ethertype, uint32_t size, uint32_t frames, uint32_t source,
-             uint32_t seed) {
+             uint32_t seed, uint32_t gap_frames = 0, uint32_t gap_cycles = 0) {
     run = xrt::run(kernel);
     run.set_arg(1, status_bo);
     run.set_arg(2, dst.hi);
@@ -51,6 +51,8 @@ public:
     run.set_arg(8, frames);
     run.set_arg(9, source);
     run.set_arg(10, seed);
+    run.set_arg(11, gap_frames);
+    run.set_arg(12, gap_cycles);
     run.start();
   }
 

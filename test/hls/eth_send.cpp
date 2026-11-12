@@ -12,9 +12,11 @@ struct beat_t {
 };
 
 // Produces every beat of every frame into an internal stream, one beat per cycle.
+// With gap_frames above zero it pauses for gap_cycles cycles after every gap_frames frames, so the TX FIFO runs empty
+// and the next frame starts into an empty FIFO.
 void generate(hls::stream<beat_t> &words, unsigned dst_mac_hi, unsigned dst_mac_lo, unsigned src_mac_hi,
               unsigned src_mac_lo, unsigned ethertype, unsigned packet_size, unsigned frames, unsigned source_id,
-              unsigned pattern_seed) {
+              unsigned pattern_seed, unsigned gap_frames, unsigned gap_cycles) {
   const unsigned beats_per_frame = (packet_size + DATA_WIDTH_BYTES - 1) / DATA_WIDTH_BYTES;
   const unsigned last_bytes = packet_size - (beats_per_frame - 1) * DATA_WIDTH_BYTES;
   const keep_t full_keep = ~keep_t(0);
@@ -28,26 +30,34 @@ void generate(hls::stream<beat_t> &words, unsigned dst_mac_hi, unsigned dst_mac_
   put_lane(header, HDR_SIZE, packet_size);
   put_lane(header, HDR_SOURCE, source_id);
 
-  unsigned sequence = 0, beat = 0;
+  unsigned sequence = 0, beat = 0, since_gap = 0, idle = 0;
 generate_loop:
   while (sequence != frames) {
 #pragma HLS PIPELINE II = 1
-    const bool last = beat + 1 == beats_per_frame;
-    data_t data = pattern_beat(pattern_seed, sequence, beat);
-    if (beat == 0) {
-      data.range(PAYLOAD_OFFSET * 8 - 1, 0) = header.range(PAYLOAD_OFFSET * 8 - 1, 0);
-      put_lane(data, HDR_SEQUENCE, sequence);
-    }
-    beat_t beat_word;
-    beat_word.data = data;
-    beat_word.keep = last ? last_keep : full_keep;
-    beat_word.last = last;
-    words.write(beat_word);
-    if (last) {
-      beat = 0;
-      sequence++;
+    if (idle != 0) {
+      idle--;
     } else {
-      beat++;
+      const bool last = beat + 1 == beats_per_frame;
+      data_t data = pattern_beat(pattern_seed, sequence, beat);
+      if (beat == 0) {
+        data.range(PAYLOAD_OFFSET * 8 - 1, 0) = header.range(PAYLOAD_OFFSET * 8 - 1, 0);
+        put_lane(data, HDR_SEQUENCE, sequence);
+      }
+      beat_t beat_word;
+      beat_word.data = data;
+      beat_word.keep = last ? last_keep : full_keep;
+      beat_word.last = last;
+      words.write(beat_word);
+      if (last) {
+        beat = 0;
+        sequence++;
+        if (gap_frames != 0 && ++since_gap == gap_frames) {
+          since_gap = 0;
+          idle = gap_cycles;
+        }
+      } else {
+        beat++;
+      }
     }
   }
 }
@@ -110,9 +120,10 @@ status_loop:
 extern "C" {
 
 // Sends frames of pattern payload with a sequence number, counting beats, stalls and cycles.
+// gap_frames above zero pauses for gap_cycles idle cycles after every gap_frames frames.
 void eth_send(hls::stream<axis_word_t> &tx_axis, unsigned *status, unsigned dst_mac_hi, unsigned dst_mac_lo,
               unsigned src_mac_hi, unsigned src_mac_lo, unsigned ethertype, unsigned packet_size, unsigned frames,
-              unsigned source_id, unsigned pattern_seed) {
+              unsigned source_id, unsigned pattern_seed, unsigned gap_frames, unsigned gap_cycles) {
 #pragma HLS INTERFACE axis port = tx_axis
 #pragma HLS INTERFACE m_axi port = status offset = slave bundle = gmem
 #pragma HLS INTERFACE s_axilite port = dst_mac_hi
@@ -124,13 +135,15 @@ void eth_send(hls::stream<axis_word_t> &tx_axis, unsigned *status, unsigned dst_
 #pragma HLS INTERFACE s_axilite port = frames
 #pragma HLS INTERFACE s_axilite port = source_id
 #pragma HLS INTERFACE s_axilite port = pattern_seed
+#pragma HLS INTERFACE s_axilite port = gap_frames
+#pragma HLS INTERFACE s_axilite port = gap_cycles
 #pragma HLS INTERFACE s_axilite port = return
 #pragma HLS DATAFLOW
 
   hls::stream<beat_t> words("words");
 #pragma HLS STREAM variable = words depth = 32
   generate(words, dst_mac_hi, dst_mac_lo, src_mac_hi, src_mac_lo, ethertype, packet_size, frames, source_id,
-           pattern_seed);
+           pattern_seed, gap_frames, gap_cycles);
   forward(words, tx_axis, status, frames);
 }
 }

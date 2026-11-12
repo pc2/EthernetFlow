@@ -79,6 +79,8 @@ public:
   int rs_fec = -1; // RS-FEC at link up, a negative value keeps the image default.
   std::string pause;  // off, global or a priority, empty keeps the image default.
   uint32_t rx_interval = 1;
+  uint32_t gap_frames = 0;
+  uint32_t gap_cycles = 64;
   uint32_t expect_pause = 0;
   bool rx_filter = true;
   uint32_t group_members = 0; // ranks one to N join the multicast group, zero lets every receiver join.
@@ -115,6 +117,9 @@ public:
         ("rs-fec", "RS-FEC at link up, 0 or 1, unset keeps the image default", cxxopts::value<std::string>()->default_value(""))
         ("pause", "Flow control: off, global, or a priority from 0 to 7 for priority flow control, unset keeps the image default",
          cxxopts::value<std::string>()->default_value(""))
+        ("gap-frames", "Senders of the measured cases pause after every group of this many frames, zero sends without pauses",
+         cxxopts::value<uint32_t>()->default_value("0"))
+        ("gap-cycles", "Kernel cycles of every pause of a sender", cxxopts::value<uint32_t>()->default_value("64"))
         ("rx-interval", "The receiver reads at most one beat in this many cycles, above one it falls behind the link",
          cxxopts::value<uint32_t>()->default_value("1"))
         ("expect-pause", "Rows fail without pause frames: receivers, senders or both, receivers must have sent them and senders must have been paused",
@@ -168,6 +173,8 @@ public:
     static const std::set<std::string> pause_values = {"", "off", "global", "0", "1", "2", "3", "4", "5", "6", "7"};
     if (!pause_values.count(pause)) fail_configuration("pause must be off, global or a priority from 0 to 7");
     rx_interval = result["rx-interval"].as<uint32_t>();
+    gap_frames = result["gap-frames"].as<uint32_t>();
+    gap_cycles = result["gap-cycles"].as<uint32_t>();
     if (rx_interval == 0) fail_configuration("rx-interval must be positive");
     const std::string expect = result["expect-pause"].as<std::string>();
     if (expect == "receivers") expect_pause = EXPECT_PAUSE_RECEIVERS;

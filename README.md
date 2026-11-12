@@ -12,7 +12,7 @@ The [CI evaluation](analysis/) renders the measured frame loss, throughput and l
 - Flow control in both directions, global pause or priority flow control on one priority, a received pause frame stops the transmitter between frames, and the RX FIFO thresholds request pause frames from the link partner.
 - A receive address filter in front of the RX FIFO, only the own address, broadcast and the joined groups, 32 by default, enter, everything else is dropped at line rate and counted.
 - A frame guard at the RX FIFO, a frame that does not fit is dropped as a whole and counted, so the stream stays framed.
-- A monitoring module with the MAC statistics (packets, bytes, FCS and code errors, size classes, pause frames) and the kernel counters (frames, dropped frames, pause requests, paused cycles).
+- A monitoring module with the MAC statistics (packets, bytes, address classes, FCS, code and length errors, pause frames per class, transmit underflows), the line quality (BIP-8 and sync header errors per PCS lane, RS-FEC codewords and symbol errors), link events and the kernel counters (frames, stalled cycles, FIFO fill, dropped and cut frames, pause requests, paused cycles).
 - A header only host API (`include/EthernetFlow.hpp`) that wraps the AXI-Lite control register interface.
 - Full emulation support through two replacement kernels and a software switch:
   - `ethernet_flow_sw_emu.xo`: HLS kernel that tunnels the streams through named pipes (fast, for HLS/host-code verification)
@@ -127,7 +127,17 @@ The settings cross into the MAC clock as consistent snapshots, a change applies 
 
 The MAC receiver has no ready signal.
 The RX FIFO accepts a frame only when a maximum frame of 9600 bytes fits at its first beat, otherwise the whole frame is dropped and counted.
-A frame that loses a beat after others entered the FIFO is closed with a last beat, so the receiver never sees two frames merged.
+A frame that loses a beat after others entered the FIFO is closed with a last beat of one zero byte and counted as cut, so the receiver never sees two frames merged.
+
+### Monitoring
+
+The counters live in the clock domain of their source and reach the register block as snapshots, every counter runs from the last counter reset.
+The kernel counts the frames and the stalled cycles of its streams and the largest fill of both FIFOs, the MAC counts packets, bytes and errors in both directions.
+The frames the TX FIFO hands to the MAC and the transmit underflows of the MAC show where a frame got lost on its way out.
+BIP-8 and sync header errors per PCS lane measure the bit errors of a link without RS-FEC even while it is idle, with RS-FEC the corrected and uncorrected codewords and the symbol errors per lane do.
+A link event counts every change of a link status into its bad state, such as lost alignment, high bit error rate or a fault, so a link that dropped during a run shows even when it came back.
+Received pause frames count per class, with a pause time and with zero time that releases the pause, and keep the last time of every class.
+Frames, bytes, cycles and codewords take 64 bit, errors and events 32 bit.
 
 ### Emulation
 
@@ -253,12 +263,15 @@ if (counters.frames_with_errors() > 0) {
 if (counters.rx_dropped_frames > 0) {
     // the receive FIFO was full and dropped frames
 }
+if (counters.link_events() > 0) {
+    // the link lost alignment or reported a fault since the counter reset
+}
 ```
 
 A link counts as up once two reads half a second apart show it aligned and transmitting without local or remote fault.
-In sw_emu the object runs the pipe kernel, the link is up while the pipes of the port exist, the counters read as zero and the controls are kept in the object, in hw_emu everything works as on hardware.
+In sw_emu the object runs the pipe kernel, the link is up while the pipes of the port exist, the counters read as zero and the controls are kept in the object, in hw_emu everything works as on hardware with a link that never sees a bit error.
 The counters run since the last counter reset, 64 bit counters are read with a stable high word.
-Frames with a bad FCS or cut at the maximum length of the MAC reach the receive stream without a mark, so received data is intact only while `frames_with_errors()` stays zero.
+Frames with a bad FCS, fragments, frames cut at the maximum length of the MAC and frames cut at the RX FIFO reach the receive stream without a mark, so received data is intact only while `frames_with_errors()` stays zero.
 `set_rs_fec` changes RS-FEC with a core reset, so the link comes up again afterwards, `set_rx_pause` and `set_tx_pause` switch the two flow control directions, `set_pause_priority` selects global pause with `PAUSE_GLOBAL` or priority flow control on a priority, and `set_pause_timing` the quanta of sent pause frames.
 `set_address`, `set_broadcast`, `join_group` and `leave_group` choose what the receive filter accepts, `set_all_groups` accepts every group address and `set_filter` turns the filter off or on, an address is the 48 bit value with the first byte on the wire most significant.
 
@@ -270,14 +283,14 @@ Frames with a bad FCS or cut at the maximum length of the MAC reach the receive 
 | `0x014` | counter reset   | Bit 0 clears every counter |
 | `0x018` | configuration   | Padding mode, FIFO depths, RS-FEC default, emulation flag, pause class default |
 | `0x01c` | fifo thresholds | RX FIFO request and release thresholds in beats |
-| `0x020` | link status     | Receiver state, faults, reset done, GT power good, enables, pause state |
+| `0x020` | link status     | Receiver state, faults, reset done, GT power good, enables, pause state, RS-FEC state |
 | `0x024` | control         | RS-FEC, loopback, honor received pause, request pause, priority, priority flow control |
 | `0x028` | pause timing    | Pause quanta and refresh |
 | `0x02c` | fifo status     | FIFO threshold flags |
-| `0x030` | counters        | 40 words, see `CounterWord` in the host header |
 | `0x100` | filter          | Enable, accept broadcast, accept every group |
 | `0x104` | own address     | Low word with the last four bytes, high word with the first two bytes |
 | `0x110` | group table     | Two words per entry like the own address, bit 31 of the high word marks the entry valid |
+| `0x400` | counters        | 182 words, see `CounterWord` in the host header |
 
 ## Validation
 

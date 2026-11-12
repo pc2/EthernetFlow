@@ -10,7 +10,7 @@
 module ethernet_flow_control_s_axi_tb();
     localparam real CLK_PERIOD_NS = 3.333;
     localparam integer TIMEOUT_CYCLES = 8;
-    localparam integer COUNTER_WORDS = 39;
+    localparam integer COUNTER_WORDS = 182;
 
     reg ACLK = 1'b0;
     reg ARESETn = 1'b0;
@@ -228,11 +228,12 @@ module ethernet_flow_control_s_axi_tb();
         axi_read(12'h028, pause_timing, 0);
         axi_read(12'h02c, {24'b0, fifo_status}, 0);
 
-        // The counter words follow the monitor order from 0x030 on.
-        axi_read(12'h030, counters[0 +: 32], 0);
-        axi_read(12'h058, counters[10*32 +: 32], 2);
-        axi_read(12'h0c8, counters[38*32 +: 32], 0);
-        axi_read(12'h0cc, 32'b0, 0);
+        // The counter words follow the monitor order from 0x400 on, nothing answers below or after them.
+        axi_read(12'h030, 32'b0, 0);
+        axi_read(12'h400, counters[0 +: 32], 0);
+        axi_read(12'h428, counters[10*32 +: 32], 2);
+        axi_read(12'h6d4, counters[181*32 +: 32], 0);
+        axi_read(12'h6d8, 32'b0, 0);
 
         axi_write(12'h024, 32'h000000b2, 4'b0001);
         if (control !== 8'hb2)

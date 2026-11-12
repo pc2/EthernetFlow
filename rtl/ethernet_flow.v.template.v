@@ -237,6 +237,44 @@ wire            stat_tx_bad_fcs;
 wire            stat_tx_pause;
 wire            stat_tx_user_pause;
 wire            stat_tx_frame_error;
+wire            stat_tx_unicast;
+wire            stat_tx_multicast;
+wire            stat_tx_broadcast;
+wire            stat_tx_vlan;
+wire            stat_tx_packet_small;
+wire            stat_tx_packet_large;
+wire [8:0]      stat_tx_pause_valid;
+wire            tx_ovfout;
+wire            tx_unfout;
+wire            stat_rx_unicast;
+wire            stat_rx_multicast;
+wire            stat_rx_broadcast;
+wire            stat_rx_vlan;
+wire            stat_rx_packet_bad_fcs;
+wire            stat_rx_truncated;
+wire            stat_rx_bad_preamble;
+wire            stat_rx_bad_sfd;
+wire            stat_rx_inrangeerr;
+wire [8:0]      stat_rx_pause_valid;
+wire [9*16-1:0] stat_rx_pause_quanta;
+wire            stat_rx_received_local_fault;
+wire            stat_rx_internal_local_fault;
+wire [19:0]     stat_rx_synced_err;
+wire [19:0]     stat_rx_mf_err;
+wire [19:0]     stat_rx_mf_len_err;
+wire [19:0]     stat_rx_mf_repeat_err;
+// Per PCS lane, the BIP-8 errors, the sync header errors with their valid flags and the number of the PCS lane each received lane carries.
+wire [19:0]     stat_rx_bip_err;
+wire [39:0]     stat_rx_framing_err;
+wire [19:0]     stat_rx_framing_err_valid;
+wire [99:0]     stat_rx_pcsl_number;
+wire            stat_rx_rsfec_cw_inc;
+wire            stat_rx_rsfec_corrected_cw_inc;
+wire            stat_rx_rsfec_uncorrected_cw_inc;
+wire [11:0]     stat_rx_rsfec_err_count;
+wire            stat_rx_rsfec_hi_ser;
+wire            stat_rx_rsfec_lane_alignment_status;
+wire [3:0]      stat_rx_rsfec_am_lock;
 
 // data path
 wire [511:0]    pad_tdata;
@@ -255,7 +293,10 @@ wire            fifo_rx_prog_empty;
 wire            fifo_rx_almost_empty;
 wire            rx_written;
 wire            rx_dropped;
+wire            rx_cut;
 wire            rx_filtered;
+wire [31:0]     tx_fifo_count;
+wire [31:0]     rx_fifo_count;
 
 // Receive filter settings, written in the kernel clock domain and used in the MAC receive clock domain.
 // Every bus crosses as one consistent snapshot, the group table in parts that the handshake width allows,
@@ -350,8 +391,11 @@ ethernet_flow_io ethernet_flow_io_0 (
     .fifo_rx_almost_full_r  (fifo_rx_almost_full_r),
     .fifo_rx_prog_empty     (fifo_rx_prog_empty),
     .fifo_rx_almost_empty   (fifo_rx_almost_empty),
+    .tx_fifo_count          (tx_fifo_count),
+    .rx_fifo_count          (rx_fifo_count),
     .rx_written             (rx_written),
     .rx_dropped             (rx_dropped),
+    .rx_cut                 (rx_cut),
     .rx_filtered            (rx_filtered)
 );
 
@@ -402,7 +446,7 @@ wire            pause_requested;
 wire            tx_paused;
 wire [31:0]     pause_request_count_t;
 wire [31:0]     tx_paused_count_t;
-wire [31:0]     tx_paused_cycles_t;
+wire [63:0]     tx_paused_cycles_t;
 
 ethernet_flow_pause ethernet_flow_pause_0 (
     .clk                    (tx_clk),
@@ -477,6 +521,130 @@ cmac_usplus_@@@instance@@@ cmac_usplus_@@@instance@@@_0 (
   .stat_rx_pause                        (stat_rx_pause),
   .stat_rx_pause_req                    (stat_rx_pause_req),
   .stat_rx_user_pause                   (stat_rx_user_pause),
+  .stat_rx_unicast                      (stat_rx_unicast),
+  .stat_rx_multicast                    (stat_rx_multicast),
+  .stat_rx_broadcast                    (stat_rx_broadcast),
+  .stat_rx_vlan                         (stat_rx_vlan),
+  .stat_rx_packet_bad_fcs               (stat_rx_packet_bad_fcs),
+  .stat_rx_truncated                    (stat_rx_truncated),
+  .stat_rx_bad_preamble                 (stat_rx_bad_preamble),
+  .stat_rx_bad_sfd                      (stat_rx_bad_sfd),
+  .stat_rx_inrangeerr                   (stat_rx_inrangeerr),
+  .stat_rx_pause_valid                  (stat_rx_pause_valid),
+  .stat_rx_pause_quanta0                (stat_rx_pause_quanta[0 +: 16]),
+  .stat_rx_pause_quanta1                (stat_rx_pause_quanta[16 +: 16]),
+  .stat_rx_pause_quanta2                (stat_rx_pause_quanta[32 +: 16]),
+  .stat_rx_pause_quanta3                (stat_rx_pause_quanta[48 +: 16]),
+  .stat_rx_pause_quanta4                (stat_rx_pause_quanta[64 +: 16]),
+  .stat_rx_pause_quanta5                (stat_rx_pause_quanta[80 +: 16]),
+  .stat_rx_pause_quanta6                (stat_rx_pause_quanta[96 +: 16]),
+  .stat_rx_pause_quanta7                (stat_rx_pause_quanta[112 +: 16]),
+  .stat_rx_pause_quanta8                (stat_rx_pause_quanta[128 +: 16]),
+  .stat_rx_received_local_fault         (stat_rx_received_local_fault),
+  .stat_rx_internal_local_fault         (stat_rx_internal_local_fault),
+  .stat_rx_synced_err                   (stat_rx_synced_err),
+  .stat_rx_mf_err                       (stat_rx_mf_err),
+  .stat_rx_mf_len_err                   (stat_rx_mf_len_err),
+  .stat_rx_mf_repeat_err                (stat_rx_mf_repeat_err),
+  .stat_rx_bip_err_0                    (stat_rx_bip_err[0]),
+  .stat_rx_bip_err_1                    (stat_rx_bip_err[1]),
+  .stat_rx_bip_err_2                    (stat_rx_bip_err[2]),
+  .stat_rx_bip_err_3                    (stat_rx_bip_err[3]),
+  .stat_rx_bip_err_4                    (stat_rx_bip_err[4]),
+  .stat_rx_bip_err_5                    (stat_rx_bip_err[5]),
+  .stat_rx_bip_err_6                    (stat_rx_bip_err[6]),
+  .stat_rx_bip_err_7                    (stat_rx_bip_err[7]),
+  .stat_rx_bip_err_8                    (stat_rx_bip_err[8]),
+  .stat_rx_bip_err_9                    (stat_rx_bip_err[9]),
+  .stat_rx_bip_err_10                   (stat_rx_bip_err[10]),
+  .stat_rx_bip_err_11                   (stat_rx_bip_err[11]),
+  .stat_rx_bip_err_12                   (stat_rx_bip_err[12]),
+  .stat_rx_bip_err_13                   (stat_rx_bip_err[13]),
+  .stat_rx_bip_err_14                   (stat_rx_bip_err[14]),
+  .stat_rx_bip_err_15                   (stat_rx_bip_err[15]),
+  .stat_rx_bip_err_16                   (stat_rx_bip_err[16]),
+  .stat_rx_bip_err_17                   (stat_rx_bip_err[17]),
+  .stat_rx_bip_err_18                   (stat_rx_bip_err[18]),
+  .stat_rx_bip_err_19                   (stat_rx_bip_err[19]),
+  .stat_rx_framing_err_0                (stat_rx_framing_err[0 +: 2]),
+  .stat_rx_framing_err_1                (stat_rx_framing_err[2 +: 2]),
+  .stat_rx_framing_err_2                (stat_rx_framing_err[4 +: 2]),
+  .stat_rx_framing_err_3                (stat_rx_framing_err[6 +: 2]),
+  .stat_rx_framing_err_4                (stat_rx_framing_err[8 +: 2]),
+  .stat_rx_framing_err_5                (stat_rx_framing_err[10 +: 2]),
+  .stat_rx_framing_err_6                (stat_rx_framing_err[12 +: 2]),
+  .stat_rx_framing_err_7                (stat_rx_framing_err[14 +: 2]),
+  .stat_rx_framing_err_8                (stat_rx_framing_err[16 +: 2]),
+  .stat_rx_framing_err_9                (stat_rx_framing_err[18 +: 2]),
+  .stat_rx_framing_err_10               (stat_rx_framing_err[20 +: 2]),
+  .stat_rx_framing_err_11               (stat_rx_framing_err[22 +: 2]),
+  .stat_rx_framing_err_12               (stat_rx_framing_err[24 +: 2]),
+  .stat_rx_framing_err_13               (stat_rx_framing_err[26 +: 2]),
+  .stat_rx_framing_err_14               (stat_rx_framing_err[28 +: 2]),
+  .stat_rx_framing_err_15               (stat_rx_framing_err[30 +: 2]),
+  .stat_rx_framing_err_16               (stat_rx_framing_err[32 +: 2]),
+  .stat_rx_framing_err_17               (stat_rx_framing_err[34 +: 2]),
+  .stat_rx_framing_err_18               (stat_rx_framing_err[36 +: 2]),
+  .stat_rx_framing_err_19               (stat_rx_framing_err[38 +: 2]),
+  .stat_rx_framing_err_valid_0          (stat_rx_framing_err_valid[0]),
+  .stat_rx_framing_err_valid_1          (stat_rx_framing_err_valid[1]),
+  .stat_rx_framing_err_valid_2          (stat_rx_framing_err_valid[2]),
+  .stat_rx_framing_err_valid_3          (stat_rx_framing_err_valid[3]),
+  .stat_rx_framing_err_valid_4          (stat_rx_framing_err_valid[4]),
+  .stat_rx_framing_err_valid_5          (stat_rx_framing_err_valid[5]),
+  .stat_rx_framing_err_valid_6          (stat_rx_framing_err_valid[6]),
+  .stat_rx_framing_err_valid_7          (stat_rx_framing_err_valid[7]),
+  .stat_rx_framing_err_valid_8          (stat_rx_framing_err_valid[8]),
+  .stat_rx_framing_err_valid_9          (stat_rx_framing_err_valid[9]),
+  .stat_rx_framing_err_valid_10         (stat_rx_framing_err_valid[10]),
+  .stat_rx_framing_err_valid_11         (stat_rx_framing_err_valid[11]),
+  .stat_rx_framing_err_valid_12         (stat_rx_framing_err_valid[12]),
+  .stat_rx_framing_err_valid_13         (stat_rx_framing_err_valid[13]),
+  .stat_rx_framing_err_valid_14         (stat_rx_framing_err_valid[14]),
+  .stat_rx_framing_err_valid_15         (stat_rx_framing_err_valid[15]),
+  .stat_rx_framing_err_valid_16         (stat_rx_framing_err_valid[16]),
+  .stat_rx_framing_err_valid_17         (stat_rx_framing_err_valid[17]),
+  .stat_rx_framing_err_valid_18         (stat_rx_framing_err_valid[18]),
+  .stat_rx_framing_err_valid_19         (stat_rx_framing_err_valid[19]),
+  .stat_rx_pcsl_number_0                (stat_rx_pcsl_number[0 +: 5]),
+  .stat_rx_pcsl_number_1                (stat_rx_pcsl_number[5 +: 5]),
+  .stat_rx_pcsl_number_2                (stat_rx_pcsl_number[10 +: 5]),
+  .stat_rx_pcsl_number_3                (stat_rx_pcsl_number[15 +: 5]),
+  .stat_rx_pcsl_number_4                (stat_rx_pcsl_number[20 +: 5]),
+  .stat_rx_pcsl_number_5                (stat_rx_pcsl_number[25 +: 5]),
+  .stat_rx_pcsl_number_6                (stat_rx_pcsl_number[30 +: 5]),
+  .stat_rx_pcsl_number_7                (stat_rx_pcsl_number[35 +: 5]),
+  .stat_rx_pcsl_number_8                (stat_rx_pcsl_number[40 +: 5]),
+  .stat_rx_pcsl_number_9                (stat_rx_pcsl_number[45 +: 5]),
+  .stat_rx_pcsl_number_10               (stat_rx_pcsl_number[50 +: 5]),
+  .stat_rx_pcsl_number_11               (stat_rx_pcsl_number[55 +: 5]),
+  .stat_rx_pcsl_number_12               (stat_rx_pcsl_number[60 +: 5]),
+  .stat_rx_pcsl_number_13               (stat_rx_pcsl_number[65 +: 5]),
+  .stat_rx_pcsl_number_14               (stat_rx_pcsl_number[70 +: 5]),
+  .stat_rx_pcsl_number_15               (stat_rx_pcsl_number[75 +: 5]),
+  .stat_rx_pcsl_number_16               (stat_rx_pcsl_number[80 +: 5]),
+  .stat_rx_pcsl_number_17               (stat_rx_pcsl_number[85 +: 5]),
+  .stat_rx_pcsl_number_18               (stat_rx_pcsl_number[90 +: 5]),
+  .stat_rx_pcsl_number_19               (stat_rx_pcsl_number[95 +: 5]),
+  .stat_rx_rsfec_cw_inc                 (stat_rx_rsfec_cw_inc),
+  .stat_rx_rsfec_corrected_cw_inc       (stat_rx_rsfec_corrected_cw_inc),
+  .stat_rx_rsfec_uncorrected_cw_inc     (stat_rx_rsfec_uncorrected_cw_inc),
+  .stat_rx_rsfec_hi_ser                 (stat_rx_rsfec_hi_ser),
+  .stat_rx_rsfec_lane_alignment_status  (stat_rx_rsfec_lane_alignment_status),
+  .stat_rx_rsfec_err_count0_inc         (stat_rx_rsfec_err_count[0 +: 3]),
+  .stat_rx_rsfec_err_count1_inc         (stat_rx_rsfec_err_count[3 +: 3]),
+  .stat_rx_rsfec_err_count2_inc         (stat_rx_rsfec_err_count[6 +: 3]),
+  .stat_rx_rsfec_err_count3_inc         (stat_rx_rsfec_err_count[9 +: 3]),
+  .stat_rx_rsfec_am_lock0               (stat_rx_rsfec_am_lock[0]),
+  .stat_rx_rsfec_am_lock1               (stat_rx_rsfec_am_lock[1]),
+  .stat_rx_rsfec_am_lock2               (stat_rx_rsfec_am_lock[2]),
+  .stat_rx_rsfec_am_lock3               (stat_rx_rsfec_am_lock[3]),
+  .stat_tx_unicast                      (stat_tx_unicast),
+  .stat_tx_multicast                    (stat_tx_multicast),
+  .stat_tx_broadcast                    (stat_tx_broadcast),
+  .stat_tx_vlan                         (stat_tx_vlan),
+  .stat_tx_packet_small                 (stat_tx_packet_small),
+  .stat_tx_packet_large                 (stat_tx_packet_large),
   // Global and priority pause frames are recognised by their standard destination, type and opcode.
   .ctl_rx_check_etype_gcp               (1'b1),
   .ctl_rx_check_etype_gpp               (1'b0),
@@ -531,7 +699,7 @@ cmac_usplus_@@@instance@@@ cmac_usplus_@@@instance@@@_0 (
   .ctl_tx_send_lfi                      (ctl_tx_send_lfi),
   .ctl_tx_test_pattern                  (ctl_tx_test_pattern),
   .core_tx_reset                        (1'b0),
-  .stat_tx_pause_valid                  (),
+  .stat_tx_pause_valid                  (stat_tx_pause_valid),
   .stat_tx_pause                        (stat_tx_pause),
   .stat_tx_user_pause                   (stat_tx_user_pause),
   .ctl_tx_pause_enable                  (ctl_tx_pause_enable),
@@ -561,8 +729,8 @@ cmac_usplus_@@@instance@@@ cmac_usplus_@@@instance@@@_0 (
   .tx_axis_tlast                        (mac_tx_tlast),
   .tx_axis_tkeep                        (mac_tx_tkeep),
   .tx_axis_tuser                        (1'b0),
-  .tx_ovfout                            (),
-  .tx_unfout                            (),
+  .tx_ovfout                            (tx_ovfout),
+  .tx_unfout                            (tx_unfout),
   .tx_preamblein                        (56'b0),
   .usr_tx_reset                         (usr_tx_reset),
   .core_drp_reset                       (1'b0),
@@ -605,6 +773,17 @@ ethernet_flow_cmac_stub #(
   .stat_rx_pause                        (stat_rx_pause),
   .stat_rx_pause_req                    (stat_rx_pause_req),
   .stat_rx_user_pause                   (stat_rx_user_pause),
+  .stat_rx_pause_valid                  (stat_rx_pause_valid),
+  .stat_rx_pause_quanta                 (stat_rx_pause_quanta),
+  .stat_rx_unicast                      (stat_rx_unicast),
+  .stat_rx_multicast                    (stat_rx_multicast),
+  .stat_rx_broadcast                    (stat_rx_broadcast),
+  .stat_rx_vlan                         (stat_rx_vlan),
+  .stat_tx_unicast                      (stat_tx_unicast),
+  .stat_tx_multicast                    (stat_tx_multicast),
+  .stat_tx_broadcast                    (stat_tx_broadcast),
+  .stat_tx_vlan                         (stat_tx_vlan),
+  .stat_tx_pause_valid                  (stat_tx_pause_valid),
   .ctl_rx_enable                        (ctl_rx_enable),
   .stat_rx_remote_fault                 (stat_rx_remote_fault),
   .stat_rx_status                       (stat_rx_status),
@@ -636,16 +815,49 @@ ethernet_flow_cmac_stub #(
   .tx_axis_tkeep                        (mac_tx_tkeep),
   .usr_tx_reset                         (usr_tx_reset)
 );
+
+// The emulated link has no line coding, no RS-FEC and no bit errors.
+assign stat_tx_packet_small = 1'b0;
+assign stat_tx_packet_large = 1'b0;
+assign tx_ovfout = 1'b0;
+assign tx_unfout = 1'b0;
+assign stat_rx_packet_bad_fcs = 1'b0;
+assign stat_rx_truncated = 1'b0;
+assign stat_rx_bad_preamble = 1'b0;
+assign stat_rx_bad_sfd = 1'b0;
+assign stat_rx_inrangeerr = 1'b0;
+assign stat_rx_received_local_fault = 1'b0;
+assign stat_rx_internal_local_fault = 1'b0;
+assign stat_rx_synced_err = 20'b0;
+assign stat_rx_mf_err = 20'b0;
+assign stat_rx_mf_len_err = 20'b0;
+assign stat_rx_mf_repeat_err = 20'b0;
+assign stat_rx_bip_err = 20'b0;
+assign stat_rx_framing_err = 40'b0;
+assign stat_rx_framing_err_valid = 20'b0;
+assign stat_rx_pcsl_number = 100'b0;
+assign stat_rx_rsfec_cw_inc = 1'b0;
+assign stat_rx_rsfec_corrected_cw_inc = 1'b0;
+assign stat_rx_rsfec_uncorrected_cw_inc = 1'b0;
+assign stat_rx_rsfec_err_count = 12'b0;
+assign stat_rx_rsfec_hi_ser = 1'b0;
+assign stat_rx_rsfec_lane_alignment_status = 1'b0;
+assign stat_rx_rsfec_am_lock = 4'b0;
 `endif
 
 // link status in the kernel clock domain
-wire [11:0]     status_r;
-wire [11:0]     status_r_sync;
+wire [16:0]     status_r;
+wire [16:0]     status_r_sync;
 wire [4:0]      status_t;
 wire [4:0]      status_t_sync;
 wire [3:0]      gt_powergood_sync;
 
 assign status_r = {
+    stat_rx_rsfec_hi_ser,
+    &stat_rx_rsfec_am_lock,
+    stat_rx_rsfec_lane_alignment_status,
+    stat_rx_internal_local_fault,
+    stat_rx_received_local_fault,
     !usr_rx_reset,
     |stat_rx_pause_req,
     ctl_rx_enable,
@@ -668,7 +880,7 @@ assign status_t = {
     stat_tx_local_fault
 };
 
-xpm_cdc_array_single #(.WIDTH(12)) status_sync_0 (
+xpm_cdc_array_single #(.WIDTH(17)) status_sync_0 (
     .src_in     (status_r),
     .src_clk    (rx_clk),
     .dest_clk   (ap_clk),
@@ -690,7 +902,12 @@ xpm_cdc_array_single #(.WIDTH(4)) status_sync_2 (
 );
 
 assign link_status = {
-    14'b0,
+    9'b0,
+    status_r_sync[16],      // bit 22 RS-FEC high symbol error rate
+    status_r_sync[15],      // bit 21 RS-FEC alignment marker lock on all lanes
+    status_r_sync[14],      // bit 20 RS-FEC lanes aligned
+    status_r_sync[13],      // bit 19 internal local fault
+    status_r_sync[12],      // bit 18 received local fault
     status_r_sync[10],      // bit 17 received pause request
     status_t_sync[3],       // bit 16 pause requested
     status_t_sync[2],       // bit 15 transmitter paused
@@ -735,105 +952,137 @@ assign fifo_status = {
     fifo_tx_prog_empty
 };
 
-// counters
-wire [31:0]     tx_frames;
-wire [31:0]     rx_frames;
-wire [23*32-1:0] counters_rx_r;
-wire [23*32-1:0] counters_rx;
-wire [12*32-1:0] counters_tx_t;
-wire [12*32-1:0] counters_tx;
-wire [3*32-1:0]  counters_pause_t;
-wire [3*32-1:0]  counters_pause;
-wire [40*32-1:0] counters;
+// counters, the monitor defines the word order of every bus
+localparam integer COUNTER_WORDS_K = 7;
+localparam integer COUNTER_WORDS_TX = 40;
+localparam integer COUNTER_WORDS_RX = 135;
+localparam integer COUNTER_WORDS = COUNTER_WORDS_K + COUNTER_WORDS_TX + COUNTER_WORDS_RX;
+
+wire [COUNTER_WORDS_K*32-1:0]  counters_k;
+wire [COUNTER_WORDS_TX*32-1:0] counters_tx_t;
+wire [COUNTER_WORDS_TX*32-1:0] counters_tx;
+wire [COUNTER_WORDS_RX*32-1:0] counters_rx_r;
+wire [COUNTER_WORDS_RX*32-1:0] counters_rx;
+wire [COUNTER_WORDS*32-1:0]    counters;
 
 ethernet_flow_monitor ethernet_flow_monitor_0 (
-    .clk                        (ap_clk),
-    .rst                        (!ap_rst_n_core),
-    .counter_reset              (counter_reset),
-    .tx_tvalid                  (tx_axis_tvalid),
-    .tx_tready                  (tx_axis_tready),
-    .tx_tlast                   (tx_axis_tlast),
-    .rx_tvalid                  (rx_axis_tvalid),
-    .rx_tready                  (rx_axis_tready),
-    .rx_tlast                   (rx_axis_tlast),
-    .tx_frames                  (tx_frames),
-    .rx_frames                  (rx_frames),
-    .rx_clk                     (rx_clk),
-    .rx_rst                     (rx_rst),
-    .counter_reset_r            (counter_reset_r),
-    .rx_dropped                 (rx_dropped),
-    .rx_filtered                (rx_filtered),
-    .rx_written                 (rx_written),
-    .fifo_rx_prog_full          (fifo_rx_prog_full_r),
-    .stat_rx_total_packets      (stat_rx_total_packets),
-    .stat_rx_total_good_packets (stat_rx_total_good_packets),
-    .stat_rx_total_bytes        (stat_rx_total_bytes),
-    .stat_rx_total_good_bytes   (stat_rx_total_good_bytes),
-    .stat_rx_bad_fcs            (stat_rx_bad_fcs),
-    .stat_rx_stomped_fcs        (stat_rx_stomped_fcs),
-    .stat_rx_undersize          (stat_rx_undersize),
-    .stat_rx_fragment           (stat_rx_fragment),
-    .stat_rx_oversize           (stat_rx_oversize),
-    .stat_rx_toolong            (stat_rx_toolong),
-    .stat_rx_jabber             (stat_rx_jabber),
-    .stat_rx_packet_small       (stat_rx_packet_small),
-    .stat_rx_packet_large       (stat_rx_packet_large),
-    .stat_rx_pause              (stat_rx_pause),
-    .stat_rx_user_pause         (stat_rx_user_pause),
-    .stat_rx_bad_code           (stat_rx_bad_code),
-    .counters_rx                (counters_rx_r),
-    .tx_clk                     (tx_clk),
-    .tx_rst                     (tx_rst),
-    .counter_reset_t            (counter_reset_t),
-    .stat_tx_total_packets      (stat_tx_total_packets),
-    .stat_tx_total_good_packets (stat_tx_total_good_packets),
-    .stat_tx_total_bytes        (stat_tx_total_bytes),
-    .stat_tx_total_good_bytes   (stat_tx_total_good_bytes),
-    .stat_tx_bad_fcs            (stat_tx_bad_fcs),
-    .stat_tx_pause              (stat_tx_pause),
-    .stat_tx_user_pause         (stat_tx_user_pause),
-    .stat_tx_frame_error        (stat_tx_frame_error),
-    .counters_tx                (counters_tx_t)
+    .clk                            (ap_clk),
+    .rst                            (!ap_rst_n_core),
+    .counter_reset                  (counter_reset),
+    .tx_tvalid                      (tx_axis_tvalid),
+    .tx_tready                      (tx_axis_tready),
+    .tx_tlast                       (tx_axis_tlast),
+    .rx_tvalid                      (rx_axis_tvalid),
+    .rx_tready                      (rx_axis_tready),
+    .rx_tlast                       (rx_axis_tlast),
+    .tx_fifo_count                  (tx_fifo_count),
+    .counters_k                     (counters_k),
+    .tx_clk                         (tx_clk),
+    .tx_rst                         (tx_rst),
+    .counter_reset_t                (counter_reset_t),
+    .mac_tx_tvalid                  (mac_tx_tvalid),
+    .mac_tx_tready                  (mac_tx_tready),
+    .mac_tx_tlast                   (mac_tx_tlast),
+    .tx_ovfout                      (tx_ovfout),
+    .tx_unfout                      (tx_unfout),
+    .stat_tx_total_packets          (stat_tx_total_packets),
+    .stat_tx_total_good_packets     (stat_tx_total_good_packets),
+    .stat_tx_total_bytes            (stat_tx_total_bytes),
+    .stat_tx_total_good_bytes       (stat_tx_total_good_bytes),
+    .stat_tx_unicast                (stat_tx_unicast),
+    .stat_tx_multicast              (stat_tx_multicast),
+    .stat_tx_broadcast              (stat_tx_broadcast),
+    .stat_tx_vlan                   (stat_tx_vlan),
+    .stat_tx_pause                  (stat_tx_pause),
+    .stat_tx_user_pause             (stat_tx_user_pause),
+    .stat_tx_pause_valid            (stat_tx_pause_valid),
+    .stat_tx_bad_fcs                (stat_tx_bad_fcs),
+    .stat_tx_frame_error            (stat_tx_frame_error),
+    .stat_tx_packet_small           (stat_tx_packet_small),
+    .stat_tx_packet_large           (stat_tx_packet_large),
+    .stat_tx_local_fault            (stat_tx_local_fault),
+    .tx_paused_count                (tx_paused_count_t),
+    .tx_paused_cycles               (tx_paused_cycles_t),
+    .pause_request_count            (pause_request_count_t),
+    .counters_tx                    (counters_tx_t),
+    .rx_clk                         (rx_clk),
+    .rx_rst                         (rx_rst),
+    .counter_reset_r                (counter_reset_r),
+    .rx_dropped                     (rx_dropped),
+    .rx_cut                         (rx_cut),
+    .rx_filtered                    (rx_filtered),
+    .rx_written                     (rx_written),
+    .fifo_rx_prog_full              (fifo_rx_prog_full_r),
+    .rx_fifo_count                  (rx_fifo_count),
+    .stat_rx_total_packets          (stat_rx_total_packets),
+    .stat_rx_total_good_packets     (stat_rx_total_good_packets),
+    .stat_rx_total_bytes            (stat_rx_total_bytes),
+    .stat_rx_total_good_bytes       (stat_rx_total_good_bytes),
+    .stat_rx_unicast                (stat_rx_unicast),
+    .stat_rx_multicast              (stat_rx_multicast),
+    .stat_rx_broadcast              (stat_rx_broadcast),
+    .stat_rx_vlan                   (stat_rx_vlan),
+    .stat_rx_bad_fcs                (stat_rx_bad_fcs),
+    .stat_rx_stomped_fcs            (stat_rx_stomped_fcs),
+    .stat_rx_packet_bad_fcs         (stat_rx_packet_bad_fcs),
+    .stat_rx_undersize              (stat_rx_undersize),
+    .stat_rx_fragment               (stat_rx_fragment),
+    .stat_rx_oversize               (stat_rx_oversize),
+    .stat_rx_toolong                (stat_rx_toolong),
+    .stat_rx_jabber                 (stat_rx_jabber),
+    .stat_rx_packet_small           (stat_rx_packet_small),
+    .stat_rx_packet_large           (stat_rx_packet_large),
+    .stat_rx_truncated              (stat_rx_truncated),
+    .stat_rx_bad_code               (stat_rx_bad_code),
+    .stat_rx_bad_preamble           (stat_rx_bad_preamble),
+    .stat_rx_bad_sfd                (stat_rx_bad_sfd),
+    .stat_rx_inrangeerr             (stat_rx_inrangeerr),
+    .stat_rx_pause                  (stat_rx_pause),
+    .stat_rx_user_pause             (stat_rx_user_pause),
+    .stat_rx_pause_valid            (stat_rx_pause_valid),
+    .stat_rx_pause_quanta           (stat_rx_pause_quanta),
+    .stat_rx_aligned                (stat_rx_aligned),
+    .stat_rx_status                 (stat_rx_status),
+    .stat_rx_block_lock             (stat_rx_block_lock),
+    .stat_rx_synced_err             (stat_rx_synced_err),
+    .stat_rx_aligned_err            (stat_rx_aligned_err),
+    .stat_rx_misaligned             (stat_rx_misaligned),
+    .stat_rx_hi_ber                 (stat_rx_hi_ber),
+    .stat_rx_local_fault            (stat_rx_local_fault),
+    .stat_rx_remote_fault           (stat_rx_remote_fault),
+    .stat_rx_received_local_fault   (stat_rx_received_local_fault),
+    .stat_rx_internal_local_fault   (stat_rx_internal_local_fault),
+    .stat_rx_mf_err                 (stat_rx_mf_err),
+    .stat_rx_mf_len_err             (stat_rx_mf_len_err),
+    .stat_rx_mf_repeat_err          (stat_rx_mf_repeat_err),
+    .stat_rx_bip_err                (stat_rx_bip_err),
+    .stat_rx_framing_err            (stat_rx_framing_err),
+    .stat_rx_framing_err_valid      (stat_rx_framing_err_valid),
+    .stat_rx_pcsl_number            (stat_rx_pcsl_number),
+    .stat_rx_rsfec_cw_inc           (stat_rx_rsfec_cw_inc),
+    .stat_rx_rsfec_corrected_cw_inc (stat_rx_rsfec_corrected_cw_inc),
+    .stat_rx_rsfec_uncorrected_cw_inc (stat_rx_rsfec_uncorrected_cw_inc),
+    .stat_rx_rsfec_err_count        (stat_rx_rsfec_err_count),
+    .stat_rx_rsfec_hi_ser           (stat_rx_rsfec_hi_ser),
+    .counters_rx                    (counters_rx_r)
 );
 
-assign counters_pause_t = {pause_request_count_t, tx_paused_cycles_t, tx_paused_count_t};
-
-ethernet_flow_sync_bus #(.WIDTH(23*32)) counters_rx_sync (
-    .src_clk    (rx_clk),
-    .src_in     (counters_rx_r),
-    .dest_clk   (ap_clk),
-    .dest_out   (counters_rx)
-);
-
-ethernet_flow_sync_bus #(.WIDTH(12*32)) counters_tx_sync (
+ethernet_flow_sync_bus #(.WIDTH(COUNTER_WORDS_TX*32)) counters_tx_sync (
     .src_clk    (tx_clk),
     .src_in     (counters_tx_t),
     .dest_clk   (ap_clk),
     .dest_out   (counters_tx)
 );
 
-ethernet_flow_sync_bus #(.WIDTH(3*32)) counters_pause_sync (
-    .src_clk    (tx_clk),
-    .src_in     (counters_pause_t),
+ethernet_flow_sync_bus #(.WIDTH(COUNTER_WORDS_RX*32)) counters_rx_sync (
+    .src_clk    (rx_clk),
+    .src_in     (counters_rx_r),
     .dest_clk   (ap_clk),
-    .dest_out   (counters_pause)
+    .dest_out   (counters_rx)
 );
 
-// Word order of the counter registers from the lowest word:
-//   0 tx frames, 1 rx frames, 2 rx dropped frames, 3 tx paused count, 4 tx paused cycles,
-//   5 pause request count, 6 pause in flight maximum, 7 rx pause frames, 8 tx pause frames,
-//   9 to 27 receive statistics, 28 to 38 transmit statistics, 39 rx filtered frames
-assign counters = {
-    counters_rx[23*32-1:22*32],
-    counters_tx[12*32-1:32],
-    counters_rx[22*32-1:3*32],
-    counters_tx[31:0],
-    counters_rx[3*32-1:32],
-    counters_pause,
-    counters_rx[31:0],
-    rx_frames,
-    tx_frames
-};
+// The counter words start with the kernel clock bus, then the transmit and the receive bus.
+assign counters = {counters_rx, counters_tx, counters_k};
 
 ethernet_flow_configuration ethernet_flow_configuration_0 (
     .configuration      (configuration),
@@ -841,7 +1090,7 @@ ethernet_flow_configuration ethernet_flow_configuration_0 (
 );
 
 ethernet_flow_control_s_axi #(
-    .COUNTER_WORDS      (40),
+    .COUNTER_WORDS      (COUNTER_WORDS),
     .FILTER_GROUPS      (FILTER_GROUPS)
 ) axi_control_slave (
   .ACLK                 (ap_clk),

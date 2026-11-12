@@ -104,6 +104,53 @@ inline std::string pause_text(int32_t pause) {
   return pause == ethernet_flow::PAUSE_GLOBAL ? "global" : std::to_string(pause);
 }
 
+// Columns of the counters that the first columns leave out, the per class and per lane counters get one column each.
+inline void print_counter_header(std::ostream &out) {
+  using namespace ethernet_flow;
+  out << "cmac_tx_frames,cmac_rx_frames,cmac_tx_stall_cycles,cmac_tx_fifo_max,cmac_tx_mac_frames,cmac_tx_unicast,"
+         "cmac_tx_multicast,cmac_tx_broadcast,cmac_tx_vlan,cmac_tx_small,cmac_tx_large,cmac_tx_underflow,"
+         "cmac_tx_overflow,cmac_tx_local_fault_events,cmac_rx_unicast,cmac_rx_multicast,cmac_rx_broadcast,cmac_rx_vlan,"
+         "cmac_rx_packet_bad_fcs,cmac_rx_truncated,cmac_rx_bad_preamble,cmac_rx_bad_sfd,cmac_rx_inrange_err,"
+         "cmac_rx_cut,cmac_rx_fifo_max,cmac_rx_aligned_lost,cmac_rx_status_lost,cmac_rx_block_lock_lost,"
+         "cmac_rx_synced_err_events,cmac_rx_aligned_err_events,cmac_rx_misaligned_events,cmac_rx_hi_ber_events,"
+         "cmac_rx_local_fault_events,cmac_rx_remote_fault_events,cmac_rx_received_local_fault_events,"
+         "cmac_rx_internal_local_fault_events,cmac_rx_mf_err_events,cmac_rx_mf_len_err_events,"
+         "cmac_rx_mf_repeat_err_events,cmac_rsfec_hi_ser_events,cmac_rsfec_codewords,cmac_rsfec_corrected,"
+         "cmac_rsfec_uncorrected";
+  for (uint32_t i = 0; i < RSFEC_LANES; i++) out << ",cmac_rsfec_symbol_errors_" << i;
+  for (uint32_t i = 0; i < PCS_LANES; i++) out << ",cmac_rx_bip_errors_" << i;
+  for (uint32_t i = 0; i < PCS_LANES; i++) out << ",cmac_rx_framing_errors_" << i;
+  for (uint32_t i = 0; i < PCS_LANES; i++) out << ",cmac_rx_pcs_lane_" << i;
+  for (uint32_t i = 0; i < PAUSE_CLASSES; i++) out << ",cmac_tx_pause_class_" << i;
+  for (uint32_t i = 0; i < PAUSE_CLASSES; i++) out << ",cmac_rx_pause_xoff_" << i;
+  for (uint32_t i = 0; i < PAUSE_CLASSES; i++) out << ",cmac_rx_pause_xon_" << i;
+  for (uint32_t i = 0; i < PAUSE_CLASSES; i++) out << ",cmac_rx_pause_quanta_" << i;
+}
+
+inline void print_counter_values(std::ostream &out, const ethernet_flow::Counters &c) {
+  using namespace ethernet_flow;
+  out << c.tx_frames << ',' << c.rx_frames << ',' << c.tx_stall_cycles << ',' << c.tx_fifo_max << ','
+      << c.tx_mac_frames << ',' << c.tx_unicast << ',' << c.tx_multicast << ',' << c.tx_broadcast << ',' << c.tx_vlan
+      << ',' << c.tx_small << ',' << c.tx_large << ',' << c.tx_underflow << ',' << c.tx_overflow << ','
+      << c.tx_local_fault_events << ',' << c.rx_unicast << ',' << c.rx_multicast << ',' << c.rx_broadcast << ','
+      << c.rx_vlan << ',' << c.rx_packet_bad_fcs << ',' << c.rx_truncated << ',' << c.rx_bad_preamble << ','
+      << c.rx_bad_sfd << ',' << c.rx_inrange_err << ',' << c.rx_cut_frames << ',' << c.rx_fifo_max << ','
+      << c.rx_aligned_lost << ',' << c.rx_status_lost << ',' << c.rx_block_lock_lost << ',' << c.rx_synced_err_events
+      << ',' << c.rx_aligned_err_events << ',' << c.rx_misaligned_events << ',' << c.rx_hi_ber_events << ','
+      << c.rx_local_fault_events << ',' << c.rx_remote_fault_events << ',' << c.rx_received_local_fault_events << ','
+      << c.rx_internal_local_fault_events << ',' << c.rx_mf_err_events << ',' << c.rx_mf_len_err_events << ','
+      << c.rx_mf_repeat_err_events << ',' << c.rsfec_hi_ser_events << ',' << c.rsfec_codewords << ','
+      << c.rsfec_corrected << ',' << c.rsfec_uncorrected;
+  for (uint32_t i = 0; i < RSFEC_LANES; i++) out << ',' << c.rsfec_symbol_errors[i];
+  for (uint32_t i = 0; i < PCS_LANES; i++) out << ',' << c.rx_bip_errors[i];
+  for (uint32_t i = 0; i < PCS_LANES; i++) out << ',' << c.rx_framing_errors[i];
+  for (uint32_t i = 0; i < PCS_LANES; i++) out << ',' << unsigned(c.rx_pcs_lane[i]);
+  for (uint32_t i = 0; i < PAUSE_CLASSES; i++) out << ',' << c.tx_pause_class[i];
+  for (uint32_t i = 0; i < PAUSE_CLASSES; i++) out << ',' << c.rx_pause_xoff[i];
+  for (uint32_t i = 0; i < PAUSE_CLASSES; i++) out << ',' << c.rx_pause_xon[i];
+  for (uint32_t i = 0; i < PAUSE_CLASSES; i++) out << ',' << c.rx_pause_quanta[i];
+}
+
 inline void print_csv_header(std::ostream &out) {
   out << "label,mode,ranks,rank,role,size,packets,iterations,expected_frames,"
          "sent_frames,sent_beats,send_stall_cycles,send_active_cycles,send_total_cycles,send_timeout,"
@@ -118,7 +165,9 @@ inline void print_csv_header(std::ostream &out) {
          "cmac_pause_requests,cmac_pause_inflight_max,"
          "link_rx_status,link_rx_aligned,link_rx_misaligned,link_rx_aligned_err,link_rx_hi_ber,"
          "link_rx_remote_fault,link_rx_local_fault,link_rx_got_signal_os,link_tx_local_fault,"
-         "pause,rx_interval,cmac_rx_filtered,non_member,port\n";
+         "pause,rx_interval,cmac_rx_filtered,non_member,port,";
+  print_counter_header(out);
+  out << '\n';
 }
 
 inline void print_csv_row(std::ostream &out, const std::string &label, const std::string &mode, int ranks,
@@ -147,7 +196,9 @@ inline void print_csv_row(std::ostream &out, const std::string &label, const std
       << r.link.rx_aligned << ',' << r.link.rx_misaligned << ',' << r.link.rx_aligned_err << ',' << r.link.rx_hi_ber
       << ',' << r.link.rx_remote_fault << ',' << r.link.rx_local_fault << ',' << r.link.rx_got_signal_os << ','
       << r.link.tx_local_fault << ',' << pause_text(r.pause) << ',' << r.read_interval << ',' << r.mac.rx_filtered_frames
-      << ',' << r.non_member << ',' << r.port << '\n';
+      << ',' << r.non_member << ',' << r.port << ',';
+  print_counter_values(out, r.mac);
+  out << '\n';
 }
 
 inline void print_summary(std::ostream &out, const std::string &label, const RankRecord &r) {
@@ -162,7 +213,9 @@ inline void print_summary(std::ostream &out, const std::string &label, const Ran
       << std::setprecision(3) << " device=" << r.device_gbps() << " Gbit/s host=" << r.host_gbps()
       << " Gbit/s mac_tx=" << r.mac.tx_good_packets << " mac_rx=" << r.mac.rx_good_packets
       << " frames_with_errors=" << r.mac.frames_with_errors() << " bad_fcs=" << r.mac.rx_bad_fcs
-      << " dropped=" << r.mac.rx_dropped_frames
+      << " bip=" << r.mac.bip_errors() << " link_events=" << r.mac.link_events()
+      << " tx_underflow=" << r.mac.tx_underflow << " dropped=" << r.mac.rx_dropped_frames
+      << " cut=" << r.mac.rx_cut_frames
       << " filtered=" << r.mac.rx_filtered_frames << " pause_rx="
       << r.pause_received() << " pause_tx=" << r.pause_sent()
       << (r.send_timeout || r.recv_timeout ? " TIMEOUT" : "") << (r.ok() ? " ok" : " FAILED") << std::endl;
@@ -177,12 +230,15 @@ struct LinkRecord {
 
 inline void print_link_csv(std::ostream &out, const LinkRecord *records, int count) {
   out << "rank,rs_fec,rx_status,rx_aligned,rx_misaligned,rx_aligned_err,rx_hi_ber,rx_remote_fault,"
-         "rx_local_fault,rx_got_signal_os,tx_local_fault,port\n";
+         "rx_local_fault,rx_got_signal_os,tx_local_fault,port,rx_received_local_fault,rx_internal_local_fault,"
+         "rsfec_aligned,rsfec_am_lock,rsfec_hi_ser\n";
   for (int i = 0; i < count; i++) {
     const LinkRecord &r = records[i];
     out << r.rank << ',' << r.rs_fec << ',' << r.link.rx_status << ',' << r.link.rx_aligned << ','
         << r.link.rx_misaligned << ',' << r.link.rx_aligned_err << ',' << r.link.rx_hi_ber << ','
         << r.link.rx_remote_fault << ',' << r.link.rx_local_fault << ',' << r.link.rx_got_signal_os << ','
-        << r.link.tx_local_fault << ',' << r.port << '\n';
+        << r.link.tx_local_fault << ',' << r.port << ',' << r.link.rx_received_local_fault << ','
+        << r.link.rx_internal_local_fault << ',' << r.link.rsfec_aligned << ',' << r.link.rsfec_am_lock << ','
+        << r.link.rsfec_hi_ser << '\n';
   }
 }

@@ -23,6 +23,8 @@ case "$TEST" in
   unicast|sizes|depth) mode=unicast ;;
   direct) mode=unicast; links=direct ;;
   bidir) mode=bidir ;;
+  # A pause of 64 kernel cycles after every 16 frames lets the TX FIFO run empty.
+  gaps) mode=bidir; host_args+=(--gap-frames 16 --gap-cycles 64) ;;
   soak)
     mode=bidir; timeout_ms=1800000; wall=55m
     # Without RS-FEC a link damages a few frames in a billion, the soak passes them when the MAC flagged them.

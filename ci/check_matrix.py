@@ -6,7 +6,7 @@ from pathlib import Path
 DIRECT_TESTS = {'check_direct', 'direct', 'pause', 'pfc', 'nopause'}
 PAIR_TESTS = {'check_pair', 'pair'}
 TESTS = DIRECT_TESTS | PAIR_TESTS | {'check_link', 'unicast', 'bidir', 'incast', 'multicast', 'groups', 'sizes',
-                                     'depth', 'soak', 'pfc_switch', 'pfc_incast', 'dual'}
+                                     'depth', 'soak', 'pfc_switch', 'pfc_incast', 'dual', 'gaps'}
 PAUSE_VALUES = {'off', 'global'} | {str(priority) for priority in range(8)}
 MODES = {'unicast', 'bidir', 'multicast', 'incast'}
 TARGETS = {'sw_emu', 'hw_emu'}

@@ -18,9 +18,10 @@ It keeps one expected sequence number per source, so losses, reorderings and the
 It also counts header, payload and length errors, bytes and beats, cycles from the first to the last beat and total cycles, and copies the first beats into a capture buffer.
 It ends when the expected frame count arrived or when the stream stayed idle for the configured time, so a lost frame never hangs a run.
 The sender counts frames, beats, stalled cycles while the kernel withholds ready and its active cycles.
+`--gap-frames N` lets the senders of the measured cases pause for `--gap-cycles` kernel cycles after every N frames, so the TX FIFO runs empty and the next frame starts into an empty FIFO.
 Both kernels write their counters to a small status buffer that the host reads after each case.
 
-The host samples the MAC statistics of the kernel around every case, good and bad packets and bytes, FCS errors, undersize, oversize, fragment and jabber counts, pause frames in both directions, frames dropped at the receive FIFO and the pause requests the kernel raised, plus the link state bits.
+The host samples all counters of the kernel around every case, among them good and bad packets and bytes, FCS, code and length errors, transmit underflows, BIP-8 errors per PCS lane, link events, pause frames per class, frames dropped and cut at the receive FIFO and the pause requests the kernel raised, plus the link state bits.
 Rank zero gathers all records and writes one CSV row per rank and case, the throughput columns come from the receiver cycle counters and the kernel clock recorded in the xclbin.
 
 ## Traffic Patterns
@@ -110,7 +111,7 @@ sbatch -A <account> -N 1 -n 3 --ntasks-per-node=3 \
 Every case resets the cards, lets topomux connect their QSFP0 ports, or both ports for the two port cases, to the Ethernet switch through the optical switch, `direct` pairs the cards and `pair` connects the two ports of each card instead, and runs the host under `mpirun`.
 A failed link check skips the traffic cases of its topology.
 Results land in `work/<job>-hw/<test>/results.csv` and `link.csv`, `host.log` holds one summary line per rank and case.
-A row fails when the MAC of its port flagged damaged frames, `--tolerate-link-errors` passes such a port when it missed at most that many frames and nothing else failed.
+A row fails when its port received damaged frames, `--tolerate-link-errors` passes such a port when it missed at most that many frames and nothing else failed.
 `--strict` makes the host exit with status 2 when any rank saw loss, errors, reordering or a timeout, the job exits with the status of the first failing case.
 `--check-link` writes the link CSV and exits.
 
@@ -132,12 +133,13 @@ A row fails when the MAC of its port flagged damaged frames, `--tolerate-link-er
 | `pair` | 1 | Both directions between the two ports of one card, strict. |
 | `dual` | 2, 3 | Both ports of every card on the switch at the same time. |
 | `soak` | 2 | A thousand bursts of a million frames in both directions, which tolerates link errors without RS-FEC. |
+| `gaps` | 2 | Both ports in both directions with a pause after every 16 frames, so frames of every size start into an empty TX FIFO. |
 | `pause` | 2 | A receiver reading one beat in four cycles over a point to point link with global pause, which must stay lossless and pause the sender, strict. |
 | `pfc` | 2 | The same with priority flow control on `PFC_PRIORITY`, strict. |
 | `nopause` | 2 | The same receiver without flow control, which must lose frames to show that the link congests. |
 | `pfc_switch` | 2 | The slow receiver behind the switch with priority flow control, the receiver must send pause frames. |
 | `pfc_incast` | 3, 9 | Senders into one port behind the switch with priority flow control, the switch must pause the senders. |
 
-The matrix in `ci/matrix/hw-run.txt` defines 16 jobs with `FIXED_LINKS=1`, so CI runs only the switch cases with up to three ranks on n2fpga01, `ci/check_matrix.py` validates it.
+The matrix in `ci/matrix/hw-run.txt` defines 17 jobs with `FIXED_LINKS=1`, so CI runs only the switch cases with up to three ranks on n2fpga01, `ci/check_matrix.py` validates it.
 The direct, pair and multi node cases stay in the matrix as comments for nodes behind the optical switch.
 The CI pipeline and the evaluation book are described in the [library README](../README.md).

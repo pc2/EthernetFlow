@@ -58,8 +58,14 @@ module ethernet_flow_io (
     output wire         fifo_rx_prog_empty,
     output wire         fifo_rx_almost_empty,
 
+    // Fill of the TX FIFO in the kernel clock and of the RX FIFO in the MAC receive clock, in beats.
+    output wire [31:0]  tx_fifo_count,
+    output wire [31:0]  rx_fifo_count,
+
     output wire         rx_written,
+    // A frame ends as dropped when none of its beats entered the FIFO and as cut when the closing beat ended it.
     output reg          rx_dropped,
+    output reg          rx_cut,
     output reg          rx_filtered
 );
 
@@ -68,6 +74,10 @@ localparam integer TX_DEPTH = `ETHERNET_FLOW_TX_FIFO_DEPTH;
 // A frame of 9600 bytes takes 150 beats, the margin covers the count latency.
 localparam integer MAX_FRAME_BEATS = 152;
 localparam integer RX_COUNT_WIDTH = $clog2(RX_DEPTH) + 1;
+localparam integer TX_COUNT_WIDTH = $clog2(TX_DEPTH) + 1;
+
+wire [TX_COUNT_WIDTH-1:0] tx_count;
+assign tx_fifo_count = {{(32 - TX_COUNT_WIDTH){1'b0}}, tx_count};
 
 xpm_fifo_axis #(
     .CDC_SYNC_STAGES    (3),
@@ -80,7 +90,8 @@ xpm_fifo_axis #(
     .RELATED_CLOCKS     (0),
     .TDATA_WIDTH        (512),
     .TUSER_WIDTH        (1),
-    .USE_ADV_FEATURES   ("1A0A")
+    .USE_ADV_FEATURES   ("1A0E"),
+    .WR_DATA_COUNT_WIDTH (TX_COUNT_WIDTH)
 ) tx_fifo (
     .s_aresetn          (ap_rst_n),
     .s_aclk             (ap_clk),
@@ -104,7 +115,7 @@ xpm_fifo_axis #(
     .m_axis_tdest       (),
     .m_axis_tuser       (),
     .prog_full_axis     (fifo_tx_prog_full),
-    .wr_data_count_axis (),
+    .wr_data_count_axis (tx_count),
     .almost_full_axis   (fifo_tx_almost_full),
     .prog_empty_axis    (fifo_tx_prog_empty_t),
     .rd_data_count_axis (),
@@ -165,6 +176,10 @@ wire [63:0]  rx_fifo_tkeep = terminate ? 64'd1 : guard_tkeep;
 wire [511:0] rx_fifo_tdata = terminate ? 512'd0 : guard_tdata;
 
 assign rx_written = write && rx_fifo_tready;
+assign rx_fifo_count = {{(32 - RX_COUNT_WIDTH){1'b0}}, rx_count};
+
+// A lost frame got the closing beat when an earlier beat of it entered the FIFO.
+wire frame_cut = !first && written_any;
 
 always @(posedge rx_clk) begin
     if (!rx_rst_n) begin
@@ -174,9 +189,11 @@ always @(posedge rx_clk) begin
         written_any <= 1'b0;
         terminate <= 1'b0;
         rx_dropped <= 1'b0;
+        rx_cut <= 1'b0;
         rx_filtered <= 1'b0;
     end else begin
         rx_dropped <= 1'b0;
+        rx_cut <= 1'b0;
         rx_filtered <= 1'b0;
         if (terminate && rx_fifo_tready) begin
             terminate <= 1'b0;
@@ -191,6 +208,8 @@ always @(posedge rx_clk) begin
             end
             if (guard_tlast && frame_filtered) begin
                 rx_filtered <= 1'b1;
+            end else if (guard_tlast && frame_lost && frame_cut) begin
+                rx_cut <= 1'b1;
             end else if (guard_tlast && frame_lost) begin
                 rx_dropped <= 1'b1;
             end

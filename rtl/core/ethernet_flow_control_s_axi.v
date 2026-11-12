@@ -15,15 +15,16 @@
 //                               bits 6:4 priority, bit 7 priority flow control on that priority instead of global pause
 //   0x028 pause timing      RW  bits 15:0 pause quanta, bits 31:16 refresh quanta
 //   0x02c fifo status       RO  FIFO threshold flags
-//   0x030 counters          RO  COUNTER_WORDS consecutive words, the monitor defines their order
 //   0x100 filter            RW  bit 0 drop frames for addresses not accepted, bit 1 accept broadcast, bit 2 accept every group
 //   0x104 own address low   RW  last four bytes of the own unicast address, an address of zero is unset
 //   0x108 own address high  RW  bits 15:0 first two bytes of the own unicast address
 //   0x110 group table       RW  two words per entry, the low word like the own address, the high word bits 15:0
 //                               the first two bytes and bit 31 valid
-// A write takes effect once its address and its data arrived in either order, a read answers one cycle after its address.
+//   0x400 counters          RO  COUNTER_WORDS consecutive words, the monitor defines their order
+// A write takes effect once its address and its data arrived in either order.
+// A read answers two cycles after its address, the second cycle selects the word from the registered address.
 module ethernet_flow_control_s_axi #(
-    parameter integer COUNTER_WORDS = 40,
+    parameter integer COUNTER_WORDS = 182,
     parameter integer FILTER_GROUPS = `ETHERNET_FLOW_RX_FILTER_GROUPS
 )(
     input wire          ACLK,
@@ -72,11 +73,11 @@ localparam [9:0]
     WORD_CONTROL         = 10'h009,
     WORD_PAUSE_TIMING    = 10'h00a,
     WORD_FIFO_STATUS     = 10'h00b,
-    WORD_COUNTERS        = 10'h00c,
     WORD_FILTER          = 10'h040,
     WORD_OWN_LOW         = 10'h041,
     WORD_OWN_HIGH        = 10'h042,
-    WORD_GROUPS          = 10'h044;
+    WORD_GROUPS          = 10'h044,
+    WORD_COUNTERS        = 10'h100;
 
 // Both pause directions are active at reset, with the pause class of the build.
 localparam [7:0]  CONTROL_DEFAULT      = {`ETHERNET_FLOW_PAUSE_CLASS, 2'b11, 1'b0, `ETHERNET_FLOW_RS_FEC};
@@ -172,24 +173,30 @@ always @(posedge ACLK) begin
     end
 end
 
-// Read channel, the data is captured with the address and holds until the master takes it.
+// Read channel, the address is registered with the handshake and the data holds until the master takes it.
+reg         read_pending;
 reg         read_done;
+reg  [9:0]  read_word;
 reg  [31:0] read_data;
-wire [9:0]  read_word    = ARADDR[11:2];
 wire [9:0]  counter_word = read_word - WORD_COUNTERS;
 wire        counter_hit  = read_word >= WORD_COUNTERS && counter_word < COUNTER_WORDS;
 wire [9:0]  group_read_word = read_word - WORD_GROUPS;
 wire        group_read = read_word >= WORD_GROUPS && group_read_word < 2 * FILTER_GROUPS;
 wire [9:0]  group_read_index = group_read_word >> 1;
 
-assign ARREADY = !read_done;
+assign ARREADY = !read_pending && !read_done;
 assign RVALID  = read_done;
 assign RDATA   = read_data;
 
 always @(posedge ACLK) begin
     if (!ARESETn) begin
+        read_pending <= 1'b0;
         read_done <= 1'b0;
     end else if (ARVALID && ARREADY) begin
+        read_pending <= 1'b1;
+        read_word <= ARADDR[11:2];
+    end else if (read_pending) begin
+        read_pending <= 1'b0;
         read_done <= 1'b1;
         if (counter_hit) begin
             read_data <= counters[counter_word*32 +: 32];

@@ -48,6 +48,17 @@ ITERATIONS=1
 STRICT=0
 FIXED_LINKS=1
 
+# Senders in both directions on both ports pause after every 16 frames, so the next frame starts into an empty TX FIFO.
+# Frames of two to seven beats are shorter than the eight beats the TX FIFO packet mode needs across clocks without its short packet option, 64, 449 and 1500 bytes are the controls.
+TEST=gaps
+RUN_RANKS=2
+PORTS=0+1
+SIZES=64+65+127+128+129+193+257+321+385+448+449+1500
+PKTS=1000000
+ITERATIONS=1
+STRICT=0
+FIXED_LINKS=1
+
 # Burst depth into one receiver.
 TEST=depth
 RUN_RANKS=2

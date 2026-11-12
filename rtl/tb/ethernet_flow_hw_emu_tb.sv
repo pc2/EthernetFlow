@@ -17,7 +17,7 @@ module ethernet_flow_hw_emu_tb();
     localparam integer PAD_BYTES = `ETHERNET_FLOW_PADDING_MODE == 2 ? 64 :
                                    (`ETHERNET_FLOW_PADDING_MODE == 1 ? 60 : 0);
     localparam [11:0] LINK_STATUS_ADDRESS = 12'h020;
-    localparam [11:0] COUNTERS_ADDRESS = 12'h030;
+    localparam [11:0] COUNTERS_ADDRESS = 12'h400;
     localparam [11:0] FILTER_ADDRESS = 12'h100;
     localparam [11:0] OWN_ADDRESS = 12'h104;
     localparam [11:0] GROUPS_ADDRESS = 12'h110;
@@ -25,12 +25,23 @@ module ethernet_flow_hw_emu_tb();
     // rx status, rx aligned and tx enabled
     localparam [31:0] LINK_UP = 32'h0000_4003;
     localparam integer WORD_TX_FRAMES = 0;
-    localparam integer WORD_RX_FRAMES = 1;
-    localparam integer WORD_RX_PACKETS = 9;
-    localparam integer WORD_RX_BYTES = 13;
-    localparam integer WORD_TX_PACKETS = 28;
-    localparam integer WORD_TX_BYTES = 32;
-    localparam integer WORD_RX_FILTERED = 39;
+    localparam integer WORD_RX_FRAMES = 2;
+    localparam integer WORD_TX_FIFO_MAX = 6;
+    localparam integer WORD_TX_PACKETS = 7;
+    localparam integer WORD_TX_BYTES = 11;
+    localparam integer WORD_TX_MAC_FRAMES = 15;
+    localparam integer WORD_TX_UNICAST = 17;
+    localparam integer WORD_TX_MULTICAST = 19;
+    localparam integer WORD_TX_BROADCAST = 21;
+    localparam integer WORD_RX_PACKETS = 47;
+    localparam integer WORD_RX_BYTES = 51;
+    localparam integer WORD_RX_UNICAST = 55;
+    localparam integer WORD_RX_MULTICAST = 57;
+    localparam integer WORD_RX_BROADCAST = 59;
+    localparam integer WORD_RX_DROPPED = 63;
+    localparam integer WORD_RX_FILTERED = 65;
+    localparam integer WORD_RX_CUT = 94;
+    localparam integer WORD_RX_FIFO_MAX = 171;
 
     reg ap_clk = 1'b0;
     reg ap_rst_n = 1'b0;
@@ -226,6 +237,15 @@ module ethernet_flow_hw_emu_tb();
         end
     endtask
 
+    task automatic read_counter_nonzero;
+        input integer word;
+        input [255:0] name;
+        begin
+            axi_read(COUNTERS_ADDRESS + word * 4, value);
+            if (value == 0) $fatal(1, "%0s: counter word %0d is zero", name, word);
+        end
+    endtask
+
     task automatic send_beat;
         input [511:0] data;
         input [63:0] keep;
@@ -342,6 +362,18 @@ module ethernet_flow_hw_emu_tb();
         read_counter(WORD_TX_BYTES, sent_bytes + 128, "MAC transmitted bytes");
         read_counter(WORD_RX_BYTES, sent_bytes + 128, "MAC received bytes");
         read_counter(WORD_RX_FILTERED, 32'd2, "filtered frames");
+        read_counter(WORD_TX_MAC_FRAMES, 32'd5, "frames handed to the MAC");
+        // The frames go to two unicast and three group addresses.
+        read_counter(WORD_TX_UNICAST, 32'd2, "MAC transmitted unicast");
+        read_counter(WORD_TX_MULTICAST, 32'd3, "MAC transmitted multicast");
+        read_counter(WORD_TX_BROADCAST, 32'd0, "MAC transmitted broadcast");
+        read_counter(WORD_RX_UNICAST, 32'd2, "MAC received unicast");
+        read_counter(WORD_RX_MULTICAST, 32'd3, "MAC received multicast");
+        read_counter(WORD_RX_BROADCAST, 32'd0, "MAC received broadcast");
+        read_counter(WORD_RX_DROPPED, 32'd0, "dropped frames");
+        read_counter(WORD_RX_CUT, 32'd0, "cut frames");
+        read_counter_nonzero(WORD_TX_FIFO_MAX, "TX FIFO maximum fill");
+        read_counter_nonzero(WORD_RX_FIFO_MAX, "RX FIFO maximum fill");
 
         $display("PASS: EthernetFlow hw_emu loopback through the pipe stub");
         $finish;

@@ -33,7 +33,7 @@ module ethernet_flow_pause_tb();
     reg counter_reset = 1'b0;
     wire [31:0] pause_request_count;
     wire [31:0] tx_paused_count;
-    wire [31:0] tx_paused_cycles;
+    wire [63:0] tx_paused_cycles;
 
     // Frames of three beats.
     reg [1:0] beat_index = 2'd0;

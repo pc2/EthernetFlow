@@ -34,41 +34,26 @@ static const uint32_t LINK_STATUS_ADDRESS     = 0x00000020;
 static const uint32_t CONTROL_ADDRESS         = 0x00000024;
 static const uint32_t PAUSE_TIMING_ADDRESS    = 0x00000028;
 static const uint32_t FIFO_STATUS_ADDRESS     = 0x0000002c;
-static const uint32_t COUNTERS_ADDRESS        = 0x00000030;
 static const uint32_t FILTER_ADDRESS          = 0x00000100;
 static const uint32_t FILTER_OWN_ADDRESS      = 0x00000104;
 static const uint32_t FILTER_GROUPS_ADDRESS   = 0x00000110;
+static const uint32_t COUNTERS_ADDRESS        = 0x00000400;
 
-// counter words in the order the kernel presents them, 64 bit counters take a low and a high word
+// Pause classes are the priorities 0 to 7 and global pause as class 8.
+static const uint32_t PAUSE_CLASSES = 9;
+static const uint32_t PCS_LANES = 20;
+static const uint32_t RSFEC_LANES = 4;
+
+// Counter words in the order the kernel presents them, the words of the kernel clock first, then those of the MAC
+// transmit clock and of the MAC receive clock, every group starts with its 64 bit counters as low and high word.
 enum CounterWord : uint32_t {
     TX_FRAMES = 0,
+    TX_FRAMES_HI,
     RX_FRAMES,
-    RX_DROPPED_FRAMES,
-    TX_PAUSED_COUNT,
-    TX_PAUSED_CYCLES,
-    PAUSE_REQUEST_COUNT,
-    PAUSE_INFLIGHT_MAX,
-    RX_PAUSE_FRAMES,
-    TX_PAUSE_FRAMES,
-    RX_PACKETS,
-    RX_PACKETS_HI,
-    RX_GOOD_PACKETS,
-    RX_GOOD_PACKETS_HI,
-    RX_BYTES,
-    RX_BYTES_HI,
-    RX_GOOD_BYTES,
-    RX_GOOD_BYTES_HI,
-    RX_BAD_FCS,
-    RX_STOMPED_FCS,
-    RX_UNDERSIZE,
-    RX_FRAGMENT,
-    RX_OVERSIZE,
-    RX_TOOLONG,
-    RX_JABBER,
-    RX_SMALL,
-    RX_LARGE,
-    RX_USER_PAUSE,
-    RX_BAD_CODE,
+    RX_FRAMES_HI,
+    TX_STALL_CYCLES,
+    TX_STALL_CYCLES_HI,
+    TX_FIFO_MAX,
     TX_PACKETS,
     TX_PACKETS_HI,
     TX_GOOD_PACKETS,
@@ -77,12 +62,105 @@ enum CounterWord : uint32_t {
     TX_BYTES_HI,
     TX_GOOD_BYTES,
     TX_GOOD_BYTES_HI,
-    TX_BAD_FCS,
+    TX_MAC_FRAMES,
+    TX_MAC_FRAMES_HI,
+    TX_UNICAST,
+    TX_UNICAST_HI,
+    TX_MULTICAST,
+    TX_MULTICAST_HI,
+    TX_BROADCAST,
+    TX_BROADCAST_HI,
+    TX_VLAN,
+    TX_VLAN_HI,
+    TX_PAUSED_CYCLES,
+    TX_PAUSED_CYCLES_HI,
+    TX_PAUSE_FRAMES,
     TX_USER_PAUSE,
+    TX_PAUSE_CLASS,
+    TX_BAD_FCS = TX_PAUSE_CLASS + PAUSE_CLASSES,
     TX_FRAME_ERROR,
+    TX_SMALL,
+    TX_LARGE,
+    TX_UNDERFLOW,
+    TX_OVERFLOW,
+    TX_LOCAL_FAULT_EVENTS,
+    TX_PAUSED_COUNT,
+    PAUSE_REQUEST_COUNT,
+    RX_PACKETS,
+    RX_PACKETS_HI,
+    RX_GOOD_PACKETS,
+    RX_GOOD_PACKETS_HI,
+    RX_BYTES,
+    RX_BYTES_HI,
+    RX_GOOD_BYTES,
+    RX_GOOD_BYTES_HI,
+    RX_UNICAST,
+    RX_UNICAST_HI,
+    RX_MULTICAST,
+    RX_MULTICAST_HI,
+    RX_BROADCAST,
+    RX_BROADCAST_HI,
+    RX_VLAN,
+    RX_VLAN_HI,
+    RX_DROPPED_FRAMES,
+    RX_DROPPED_FRAMES_HI,
     RX_FILTERED_FRAMES,
-    COUNTER_WORDS
+    RX_FILTERED_FRAMES_HI,
+    RSFEC_CODEWORDS,
+    RSFEC_CODEWORDS_HI,
+    RSFEC_CORRECTED,
+    RSFEC_CORRECTED_HI,
+    RSFEC_SYMBOL_ERRORS,
+    RX_BAD_FCS = RSFEC_SYMBOL_ERRORS + 2 * RSFEC_LANES,
+    RX_STOMPED_FCS,
+    RX_PACKET_BAD_FCS,
+    RX_UNDERSIZE,
+    RX_FRAGMENT,
+    RX_OVERSIZE,
+    RX_TOOLONG,
+    RX_JABBER,
+    RX_SMALL,
+    RX_LARGE,
+    RX_TRUNCATED,
+    RX_BAD_CODE,
+    RX_BAD_PREAMBLE,
+    RX_BAD_SFD,
+    RX_INRANGE_ERR,
+    RX_CUT_FRAMES,
+    RX_PAUSE_FRAMES,
+    RX_USER_PAUSE,
+    RX_PAUSE_XOFF,
+    RX_PAUSE_XON = RX_PAUSE_XOFF + PAUSE_CLASSES,
+    RX_ALIGNED_LOST = RX_PAUSE_XON + PAUSE_CLASSES,
+    RX_STATUS_LOST,
+    RX_BLOCK_LOCK_LOST,
+    RX_SYNCED_ERR_EVENTS,
+    RX_ALIGNED_ERR_EVENTS,
+    RX_MISALIGNED_EVENTS,
+    RX_HI_BER_EVENTS,
+    RX_LOCAL_FAULT_EVENTS,
+    RX_REMOTE_FAULT_EVENTS,
+    RX_RECEIVED_LOCAL_FAULT_EVENTS,
+    RX_INTERNAL_LOCAL_FAULT_EVENTS,
+    RX_MF_ERR_EVENTS,
+    RX_MF_LEN_ERR_EVENTS,
+    RX_MF_REPEAT_ERR_EVENTS,
+    RSFEC_HI_SER_EVENTS,
+    RSFEC_UNCORRECTED,
+    RX_BIP_ERRORS,
+    RX_FRAMING_ERRORS = RX_BIP_ERRORS + PCS_LANES,
+    RX_FIFO_MAX = RX_FRAMING_ERRORS + PCS_LANES,
+    PAUSE_INFLIGHT_MAX,
+    // The last received pause time of every class, two classes per word with the lower class in the low half.
+    RX_PAUSE_QUANTA,
+    // The PCS lane number of every received lane, six lanes of five bits per word.
+    RX_PCS_LANES = RX_PAUSE_QUANTA + (PAUSE_CLASSES + 1) / 2,
+    COUNTER_WORDS = RX_PCS_LANES + (PCS_LANES + 5) / 6
 };
+
+// The monitor of the kernel fixes the start of every clock group and the word count.
+static_assert(TX_PACKETS == 7 && RX_PACKETS == 47 && RX_BAD_FCS == 79 && RX_FIFO_MAX == 171 && COUNTER_WORDS == 182,
+              "the counter words must follow the kernel monitor");
 
 // masks for link status bits
 static const uint32_t RX_STATUS        = 0x00000001;
@@ -103,6 +181,11 @@ static const uint32_t TX_ENABLED       = 0x00004000;
 static const uint32_t TX_PAUSED        = 0x00008000;
 static const uint32_t PAUSE_REQUESTED  = 0x00010000;
 static const uint32_t RX_PAUSE_REQUEST = 0x00020000;
+static const uint32_t RX_RECEIVED_LOCAL_FAULT = 0x00040000;
+static const uint32_t RX_INTERNAL_LOCAL_FAULT = 0x00080000;
+static const uint32_t RSFEC_ALIGNED    = 0x00100000;
+static const uint32_t RSFEC_AM_LOCK    = 0x00200000;
+static const uint32_t RSFEC_HI_SER     = 0x00400000;
 
 static const uint32_t LINK_UP    = RX_STATUS | RX_ALIGNED | TX_ENABLED;
 static const uint32_t LINK_FAULT = RX_LOCAL_FAULT | RX_REMOTE_FAULT;
@@ -187,6 +270,11 @@ struct LinkStatus {
     uint32_t tx_paused = 0;
     uint32_t pause_requested = 0;
     uint32_t rx_pause_request = 0;
+    uint32_t rx_received_local_fault = 0;
+    uint32_t rx_internal_local_fault = 0;
+    uint32_t rsfec_aligned = 0;
+    uint32_t rsfec_am_lock = 0;
+    uint32_t rsfec_hi_ser = 0;
 
     explicit LinkStatus(uint32_t value = 0)
         : raw(value), rx_status(bit(value, RX_STATUS)), rx_aligned(bit(value, RX_ALIGNED)),
@@ -197,7 +285,10 @@ struct LinkStatus {
           rx_reset_done(bit(value, RX_RESET_DONE)), tx_reset_done(bit(value, TX_RESET_DONE)),
           gt_powergood(bit(value, GT_POWERGOOD)), rx_enabled(bit(value, RX_ENABLED)),
           tx_enabled(bit(value, TX_ENABLED)), tx_paused(bit(value, TX_PAUSED)),
-          pause_requested(bit(value, PAUSE_REQUESTED)), rx_pause_request(bit(value, RX_PAUSE_REQUEST)) {}
+          pause_requested(bit(value, PAUSE_REQUESTED)), rx_pause_request(bit(value, RX_PAUSE_REQUEST)),
+          rx_received_local_fault(bit(value, RX_RECEIVED_LOCAL_FAULT)),
+          rx_internal_local_fault(bit(value, RX_INTERNAL_LOCAL_FAULT)), rsfec_aligned(bit(value, RSFEC_ALIGNED)),
+          rsfec_am_lock(bit(value, RSFEC_AM_LOCK)), rsfec_hi_ser(bit(value, RSFEC_HI_SER)) {}
 
     // The link carries frames in both directions without a fault.
     bool clean() const { return (raw & LINK_UP) == LINK_UP && (raw & LINK_FAULT) == 0; }
@@ -207,22 +298,60 @@ private:
 };
 
 // Counts since the last counter reset.
+// The frame counters of the kernel count at its streams, the MAC counters at the MAC, a link event counts every change
+// of a link status into its bad state.
 struct Counters {
-    uint32_t tx_frames = 0;
-    uint32_t rx_frames = 0;
-    uint32_t rx_dropped_frames = 0;
-    uint32_t tx_paused_count = 0;
-    uint32_t tx_paused_cycles = 0;
-    uint32_t pause_request_count = 0;
-    uint32_t pause_inflight_max = 0;
-    uint32_t rx_pause_frames = 0;
+    // kernel clock
+    uint64_t tx_frames = 0;
+    uint64_t rx_frames = 0;
+    // Cycles in which the transmit stream offered a beat that the kernel did not take.
+    uint64_t tx_stall_cycles = 0;
+    uint32_t tx_fifo_max = 0;
+
+    // MAC transmit clock
+    uint64_t tx_packets = 0;
+    uint64_t tx_good_packets = 0;
+    uint64_t tx_bytes = 0;
+    uint64_t tx_good_bytes = 0;
+    // Frames the TX FIFO handed to the MAC.
+    uint64_t tx_mac_frames = 0;
+    uint64_t tx_unicast = 0;
+    uint64_t tx_multicast = 0;
+    uint64_t tx_broadcast = 0;
+    uint64_t tx_vlan = 0;
+    uint64_t tx_paused_cycles = 0;
     uint32_t tx_pause_frames = 0;
+    uint32_t tx_user_pause = 0;
+    uint32_t tx_pause_class[PAUSE_CLASSES] = {};
+    uint32_t tx_bad_fcs = 0;
+    uint32_t tx_frame_error = 0;
+    uint32_t tx_small = 0;
+    uint32_t tx_large = 0;
+    // The MAC transmitter ran out of data inside a frame or got more than it could take.
+    uint32_t tx_underflow = 0;
+    uint32_t tx_overflow = 0;
+    uint32_t tx_local_fault_events = 0;
+    uint32_t tx_paused_count = 0;
+    uint32_t pause_request_count = 0;
+
+    // MAC receive clock
     uint64_t rx_packets = 0;
     uint64_t rx_good_packets = 0;
     uint64_t rx_bytes = 0;
     uint64_t rx_good_bytes = 0;
+    uint64_t rx_unicast = 0;
+    uint64_t rx_multicast = 0;
+    uint64_t rx_broadcast = 0;
+    uint64_t rx_vlan = 0;
+    // Frames the RX FIFO had no room for, none of their beats reached the receive stream.
+    uint64_t rx_dropped_frames = 0;
+    uint64_t rx_filtered_frames = 0;
+    uint64_t rsfec_codewords = 0;
+    uint64_t rsfec_corrected = 0;
+    uint64_t rsfec_symbol_errors[RSFEC_LANES] = {};
     uint32_t rx_bad_fcs = 0;
     uint32_t rx_stomped_fcs = 0;
+    uint32_t rx_packet_bad_fcs = 0;
     uint32_t rx_undersize = 0;
     uint32_t rx_fragment = 0;
     uint32_t rx_oversize = 0;
@@ -230,20 +359,72 @@ struct Counters {
     uint32_t rx_jabber = 0;
     uint32_t rx_small = 0;
     uint32_t rx_large = 0;
-    uint32_t rx_user_pause = 0;
+    uint32_t rx_truncated = 0;
     uint32_t rx_bad_code = 0;
-    uint64_t tx_packets = 0;
-    uint64_t tx_good_packets = 0;
-    uint64_t tx_bytes = 0;
-    uint64_t tx_good_bytes = 0;
-    uint32_t tx_bad_fcs = 0;
-    uint32_t tx_user_pause = 0;
-    uint32_t tx_frame_error = 0;
-    uint32_t rx_filtered_frames = 0;
+    uint32_t rx_bad_preamble = 0;
+    uint32_t rx_bad_sfd = 0;
+    uint32_t rx_inrange_err = 0;
+    // Frames the RX FIFO ran out of room for after part of them entered, they end with a one byte zero beat.
+    uint32_t rx_cut_frames = 0;
+    uint32_t rx_pause_frames = 0;
+    uint32_t rx_user_pause = 0;
+    // Received pause frames per class with a pause time and with zero time, which releases the pause.
+    uint32_t rx_pause_xoff[PAUSE_CLASSES] = {};
+    uint32_t rx_pause_xon[PAUSE_CLASSES] = {};
+    uint32_t rx_aligned_lost = 0;
+    uint32_t rx_status_lost = 0;
+    uint32_t rx_block_lock_lost = 0;
+    uint32_t rx_synced_err_events = 0;
+    uint32_t rx_aligned_err_events = 0;
+    uint32_t rx_misaligned_events = 0;
+    uint32_t rx_hi_ber_events = 0;
+    uint32_t rx_local_fault_events = 0;
+    uint32_t rx_remote_fault_events = 0;
+    uint32_t rx_received_local_fault_events = 0;
+    uint32_t rx_internal_local_fault_events = 0;
+    uint32_t rx_mf_err_events = 0;
+    uint32_t rx_mf_len_err_events = 0;
+    uint32_t rx_mf_repeat_err_events = 0;
+    uint32_t rsfec_hi_ser_events = 0;
+    uint32_t rsfec_uncorrected = 0;
+    // BIP-8 and sync header errors per PCS lane show bit errors of the line without RS-FEC, even while it is idle.
+    uint32_t rx_bip_errors[PCS_LANES] = {};
+    uint32_t rx_framing_errors[PCS_LANES] = {};
+    uint32_t rx_fifo_max = 0;
+    uint32_t pause_inflight_max = 0;
+    uint16_t rx_pause_quanta[PAUSE_CLASSES] = {};
+    // The PCS lane number every received lane carries.
+    uint8_t rx_pcs_lane[PCS_LANES] = {};
 
-    // Received frames the MAC flagged as damaged, with a bad or stomped FCS or cut at the maximum length.
+    // Received frames that were damaged on the link or cut short, with a bad or stomped FCS, a fragment, cut at the
+    // maximum length or cut at the RX FIFO.
     // They reach the receive stream without a mark, so frames received since the last counter reset are intact only while this stays zero.
-    uint64_t frames_with_errors() const { return uint64_t(rx_bad_fcs) + rx_stomped_fcs + rx_toolong; }
+    uint64_t frames_with_errors() const
+    {
+        return uint64_t(rx_bad_fcs) + rx_stomped_fcs + rx_fragment + rx_toolong + rx_cut_frames;
+    }
+
+    uint64_t bip_errors() const { return sum(rx_bip_errors, PCS_LANES); }
+
+    uint64_t framing_errors() const { return sum(rx_framing_errors, PCS_LANES); }
+
+    // Changes of the link into a bad state in either direction, zero while the link stayed up.
+    uint64_t link_events() const
+    {
+        return uint64_t(rx_aligned_lost) + rx_status_lost + rx_block_lock_lost + rx_synced_err_events +
+               rx_aligned_err_events + rx_misaligned_events + rx_hi_ber_events + rx_local_fault_events +
+               rx_remote_fault_events + rx_received_local_fault_events + rx_internal_local_fault_events +
+               rx_mf_err_events + rx_mf_len_err_events + rx_mf_repeat_err_events + rsfec_hi_ser_events +
+               tx_local_fault_events;
+    }
+
+private:
+    static uint64_t sum(const uint32_t *values, uint32_t count)
+    {
+        uint64_t total = 0;
+        for (uint32_t i = 0; i < count; i++) total += values[i];
+        return total;
+    }
 };
 
 // In hw and hw_emu the class talks to the kernel registers.
@@ -728,21 +909,51 @@ public:
     Counters counters()
     {
         Counters c;
-        c.tx_frames = get_counter(TX_FRAMES);
-        c.rx_frames = get_counter(RX_FRAMES);
-        c.rx_dropped_frames = get_counter(RX_DROPPED_FRAMES);
-        c.tx_paused_count = get_counter(TX_PAUSED_COUNT);
-        c.tx_paused_cycles = get_counter(TX_PAUSED_CYCLES);
-        c.pause_request_count = get_counter(PAUSE_REQUEST_COUNT);
-        c.pause_inflight_max = get_counter(PAUSE_INFLIGHT_MAX);
-        c.rx_pause_frames = get_counter(RX_PAUSE_FRAMES);
+        c.tx_frames = get_counter64(TX_FRAMES);
+        c.rx_frames = get_counter64(RX_FRAMES);
+        c.tx_stall_cycles = get_counter64(TX_STALL_CYCLES);
+        c.tx_fifo_max = get_counter(TX_FIFO_MAX);
+
+        c.tx_packets = get_counter64(TX_PACKETS);
+        c.tx_good_packets = get_counter64(TX_GOOD_PACKETS);
+        c.tx_bytes = get_counter64(TX_BYTES);
+        c.tx_good_bytes = get_counter64(TX_GOOD_BYTES);
+        c.tx_mac_frames = get_counter64(TX_MAC_FRAMES);
+        c.tx_unicast = get_counter64(TX_UNICAST);
+        c.tx_multicast = get_counter64(TX_MULTICAST);
+        c.tx_broadcast = get_counter64(TX_BROADCAST);
+        c.tx_vlan = get_counter64(TX_VLAN);
+        c.tx_paused_cycles = get_counter64(TX_PAUSED_CYCLES);
         c.tx_pause_frames = get_counter(TX_PAUSE_FRAMES);
+        c.tx_user_pause = get_counter(TX_USER_PAUSE);
+        for (uint32_t i = 0; i < PAUSE_CLASSES; i++) c.tx_pause_class[i] = get_counter(CounterWord(TX_PAUSE_CLASS + i));
+        c.tx_bad_fcs = get_counter(TX_BAD_FCS);
+        c.tx_frame_error = get_counter(TX_FRAME_ERROR);
+        c.tx_small = get_counter(TX_SMALL);
+        c.tx_large = get_counter(TX_LARGE);
+        c.tx_underflow = get_counter(TX_UNDERFLOW);
+        c.tx_overflow = get_counter(TX_OVERFLOW);
+        c.tx_local_fault_events = get_counter(TX_LOCAL_FAULT_EVENTS);
+        c.tx_paused_count = get_counter(TX_PAUSED_COUNT);
+        c.pause_request_count = get_counter(PAUSE_REQUEST_COUNT);
+
         c.rx_packets = get_counter64(RX_PACKETS);
         c.rx_good_packets = get_counter64(RX_GOOD_PACKETS);
         c.rx_bytes = get_counter64(RX_BYTES);
         c.rx_good_bytes = get_counter64(RX_GOOD_BYTES);
+        c.rx_unicast = get_counter64(RX_UNICAST);
+        c.rx_multicast = get_counter64(RX_MULTICAST);
+        c.rx_broadcast = get_counter64(RX_BROADCAST);
+        c.rx_vlan = get_counter64(RX_VLAN);
+        c.rx_dropped_frames = get_counter64(RX_DROPPED_FRAMES);
+        c.rx_filtered_frames = get_counter64(RX_FILTERED_FRAMES);
+        c.rsfec_codewords = get_counter64(RSFEC_CODEWORDS);
+        c.rsfec_corrected = get_counter64(RSFEC_CORRECTED);
+        for (uint32_t i = 0; i < RSFEC_LANES; i++)
+            c.rsfec_symbol_errors[i] = get_counter64(CounterWord(RSFEC_SYMBOL_ERRORS + 2 * i));
         c.rx_bad_fcs = get_counter(RX_BAD_FCS);
         c.rx_stomped_fcs = get_counter(RX_STOMPED_FCS);
+        c.rx_packet_bad_fcs = get_counter(RX_PACKET_BAD_FCS);
         c.rx_undersize = get_counter(RX_UNDERSIZE);
         c.rx_fragment = get_counter(RX_FRAGMENT);
         c.rx_oversize = get_counter(RX_OVERSIZE);
@@ -750,35 +961,87 @@ public:
         c.rx_jabber = get_counter(RX_JABBER);
         c.rx_small = get_counter(RX_SMALL);
         c.rx_large = get_counter(RX_LARGE);
-        c.rx_user_pause = get_counter(RX_USER_PAUSE);
+        c.rx_truncated = get_counter(RX_TRUNCATED);
         c.rx_bad_code = get_counter(RX_BAD_CODE);
-        c.tx_packets = get_counter64(TX_PACKETS);
-        c.tx_good_packets = get_counter64(TX_GOOD_PACKETS);
-        c.tx_bytes = get_counter64(TX_BYTES);
-        c.tx_good_bytes = get_counter64(TX_GOOD_BYTES);
-        c.tx_bad_fcs = get_counter(TX_BAD_FCS);
-        c.tx_user_pause = get_counter(TX_USER_PAUSE);
-        c.tx_frame_error = get_counter(TX_FRAME_ERROR);
-        c.rx_filtered_frames = get_counter(RX_FILTERED_FRAMES);
+        c.rx_bad_preamble = get_counter(RX_BAD_PREAMBLE);
+        c.rx_bad_sfd = get_counter(RX_BAD_SFD);
+        c.rx_inrange_err = get_counter(RX_INRANGE_ERR);
+        c.rx_cut_frames = get_counter(RX_CUT_FRAMES);
+        c.rx_pause_frames = get_counter(RX_PAUSE_FRAMES);
+        c.rx_user_pause = get_counter(RX_USER_PAUSE);
+        for (uint32_t i = 0; i < PAUSE_CLASSES; i++) {
+            c.rx_pause_xoff[i] = get_counter(CounterWord(RX_PAUSE_XOFF + i));
+            c.rx_pause_xon[i] = get_counter(CounterWord(RX_PAUSE_XON + i));
+        }
+        c.rx_aligned_lost = get_counter(RX_ALIGNED_LOST);
+        c.rx_status_lost = get_counter(RX_STATUS_LOST);
+        c.rx_block_lock_lost = get_counter(RX_BLOCK_LOCK_LOST);
+        c.rx_synced_err_events = get_counter(RX_SYNCED_ERR_EVENTS);
+        c.rx_aligned_err_events = get_counter(RX_ALIGNED_ERR_EVENTS);
+        c.rx_misaligned_events = get_counter(RX_MISALIGNED_EVENTS);
+        c.rx_hi_ber_events = get_counter(RX_HI_BER_EVENTS);
+        c.rx_local_fault_events = get_counter(RX_LOCAL_FAULT_EVENTS);
+        c.rx_remote_fault_events = get_counter(RX_REMOTE_FAULT_EVENTS);
+        c.rx_received_local_fault_events = get_counter(RX_RECEIVED_LOCAL_FAULT_EVENTS);
+        c.rx_internal_local_fault_events = get_counter(RX_INTERNAL_LOCAL_FAULT_EVENTS);
+        c.rx_mf_err_events = get_counter(RX_MF_ERR_EVENTS);
+        c.rx_mf_len_err_events = get_counter(RX_MF_LEN_ERR_EVENTS);
+        c.rx_mf_repeat_err_events = get_counter(RX_MF_REPEAT_ERR_EVENTS);
+        c.rsfec_hi_ser_events = get_counter(RSFEC_HI_SER_EVENTS);
+        c.rsfec_uncorrected = get_counter(RSFEC_UNCORRECTED);
+        for (uint32_t i = 0; i < PCS_LANES; i++) {
+            c.rx_bip_errors[i] = get_counter(CounterWord(RX_BIP_ERRORS + i));
+            c.rx_framing_errors[i] = get_counter(CounterWord(RX_FRAMING_ERRORS + i));
+        }
+        c.rx_fifo_max = get_counter(RX_FIFO_MAX);
+        c.pause_inflight_max = get_counter(PAUSE_INFLIGHT_MAX);
+        for (uint32_t i = 0; i < PAUSE_CLASSES; i++)
+            c.rx_pause_quanta[i] = uint16_t(get_counter(CounterWord(RX_PAUSE_QUANTA + i / 2)) >> (16 * (i % 2)));
+        for (uint32_t i = 0; i < PCS_LANES; i++)
+            c.rx_pcs_lane[i] = uint8_t((get_counter(CounterWord(RX_PCS_LANES + i / 6)) >> (5 * (i % 6))) & 0x1f);
         return c;
     }
 
     void print_counters()
     {
         Counters c = counters();
-        std::cout << "TX frames: " << c.tx_frames << std::endl;
-        std::cout << "RX frames: " << c.rx_frames << std::endl;
-        std::cout << "RX dropped frames: " << c.rx_dropped_frames << std::endl;
-        std::cout << "RX filtered frames: " << c.rx_filtered_frames << std::endl;
-        std::cout << "TX packets: " << c.tx_packets << " good " << c.tx_good_packets << std::endl;
+        std::cout << "TX frames: " << c.tx_frames << ", to the MAC " << c.tx_mac_frames << ", stalled cycles "
+                  << c.tx_stall_cycles << ", FIFO maximum " << c.tx_fifo_max << " beats" << std::endl;
+        std::cout << "RX frames: " << c.rx_frames << ", dropped " << c.rx_dropped_frames << ", cut " << c.rx_cut_frames
+                  << ", filtered " << c.rx_filtered_frames << ", FIFO maximum " << c.rx_fifo_max << " beats" << std::endl;
+        std::cout << "TX packets: " << c.tx_packets << " good " << c.tx_good_packets << " unicast " << c.tx_unicast
+                  << " multicast " << c.tx_multicast << " broadcast " << c.tx_broadcast << " VLAN " << c.tx_vlan << std::endl;
         std::cout << "TX bytes: " << c.tx_bytes << " good " << c.tx_good_bytes << std::endl;
-        std::cout << "RX packets: " << c.rx_packets << " good " << c.rx_good_packets << std::endl;
+        std::cout << "TX errors: bad FCS " << c.tx_bad_fcs << " frame error " << c.tx_frame_error << " small "
+                  << c.tx_small << " large " << c.tx_large << " underflow " << c.tx_underflow << " overflow "
+                  << c.tx_overflow << std::endl;
+        std::cout << "RX packets: " << c.rx_packets << " good " << c.rx_good_packets << " unicast " << c.rx_unicast
+                  << " multicast " << c.rx_multicast << " broadcast " << c.rx_broadcast << " VLAN " << c.rx_vlan << std::endl;
         std::cout << "RX bytes: " << c.rx_bytes << " good " << c.rx_good_bytes << std::endl;
         std::cout << "RX frames with errors: " << c.frames_with_errors() << std::endl;
-        std::cout << "RX bad FCS: " << c.rx_bad_fcs << std::endl;
-        std::cout << "RX bad code: " << c.rx_bad_code << std::endl;
+        std::cout << "RX errors: bad FCS " << c.rx_bad_fcs << " stomped " << c.rx_stomped_fcs << " packet bad FCS "
+                  << c.rx_packet_bad_fcs << " undersize " << c.rx_undersize << " fragment " << c.rx_fragment
+                  << " oversize " << c.rx_oversize << " too long " << c.rx_toolong << " jabber " << c.rx_jabber
+                  << " truncated " << c.rx_truncated << " bad code " << c.rx_bad_code << " bad preamble "
+                  << c.rx_bad_preamble << " bad SFD " << c.rx_bad_sfd << " length in range " << c.rx_inrange_err
+                  << std::endl;
+        std::cout << "RX sizes: small " << c.rx_small << " large " << c.rx_large << std::endl;
+        std::cout << "RX line: BIP-8 errors " << c.bip_errors() << " sync header errors " << c.framing_errors()
+                  << ", RS-FEC codewords " << c.rsfec_codewords << " corrected " << c.rsfec_corrected
+                  << " uncorrected " << c.rsfec_uncorrected << std::endl;
+        std::cout << "link events: " << c.link_events() << ", aligned lost " << c.rx_aligned_lost << " status lost "
+                  << c.rx_status_lost << " block lock lost " << c.rx_block_lock_lost << " high BER "
+                  << c.rx_hi_ber_events << " local fault " << c.rx_local_fault_events << " remote fault "
+                  << c.rx_remote_fault_events << " TX local fault " << c.tx_local_fault_events << std::endl;
         std::cout << "pause frames: received " << c.rx_pause_frames << " sent " << c.tx_pause_frames << std::endl;
         std::cout << "priority pause frames: received " << c.rx_user_pause << " sent " << c.tx_user_pause << std::endl;
+        std::cout << "pause frames per class, sent, received with time, received with zero time, last time:" << std::endl;
+        for (uint32_t i = 0; i < PAUSE_CLASSES; i++) {
+            if (c.tx_pause_class[i] || c.rx_pause_xoff[i] || c.rx_pause_xon[i])
+                std::cout << "  " << (i == PAUSE_CLASSES - 1 ? std::string("global") : "priority " + std::to_string(i))
+                          << ": " << c.tx_pause_class[i] << " " << c.rx_pause_xoff[i] << " " << c.rx_pause_xon[i]
+                          << " " << c.rx_pause_quanta[i] << std::endl;
+        }
         std::cout << "TX paused: " << c.tx_paused_count << " times, " << c.tx_paused_cycles << " cycles" << std::endl;
         std::cout << "pause requests: " << c.pause_request_count << ", in flight maximum "
                   << c.pause_inflight_max << " beats" << std::endl;
