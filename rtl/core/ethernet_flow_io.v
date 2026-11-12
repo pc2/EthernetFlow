@@ -90,7 +90,9 @@ xpm_fifo_axis #(
     .RELATED_CLOCKS     (0),
     .TDATA_WIDTH        (512),
     .TUSER_WIDTH        (1),
-    .USE_ADV_FEATURES   ("1A0E"),
+    // Bit 13 delays the packet count that crosses into the MAC clock by three cycles.
+    // Without it a frame of two beats can start before its last beat is readable, the stream stalls inside the frame and the MAC aborts it with an underflow.
+    .USE_ADV_FEATURES   ("3A0E"),
     .WR_DATA_COUNT_WIDTH (TX_COUNT_WIDTH)
 ) tx_fifo (
     .s_aresetn          (ap_rst_n),

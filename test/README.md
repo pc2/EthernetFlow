@@ -98,7 +98,7 @@ The host polls the kernel state instead of blocking in `xrt::run::wait`, which s
 
 Hardware runs need an FPGA allocation and use the same command files as CI.
 One job runs a link check per requested topology and then the cases listed in `TESTS`, `RUN_RANKS` selects the FPGAs, three per node, and `TESTS`, `SIZES` and `PKTS` take plus separated lists.
-`RS_FEC` selects RS-FEC at link up and defaults to 0 like the Ethernet switch ports, `PFC_PRIORITY` the priority of the priority flow control cases.
+`RS_FEC` selects RS-FEC at link up and defaults to 1 like the Ethernet switch ports, `PFC_PRIORITY` the priority of the priority flow control cases.
 `PORTS` runs the cases on the listed ports of every card, `0+1` uses both planes, and `WORK_DIR` replaces the work directory of the job.
 `FIXED_LINKS=1` marks nodes whose ports are cabled to the Ethernet switch without the optical switch, the link step then leaves the cabling alone and only switch cases are possible.
 

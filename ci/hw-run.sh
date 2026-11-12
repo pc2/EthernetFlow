@@ -12,8 +12,8 @@ host_args=()
 # The flow control cases read one beat in four cycles, which keeps the receiver well below the line rate.
 pfc_priority="${PFC_PRIORITY:-3}"
 slow_receiver=(--rx-interval 4)
-# The Ethernet switch ports run without RS-FEC, both ends of a link must agree.
-rs_fec="${RS_FEC:-0}"
+# The Ethernet switch ports run with RS-FEC, both ends of a link must agree.
+rs_fec="${RS_FEC:-1}"
 case "$TEST" in
   check_link) mode=unicast; host_args+=(--check-link) ;;
   check_direct) mode=unicast; links=direct; host_args+=(--check-link) ;;
