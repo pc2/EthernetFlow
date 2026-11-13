@@ -9,6 +9,8 @@
 // Pause frames travel through the pipes like on the link, global pause with opcode 0x0001 and priority pause with 0x0101.
 // Like the CMAC the statistics count global pause frames in stat_*_pause and priority pause frames in stat_*_user_pause.
 // The received pause classes and times come out on one bus with 16 bits per class instead of the nine ports of the CMAC.
+// The DRP answers from an attribute memory that holds the pause frame fields at the addresses of the CMAC,
+// the pause frames carry its source addresses, and the DRP reset leaves the emulated link up.
 // A quanta lasts one cycle, the time the stub takes for one 64 byte beat, and one quanta and refresh time serve every class.
 `include "ethernet_flow_define.v"
 
@@ -87,7 +89,15 @@ module ethernet_flow_cmac_stub #(
     output reg          stat_rx_unicast,
     output reg          stat_rx_multicast,
     output reg          stat_rx_broadcast,
-    output reg          stat_rx_vlan
+    output reg          stat_rx_vlan,
+    // Dynamic reconfiguration port in the kernel clock
+    input  wire         core_drp_reset,
+    input  wire [9:0]   drp_addr,
+    input  wire [15:0]  drp_di,
+    input  wire         drp_en,
+    input  wire         drp_we,
+    output reg  [15:0]  drp_do,
+    output reg          drp_rdy
 );
 
     import "DPI-C" function int  ethernet_flow_dpi_open(input int inst);
@@ -142,8 +152,37 @@ module ethernet_flow_cmac_stub #(
 
     localparam [63:0] PAUSE_KEEP = {4'h0, 60'hfffffffffffffff};
 
+    // Attribute memory of the DRP with the pause frame fields of the IP configuration.
+    localparam [47:0] SOURCE_DEFAULT = 48'h0200000000fe | (48'(INSTANCE) << 8);
+    reg [15:0] attribute [0:1023];
+
+    initial begin
+        for (int i = 0; i < 1024; i++) attribute[i] = 16'h0;
+        attribute[10'h006] = 16'h0001;
+        attribute[10'h007] = 16'h8808;
+        attribute[10'h008] = 16'h0101;
+        attribute[10'h0b0] = 16'h8808;
+        {attribute[10'h014], attribute[10'h013], attribute[10'h012]} = SOURCE_DEFAULT;
+        {attribute[10'h020], attribute[10'h01f], attribute[10'h01e]} = SOURCE_DEFAULT;
+        {attribute[10'h026], attribute[10'h025], attribute[10'h024]} = 48'h0180c2000001;
+        {attribute[10'h01a], attribute[10'h019], attribute[10'h018]} = 48'h0180c2000001;
+    end
+
+    always @(posedge ap_clk) begin
+        drp_rdy <= 1'b0;
+        if (drp_en) begin
+            if (drp_we) attribute[drp_addr] <= drp_di;
+            drp_do <= attribute[drp_addr];
+            drp_rdy <= 1'b1;
+        end
+    end
+
+    wire [47:0] source_global = {attribute[10'h014], attribute[10'h013], attribute[10'h012]};
+    wire [47:0] source_priority = {attribute[10'h020], attribute[10'h01f], attribute[10'h01e]};
+
     // A pause frame of 60 bytes, a global pause carries one time, a priority pause the enabled classes and one time per priority.
-    function automatic [511:0] pause_frame(input bit pfc_frame, input [8:0] request, input [8:0] enable, input [15:0] quanta);
+    function automatic [511:0] pause_frame(input bit pfc_frame, input [8:0] request, input [8:0] enable, input [15:0] quanta,
+                                           input [47:0] source);
         reg [511:0] frame;
         integer i;
         begin
@@ -152,6 +191,9 @@ module ethernet_flow_cmac_stub #(
             frame[1*8 +: 8] = 8'h80;
             frame[2*8 +: 8] = 8'hc2;
             frame[5*8 +: 8] = 8'h01;
+            for (i = 0; i < 6; i = i + 1) begin
+                frame[(6 + i)*8 +: 8] = source[(5 - i)*8 +: 8];
+            end
             frame[12*8 +: 8] = 8'h88;
             frame[13*8 +: 8] = 8'h08;
             frame[14*8 +: 8] = {7'b0, pfc_frame};
@@ -266,7 +308,8 @@ module ethernet_flow_cmac_stub #(
                 if (result < 0) $fatal(1, "Ethernet pipe write failed.");
                 if (result == 1) tx_pending <= 1'b0;
             end else if (pause_now) begin
-                tx_data = pause_frame(!global_due, ctl_tx_pause_req, ctl_tx_pause_enable, ctl_tx_pause_quanta);
+                tx_data = pause_frame(!global_due, ctl_tx_pause_req, ctl_tx_pause_enable, ctl_tx_pause_quanta,
+                                      global_due ? source_global : source_priority);
                 tx_keep = PAUSE_KEEP;
                 tx_last = 1;
                 result = ethernet_flow_dpi_write(INSTANCE, tx_data, tx_keep, tx_last);

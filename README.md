@@ -31,7 +31,7 @@ EthernetFlow/
 │   ├── core/                    MAC independent modules, register block, FIFOs, address filter, padding, pause gate, counters
 │   ├── mac/cmac_usplus/         bring up and reset of the UltraScale+ CMAC
 │   ├── mac/stub/                DPI-C pipe stub that replaces the CMAC in hw_emu
-│   └── tb/                      Verilog testbenches, register block, padding, pause, filter, link, hw_emu loopback
+│   └── tb/                      Verilog testbenches, register block, padding, pause, filter, link, DRP bridge, hw_emu loopback
 ├── boards/
 │   └── u280/                    part, platform, MAC sites, GT quads, clocks and constraints of the Alveo U280
 ├── tcl/                         IP creation, kernel packaging and testbench scripts
@@ -109,6 +109,8 @@ A request holds for at least 16 MAC cycles as the MAC requires, and a new class 
 The counters record global and priority pause frames separately in both directions, the number of requests, the beats that arrived while the FIFO was above the request threshold, and the cycles the transmitter was paused.
 Both directions can be switched off at runtime through the control register.
 
+The pause frames carry the own address of the port as source address, `set_address` writes it into the MAC through its dynamic reconfiguration port.
+Until then they carry `02:00:00:00:0p:fe` for port p, because switches drop frames with an all zero source address, the default of the MAC.
 A switch never forwards pause frames, a port with flow control acts on them and pauses its own senders when its buffer fills, a port without discards them.
 A port with priority flow control ignores global pause, so the kernel needs the lossless priority of the switch.
 The switch assigns untagged frames the priority of their port, so that port priority must be the lossless priority.
@@ -170,6 +172,7 @@ make run_padding_tb        # padding of short frames
 make run_pause_tb          # pause request thresholds and the transmit gate
 make run_filter_tb         # receive address filter
 make run_link_tb           # link bring up sequence
+make run_drp_tb            # DRP bridge against the simulation model of the CMAC
 make run_hw_emu_tb         # hw_emu kernel top through the pipe stub in loopback
 ```
 
@@ -250,9 +253,10 @@ The consumer links XRT itself.
 #include <EthernetFlow.hpp>
 
 ethernet_flow::EthernetFlow mac(0, device, uuid);
+// The address also becomes the pause source, which restarts the link, so it comes first.
+mac.set_address(0x020000000001);
 if (!mac.wait_for_link(20000)) throw std::runtime_error("link down");
 // Nothing enters before the host accepts addresses.
-mac.set_address(0x020000000001);
 mac.join_group(0x030000000001);
 mac.reset_counters();
 // run kernels
@@ -273,6 +277,8 @@ In sw_emu the object runs the pipe kernel, the link is up while the pipes of the
 The counters run since the last counter reset, 64 bit counters are read with a stable high word.
 Frames with a bad FCS, fragments, frames cut at the maximum length of the MAC and frames cut at the RX FIFO reach the receive stream without a mark, so received data is intact only while `frames_with_errors()` stays zero.
 `set_rs_fec` changes RS-FEC with a core reset, so the link comes up again afterwards, `set_rx_pause` and `set_tx_pause` switch the two flow control directions, `set_pause_priority` selects global pause with `PAUSE_GLOBAL` or priority flow control on a priority, and `set_pause_timing` the quanta of sent pause frames.
+A nonzero own address from `set_address` also becomes the source of the pause frames, the MAC takes it in its DRP reset, so the link comes up again afterwards.
+`pause_source` and `set_pause_source` read and set that source alone, `read_mac_attribute` and `write_mac_attribute` reach any attribute of the DRP map in PG203, whose rows for `CTL_TX_DA_PPP` are wrong, the simulation model puts it at 0x18 to 0x1a.
 `set_address`, `set_broadcast`, `join_group` and `leave_group` choose what the receive filter accepts, `set_all_groups` accepts every group address and `set_filter` turns the filter off or on, an address is the 48 bit value with the first byte on the wire most significant.
 
 ### Register map
@@ -287,6 +293,10 @@ Frames with a bad FCS, fragments, frames cut at the maximum length of the MAC an
 | `0x024` | control         | RS-FEC, loopback, honor received pause, request pause, priority, priority flow control |
 | `0x028` | pause timing    | Pause quanta and refresh |
 | `0x02c` | fifo status     | FIFO threshold flags |
+| `0x030` | drp command     | Bits 9:0 attribute address of the MAC, bit 16 write, a write starts the access |
+| `0x034` | drp write data  | Bits 15:0 data of the next write |
+| `0x038` | drp status      | Bits 15:0 data of the last read, bit 31 busy |
+| `0x03c` | drp reset       | Bit 0 holds the MAC in its DRP reset while attributes change |
 | `0x100` | filter          | Enable, accept broadcast, accept every group |
 | `0x104` | own address     | Low word with the last four bytes, high word with the first two bytes |
 | `0x110` | group table     | Two words per entry like the own address, bit 31 of the high word marks the entry valid |
@@ -301,7 +311,7 @@ The test is also the reference for using the library from CMake and for running 
 ## CI
 
 The pipeline uses the PC2 `hpc-ci-component`, every step is content addressed and a cached result skips its Slurm job.
-`check:host` builds the validation host, runs the kernel C simulation, compiles the switch and the sw_emu kernel, dry runs the library Makefile, runs the six testbenches in xsim and validates the scripts and matrices on the shell runner.
+`check:host` builds the validation host, runs the kernel C simulation, compiles the switch and the sw_emu kernel, dry runs the library Makefile, runs the seven testbenches in xsim and validates the scripts and matrices on the shell runner.
 `emu-build` builds the sw_emu and hw_emu images, `emu-run` runs loopback, direct, switch and pair topologies on them, the small hw_emu cases in the simulator.
 `hw-build` packages the kernels and synthesizes the validation image, `hw-run` executes the hardware matrix with Slurm parameters from `ci/slurm-hw-run.sh`.
 Cases with `FIXED_LINKS=1` run on the node in `PC2_FIXED_LINKS_NODES`, whose ports are cabled to the Ethernet switch, the others on FPGA nodes outside `PC2_VITIS_EXCLUDE_NODES`.

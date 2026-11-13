@@ -42,6 +42,7 @@ With one rank the sender feeds its own receiver.
 ## Receive Filter
 
 Every rank sets its own address, accepts broadcast for the warmup and joins the test group before the warmup, `--rx-filter off` passes every frame instead.
+The own address is also the source of the pause frames, the host sets it before waiting for the link, because the MAC takes it in a reset.
 With `--group-members N` only ranks one to N join the group in multicast mode, the other receivers expect nothing and fail on any frame of the group, which the switch or their filter must keep away.
 A flooded unicast frame of the warmup counts as filtered on a third rank, so the warmup repeats until no rank filtered or received a foreign frame.
 

@@ -180,6 +180,7 @@ $(BUILD_DIR)/rtl/hw_emu/ethernet_flow_define.v: $(BUILD_DIR)/rtl/ethernet_flow_d
 
 RTL_STATIC := $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_control_s_axi.v \
               $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_configuration.v \
+              $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_drp.v \
               $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_filter.v \
               $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_io.v \
               $(ETHERNET_FLOW_DIR)/rtl/mac/cmac_usplus/ethernet_flow_link.v \
@@ -387,6 +388,26 @@ run_link_tb: link_tb
 
 run_link_tb_gui: link_tb
 	xsim --gui link_tb
+
+# The DRP bridge against the simulation model of the CMAC hard block from the unisim and secureip libraries.
+.PHONY: drp_tb run_drp_tb run_drp_tb_gui
+
+xsim.dir/work/ethernet_flow_drp.sdb: $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_drp.v
+	xvlog $<
+
+xsim.dir/work/ethernet_flow_drp_tb.sdb: $(ETHERNET_FLOW_DIR)/rtl/tb/ethernet_flow_drp_tb.v
+	xvlog $<
+
+xsim.dir/drp_tb/xsimk: xsim.dir/work/xpm_cdc_single.sdb xsim.dir/work/glbl.sdb xsim.dir/work/ethernet_flow_drp.sdb xsim.dir/work/ethernet_flow_drp_tb.sdb
+	xelab -mt 4 -timescale 1ns/1ps -debug typical -L unisims_ver -L secureip ethernet_flow_drp_tb glbl -s drp_tb
+
+drp_tb: xsim.dir/drp_tb/xsimk
+
+run_drp_tb: drp_tb
+	xsim --tclbatch $(ETHERNET_FLOW_DIR)/tcl/run_drp_tb.tcl drp_tb --wdb drp_tb.wdb
+
+run_drp_tb_gui: drp_tb
+	xsim --gui drp_tb
 
 # The hw_emu kernel top with the DPI-C MAC stub, the pipes are prepared as a loopback.
 .PHONY: hw_emu_tb run_hw_emu_tb run_hw_emu_tb_gui

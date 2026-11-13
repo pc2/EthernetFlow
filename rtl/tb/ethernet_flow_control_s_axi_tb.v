@@ -45,6 +45,14 @@ module ethernet_flow_control_s_axi_tb();
     reg [31:0] link_status = 32'h00035303;
     reg [7:0] fifo_status = 8'ha5;
     reg [COUNTER_WORDS*32-1:0] counters;
+    wire drp_start;
+    wire drp_write;
+    wire [9:0] drp_address;
+    wire [15:0] drp_write_data;
+    wire drp_reset;
+    reg drp_busy = 1'b1;
+    reg [15:0] drp_read_data = 16'h8808;
+    integer drp_starts = 0;
 
     integer cycles;
     integer i;
@@ -90,8 +98,19 @@ module ethernet_flow_control_s_axi_tb();
         .fifo_thresholds(fifo_thresholds),
         .link_status(link_status),
         .fifo_status(fifo_status),
-        .counters(counters)
+        .counters(counters),
+        .drp_start(drp_start),
+        .drp_write(drp_write),
+        .drp_address(drp_address),
+        .drp_write_data(drp_write_data),
+        .drp_reset(drp_reset),
+        .drp_busy(drp_busy),
+        .drp_read_data(drp_read_data)
     );
+
+    always @(posedge ACLK) begin
+        if (drp_start) drp_starts = drp_starts + 1;
+    end
 
     task automatic axi_read;
         input [11:0] address;
@@ -229,7 +248,7 @@ module ethernet_flow_control_s_axi_tb();
         axi_read(12'h02c, {24'b0, fifo_status}, 0);
 
         // The counter words follow the monitor order from 0x400 on, nothing answers below or after them.
-        axi_read(12'h030, 32'b0, 0);
+        axi_read(12'h0fc, 32'b0, 0);
         axi_read(12'h400, counters[0 +: 32], 0);
         axi_read(12'h428, counters[10*32 +: 32], 2);
         axi_read(12'h6d4, counters[181*32 +: 32], 0);
@@ -270,6 +289,24 @@ module ethernet_flow_control_s_axi_tb();
         axi_write(12'h11c, 32'h00000000, 4'b1000);
         if (filter_group_valid !== 0 || filter_group_address[48 +: 48] !== 48'h030000000001)
             $fatal(1, "clearing the valid bit changed more than the valid bit");
+
+        // A write to the DRP command starts one access with its address and direction, the status shows the bridge.
+        if (drp_reset !== 1'b0 || drp_starts !== 0)
+            $fatal(1, "DRP reset values are wrong");
+        axi_write(12'h034, 32'h00000102, 4'b0011);
+        axi_write(12'h030, 32'h0001001e, 4'b1111);
+        if (drp_starts !== 1 || drp_address !== 10'h01e || drp_write !== 1'b1 || drp_write_data !== 16'h0102)
+            $fatal(1, "DRP write command failed, %0d starts", drp_starts);
+        axi_read(12'h030, 32'h0001001e, 0);
+        axi_read(12'h034, 32'h00000102, 0);
+        axi_read(12'h038, 32'h80008808, 0);
+        axi_write(12'h03c, 32'h00000001, 4'b0001);
+        if (drp_reset !== 1'b1)
+            $fatal(1, "DRP reset was not set");
+        axi_read(12'h03c, 32'h00000001, 0);
+        axi_write(12'h03c, 32'h00000000, 4'b0001);
+        if (drp_reset !== 1'b0 || drp_starts !== 1)
+            $fatal(1, "DRP reset was not cleared or another access started");
 
         axi_write(12'h010, 32'h00000001, 4'b0001);
         if (core_reset !== 1'b1)

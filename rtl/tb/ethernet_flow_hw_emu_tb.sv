@@ -9,7 +9,8 @@
 // Verifies the hw_emu kernel top, frames written to tx_axis leave through the pipe stub,
 // return over a loopback pipe and arrive on rx_axis with the padding applied,
 // the receive filter passes the own address and joined groups and holds back the rest,
-// and the frame counters and MAC statistics account for them.
+// and the frame counters and MAC statistics account for them,
+// and the DRP registers reach the attribute memory of the stub.
 // The pipe directory of the port must be prepared as a loopback before the run.
 module ethernet_flow_hw_emu_tb();
     localparam real CLK_PERIOD_NS = 3.333;
@@ -18,6 +19,9 @@ module ethernet_flow_hw_emu_tb();
                                    (`ETHERNET_FLOW_PADDING_MODE == 1 ? 60 : 0);
     localparam [11:0] LINK_STATUS_ADDRESS = 12'h020;
     localparam [11:0] COUNTERS_ADDRESS = 12'h400;
+    localparam [11:0] DRP_COMMAND_ADDRESS = 12'h030;
+    localparam [11:0] DRP_WRITE_DATA_ADDRESS = 12'h034;
+    localparam [11:0] DRP_STATUS_ADDRESS = 12'h038;
     localparam [11:0] FILTER_ADDRESS = 12'h100;
     localparam [11:0] OWN_ADDRESS = 12'h104;
     localparam [11:0] GROUPS_ADDRESS = 12'h110;
@@ -237,6 +241,24 @@ module ethernet_flow_hw_emu_tb();
         end
     endtask
 
+    // One DRP access through the registers, value holds the status word with the read data afterwards.
+    task automatic drp_access;
+        input [9:0] attribute;
+        input write;
+        input [15:0] data;
+        begin
+            if (write) axi_write(DRP_WRITE_DATA_ADDRESS, {16'b0, data});
+            axi_write(DRP_COMMAND_ADDRESS, {15'b0, write, 6'b0, attribute});
+            polls = 0;
+            value = 32'h80000000;
+            while (value[31] && polls < 100) begin
+                axi_read(DRP_STATUS_ADDRESS, value);
+                polls = polls + 1;
+            end
+            if (value[31]) $fatal(1, "DRP access to 0x%03h did not finish", attribute);
+        end
+    endtask
+
     task automatic read_counter_nonzero;
         input integer word;
         input [255:0] name;
@@ -374,6 +396,13 @@ module ethernet_flow_hw_emu_tb();
         read_counter(WORD_RX_CUT, 32'd0, "cut frames");
         read_counter_nonzero(WORD_TX_FIFO_MAX, "TX FIFO maximum fill");
         read_counter_nonzero(WORD_RX_FIFO_MAX, "RX FIFO maximum fill");
+
+        // The stub answers the opcode of priority pause frames and keeps a new source address.
+        drp_access(10'h008, 1'b0, 16'h0);
+        if (value[15:0] !== 16'h0101) $fatal(1, "DRP attribute 0x008 reads 0x%04h", value[15:0]);
+        drp_access(10'h01e, 1'b1, 16'h0607);
+        drp_access(10'h01e, 1'b0, 16'h0);
+        if (value[15:0] !== 16'h0607) $fatal(1, "DRP attribute 0x01e reads 0x%04h after a write", value[15:0]);
 
         $display("PASS: EthernetFlow hw_emu loopback through the pipe stub");
         $finish;

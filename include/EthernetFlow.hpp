@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <initializer_list>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -34,6 +35,10 @@ static const uint32_t LINK_STATUS_ADDRESS     = 0x00000020;
 static const uint32_t CONTROL_ADDRESS         = 0x00000024;
 static const uint32_t PAUSE_TIMING_ADDRESS    = 0x00000028;
 static const uint32_t FIFO_STATUS_ADDRESS     = 0x0000002c;
+static const uint32_t DRP_COMMAND_ADDRESS     = 0x00000030;
+static const uint32_t DRP_WRITE_DATA_ADDRESS  = 0x00000034;
+static const uint32_t DRP_STATUS_ADDRESS      = 0x00000038;
+static const uint32_t DRP_RESET_ADDRESS       = 0x0000003c;
 static const uint32_t FILTER_ADDRESS          = 0x00000100;
 static const uint32_t FILTER_OWN_ADDRESS      = 0x00000104;
 static const uint32_t FILTER_GROUPS_ADDRESS   = 0x00000110;
@@ -161,6 +166,18 @@ enum CounterWord : uint32_t {
 // The monitor of the kernel fixes the start of every clock group and the word count.
 static_assert(TX_PACKETS == 7 && RX_PACKETS == 47 && RX_BAD_FCS == 79 && RX_FIFO_MAX == 171 && COUNTER_WORDS == 182,
               "the counter words must follow the kernel monitor");
+
+// The DRP command starts one access, bits 9:0 address an attribute of the MAC and DRP_WRITE selects a write.
+// The status carries the data of the last read in bits 15:0 and DRP_BUSY while an access runs.
+static const uint32_t DRP_WRITE = 0x00010000;
+static const uint32_t DRP_BUSY  = 0x80000000;
+
+// DRP addresses of the pause frame attributes of the MAC from PG203, a 48 bit value takes three words, the low word first.
+static const uint32_t ATTRIBUTE_TX_OPCODE_GPP    = 0x006;
+static const uint32_t ATTRIBUTE_TX_ETHERTYPE_PPP = 0x007;
+static const uint32_t ATTRIBUTE_TX_OPCODE_PPP    = 0x008;
+static const uint32_t ATTRIBUTE_TX_SA_GPP        = 0x012;
+static const uint32_t ATTRIBUTE_TX_SA_PPP        = 0x01e;
 
 // masks for link status bits
 static const uint32_t RX_STATUS        = 0x00000001;
@@ -788,10 +805,50 @@ public:
         return read_address(FILTER_OWN_ADDRESS) & 0xffffffffffffull;
     }
 
+    // A nonzero address also becomes the source of the pause frames, see set_pause_source.
     void set_address(uint64_t mac)
     {
         if (mac >> 48 || (mac >> 40) & 1) throw std::invalid_argument("the own address must be a 48 bit unicast address");
         write_address(FILTER_OWN_ADDRESS, mac, false);
+        if (mac != 0 && pause_source() != mac) set_pause_source(mac);
+    }
+
+    // Source address of the global and priority pause frames the MAC sends.
+    uint64_t pause_source()
+    {
+        if (is_sw_emu) return sw_emu_pause_source;
+        return read_mac_attribute48(ATTRIBUTE_TX_SA_PPP);
+    }
+
+    // The MAC takes the new source in its DRP reset, so the link comes up again afterwards.
+    void set_pause_source(uint64_t mac)
+    {
+        if (mac == 0 || mac >> 48 || (mac >> 40) & 1)
+            throw std::invalid_argument("the pause source must be a nonzero 48 bit unicast address");
+        if (is_sw_emu) {
+            sw_emu_pause_source = mac;
+            return;
+        }
+        check_attribute_map();
+        ip.write_register(DRP_RESET_ADDRESS, 1);
+        for (uint32_t attribute : {ATTRIBUTE_TX_SA_GPP, ATTRIBUTE_TX_SA_PPP})
+            for (uint32_t word = 0; word < 3; word++) write_mac_attribute(attribute + word, uint16_t(mac >> (16 * word)));
+        ip.write_register(DRP_RESET_ADDRESS, 0);
+        if (read_mac_attribute48(ATTRIBUTE_TX_SA_GPP) != mac || read_mac_attribute48(ATTRIBUTE_TX_SA_PPP) != mac)
+            throw std::runtime_error("the MAC did not take the pause source address");
+    }
+
+    // Attributes of the MAC through its dynamic reconfiguration port, addresses as in the DRP map of PG203.
+    // The sw_emu kernel has no MAC, reads return zero and writes are ignored.
+    uint16_t read_mac_attribute(uint32_t attribute)
+    {
+        return drp_access(attribute, false, 0);
+    }
+
+    // PG203 asks for the DRP reset while an attribute changes.
+    void write_mac_attribute(uint32_t attribute, uint16_t value)
+    {
+        drp_access(attribute, true, value);
     }
 
     std::vector<uint64_t> groups()
@@ -1092,7 +1149,43 @@ private:
     uint32_t sw_emu_configuration = 0;
     uint32_t sw_emu_control = CONTROL_RX_PAUSE | CONTROL_TX_PAUSE;
     uint32_t sw_emu_pause_timing = 0x7fffffff;
+    uint64_t sw_emu_pause_source = 0;
     std::vector<unsigned int> sw_emu_filter;
+    bool attribute_map_checked = false;
+
+    uint16_t drp_access(uint32_t attribute, bool write, uint16_t value)
+    {
+        if (is_sw_emu) return 0;
+        if (write) ip.write_register(DRP_WRITE_DATA_ADDRESS, value);
+        ip.write_register(DRP_COMMAND_ADDRESS, (write ? DRP_WRITE : 0) | (attribute & 0x3ff));
+        // An access takes microseconds on hardware, the deadline only bounds a MAC that never answers.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        uint32_t status = ip.read_register(DRP_STATUS_ADDRESS);
+        while (status & DRP_BUSY) {
+            if (std::chrono::steady_clock::now() > deadline)
+                throw std::runtime_error("the DRP of the MAC does not answer");
+            status = ip.read_register(DRP_STATUS_ADDRESS);
+        }
+        return uint16_t(status);
+    }
+
+    uint64_t read_mac_attribute48(uint32_t attribute)
+    {
+        uint64_t value = 0;
+        for (uint32_t word = 0; word < 3; word++) value |= uint64_t(read_mac_attribute(attribute + word)) << (16 * word);
+        return value;
+    }
+
+    // The fields next to the source addresses hold known values, a mismatch means the address map is wrong
+    // and no attribute gets written.
+    void check_attribute_map()
+    {
+        if (attribute_map_checked) return;
+        if (read_mac_attribute(ATTRIBUTE_TX_OPCODE_GPP) != 0x0001 || read_mac_attribute(ATTRIBUTE_TX_ETHERTYPE_PPP) != 0x8808 ||
+            read_mac_attribute(ATTRIBUTE_TX_OPCODE_PPP) != 0x0101)
+            throw std::runtime_error("the DRP attributes of the MAC do not match the expected map");
+        attribute_map_checked = true;
+    }
 
     static uint32_t group_address(unsigned entry)
     {

@@ -84,6 +84,7 @@ set(_ETHERNET_FLOW_RTL
     ${ETHERNET_FLOW_DIR}/rtl/ethernet_flow.v.template.v
     ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_control_s_axi.v
     ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_configuration.v
+    ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_drp.v
     ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_filter.v
     ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_io.v
     ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_monitor.v

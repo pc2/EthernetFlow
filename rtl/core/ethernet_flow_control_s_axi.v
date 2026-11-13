@@ -15,6 +15,10 @@
 //                               bits 6:4 priority, bit 7 priority flow control on that priority instead of global pause
 //   0x028 pause timing      RW  bits 15:0 pause quanta, bits 31:16 refresh quanta
 //   0x02c fifo status       RO  FIFO threshold flags
+//   0x030 drp command       RW  bits 9:0 attribute address of the MAC, bit 16 write, a write starts the access
+//   0x034 drp write data    RW  bits 15:0 data of the next write access
+//   0x038 drp status        RO  bits 15:0 data of the last read access, bit 31 an access is in progress
+//   0x03c drp reset         RW  bit 0 holds the MAC in its DRP reset while attributes change
 //   0x100 filter            RW  bit 0 drop frames for addresses not accepted, bit 1 accept broadcast, bit 2 accept every group
 //   0x104 own address low   RW  last four bytes of the own unicast address, an address of zero is unset
 //   0x108 own address high  RW  bits 15:0 first two bytes of the own unicast address
@@ -60,7 +64,15 @@ module ethernet_flow_control_s_axi #(
     input wire  [31:0]  fifo_thresholds,
     input wire  [31:0]  link_status,
     input wire  [7:0]   fifo_status,
-    input wire  [COUNTER_WORDS*32-1:0] counters
+    input wire  [COUNTER_WORDS*32-1:0] counters,
+    // dynamic reconfiguration of the MAC attributes, drp_start pulses with a write to the command
+    output reg          drp_start,
+    output reg          drp_write,
+    output reg  [9:0]   drp_address,
+    output reg  [15:0]  drp_write_data,
+    output reg          drp_reset,
+    input wire          drp_busy,
+    input wire  [15:0]  drp_read_data
 );
 
 // Word indices of the registers, the counters follow WORD_COUNTERS.
@@ -73,6 +85,10 @@ localparam [9:0]
     WORD_CONTROL         = 10'h009,
     WORD_PAUSE_TIMING    = 10'h00a,
     WORD_FIFO_STATUS     = 10'h00b,
+    WORD_DRP_COMMAND     = 10'h00c,
+    WORD_DRP_WRITE_DATA  = 10'h00d,
+    WORD_DRP_STATUS      = 10'h00e,
+    WORD_DRP_RESET       = 10'h00f,
     WORD_FILTER          = 10'h040,
     WORD_OWN_LOW         = 10'h041,
     WORD_OWN_HIGH        = 10'h042,
@@ -150,7 +166,13 @@ always @(posedge ACLK) begin
         filter_control <= FILTER_DEFAULT;
         filter_own_address <= 48'b0;
         filter_group_valid <= {FILTER_GROUPS{1'b0}};
+        drp_start <= 1'b0;
+        drp_write <= 1'b0;
+        drp_address <= 10'b0;
+        drp_write_data <= 16'b0;
+        drp_reset <= 1'b0;
     end else if (write_now) begin
+        drp_start <= 1'b0;
         if (group_write && !group_write_word[0]) begin
             group_address[group_write_index][31:0] <=
                 (group_address[group_write_index][31:0] & ~write_mask) | (write_data & write_mask);
@@ -168,8 +190,17 @@ always @(posedge ACLK) begin
             WORD_OWN_LOW:       filter_own_address[31:0] <= (filter_own_address[31:0] & ~write_mask) | (write_data & write_mask);
             WORD_OWN_HIGH:      filter_own_address[47:32] <=
                                     (filter_own_address[47:32] & ~write_mask[15:0]) | (write_data[15:0] & write_mask[15:0]);
+            WORD_DRP_COMMAND: begin
+                drp_address <= write_data[9:0];
+                drp_write <= write_data[16];
+                drp_start <= 1'b1;
+            end
+            WORD_DRP_WRITE_DATA: drp_write_data <= (drp_write_data & ~write_mask[15:0]) | (write_data[15:0] & write_mask[15:0]);
+            WORD_DRP_RESET:      if (write_strobe[0]) drp_reset <= write_data[0];
             default: ;
         endcase
+    end else begin
+        drp_start <= 1'b0;
     end
 end
 
@@ -214,6 +245,10 @@ always @(posedge ACLK) begin
                 WORD_CONTROL:         read_data <= {24'b0, control};
                 WORD_PAUSE_TIMING:    read_data <= pause_timing;
                 WORD_FIFO_STATUS:     read_data <= {24'b0, fifo_status};
+                WORD_DRP_COMMAND:     read_data <= {15'b0, drp_write, 6'b0, drp_address};
+                WORD_DRP_WRITE_DATA:  read_data <= {16'b0, drp_write_data};
+                WORD_DRP_STATUS:      read_data <= {drp_busy, 15'b0, drp_read_data};
+                WORD_DRP_RESET:       read_data <= {31'b0, drp_reset};
                 WORD_FILTER:          read_data <= {29'b0, filter_control};
                 WORD_OWN_LOW:         read_data <= filter_own_address[31:0];
                 WORD_OWN_HIGH:        read_data <= {16'b0, filter_own_address[47:32]};

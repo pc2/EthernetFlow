@@ -23,6 +23,10 @@ create_ip -name cmac_usplus \
           -module_name cmac_usplus_$instance \
           -dir ./ip_creation
 
+# Pause frames leave with this locally administered source address until the host sets the address of the port through the DRP.
+# Switches drop frames with an all zero source address, which is the default of the IP.
+set pause_source [format 0x02000000%02XFE $instance]
+
 # Every control and status signal is a port, so the kernel owns the register map.
 # Both pause directions are generated, the received pause frames stop the TX stream
 # and the RX FIFO thresholds request pause frames from the link partner.
@@ -48,7 +52,9 @@ set_property -dict [list CONFIG.CMAC_CAUI4_MODE {1} \
                          CONFIG.ENABLE_AXI_INTERFACE {0} \
                          CONFIG.ENABLE_TIME_STAMPING {0} \
                          CONFIG.ENABLE_PIPELINE_REG {1} \
-                         CONFIG.INCLUDE_RS_FEC {1}] \
+                         CONFIG.INCLUDE_RS_FEC {1} \
+                         CONFIG.TX_SA_GPP $pause_source \
+                         CONFIG.TX_SA_PPP $pause_source] \
              [get_ips cmac_usplus_$instance]
 
 generate_target all [get_files ./ip_creation/cmac_usplus_$instance/cmac_usplus_$instance.xci]

@@ -68,6 +68,22 @@ wire [31:0]     fifo_thresholds;
 wire [31:0]     link_status;
 wire [7:0]      fifo_status;
 
+// dynamic reconfiguration of the MAC attributes, the register block in the kernel clock and the DRP in the init clock
+wire            drp_start;
+wire            drp_write;
+wire [9:0]      drp_address;
+wire [15:0]     drp_write_data;
+wire            drp_reset_request;
+wire            drp_busy;
+wire [15:0]     drp_read_data;
+wire            core_drp_reset;
+wire [9:0]      drp_addr;
+wire [15:0]     drp_di;
+wire            drp_en;
+wire            drp_we;
+wire [15:0]     drp_do;
+wire            drp_rdy;
+
 // The software reset holds the MAC, the FIFOs and the link logic in reset.
 // The combined reset is registered, so the reset synchronizers see a flop and no logic.
 reg             ap_rst_n_core = 1'b0;
@@ -119,6 +135,36 @@ xpm_cdc_async_rst reset_sync_2 (
     .src_arst   (ap_rst_n_core),
     .dest_clk   (rx_clk),
     .dest_arst  (ap_rst_n_r)
+);
+
+// The DRP bridge follows the kernel reset only, a core reset must not cut an attribute access.
+wire            ap_rst_n_d;
+
+xpm_cdc_async_rst reset_sync_3 (
+    .src_arst   (ap_rst_n),
+    .dest_clk   (init_clk_i),
+    .dest_arst  (ap_rst_n_d)
+);
+
+ethernet_flow_drp ethernet_flow_drp_0 (
+    .clk            (ap_clk),
+    .rst            (!ap_rst_n),
+    .start          (drp_start),
+    .write          (drp_write),
+    .address        (drp_address),
+    .write_data     (drp_write_data),
+    .reset_request  (drp_reset_request),
+    .busy           (drp_busy),
+    .read_data      (drp_read_data),
+    .drp_clk        (init_clk_i),
+    .drp_rst        (!ap_rst_n_d),
+    .core_drp_reset (core_drp_reset),
+    .drp_addr       (drp_addr),
+    .drp_di         (drp_di),
+    .drp_en         (drp_en),
+    .drp_we         (drp_we),
+    .drp_do         (drp_do),
+    .drp_rdy        (drp_rdy)
 );
 
 // control bits in the MAC clock domains
@@ -733,14 +779,14 @@ cmac_usplus_@@@instance@@@ cmac_usplus_@@@instance@@@_0 (
   .tx_unfout                            (tx_unfout),
   .tx_preamblein                        (56'b0),
   .usr_tx_reset                         (usr_tx_reset),
-  .core_drp_reset                       (1'b0),
+  .core_drp_reset                       (core_drp_reset),
   .drp_clk                              (init_clk),
-  .drp_addr                             (10'b0),
-  .drp_di                               (16'b0),
-  .drp_en                               (1'b0),
-  .drp_do                               (),
-  .drp_rdy                              (),
-  .drp_we                               (1'b0)
+  .drp_addr                             (drp_addr),
+  .drp_di                               (drp_di),
+  .drp_en                               (drp_en),
+  .drp_do                               (drp_do),
+  .drp_rdy                              (drp_rdy),
+  .drp_we                               (drp_we)
 );
 `else
 ethernet_flow_cmac_stub #(
@@ -784,6 +830,13 @@ ethernet_flow_cmac_stub #(
   .stat_tx_broadcast                    (stat_tx_broadcast),
   .stat_tx_vlan                         (stat_tx_vlan),
   .stat_tx_pause_valid                  (stat_tx_pause_valid),
+  .core_drp_reset                       (core_drp_reset),
+  .drp_addr                             (drp_addr),
+  .drp_di                               (drp_di),
+  .drp_en                               (drp_en),
+  .drp_we                               (drp_we),
+  .drp_do                               (drp_do),
+  .drp_rdy                              (drp_rdy),
   .ctl_rx_enable                        (ctl_rx_enable),
   .stat_rx_remote_fault                 (stat_rx_remote_fault),
   .stat_rx_status                       (stat_rx_status),
@@ -1124,7 +1177,14 @@ ethernet_flow_control_s_axi #(
   .fifo_thresholds      (fifo_thresholds),
   .link_status          (link_status),
   .fifo_status          (fifo_status),
-  .counters             (counters)
+  .counters             (counters),
+  .drp_start            (drp_start),
+  .drp_write            (drp_write),
+  .drp_address          (drp_address),
+  .drp_write_data       (drp_write_data),
+  .drp_reset            (drp_reset_request),
+  .drp_busy             (drp_busy),
+  .drp_read_data        (drp_read_data)
 );
 
 endmodule

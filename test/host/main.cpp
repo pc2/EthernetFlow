@@ -253,9 +253,11 @@ int main(int argc, char *argv[]) {
   // The emulated MACs register their ports while the links come up.
   std::vector<std::unique_ptr<Port>> ports;
   for (uint32_t index : config.ports) ports.push_back(std::make_unique<Port>(index, device, uuid));
-  // The Ethernet switch ports run without RS-FEC, so the setting is applied before the links come up.
+  // The Ethernet switch ports run with RS-FEC, so the setting is applied before the links come up.
   if (config.rs_fec >= 0)
     for (auto &port : ports) port->mac.set_rs_fec(config.rs_fec == 1);
+  // The own address also becomes the source of the pause frames, which restarts the link, so it is set before the wait.
+  for (auto &port : ports) port->mac.set_address(MacAddress::unicast(uint32_t(rank), port->index).value());
   std::vector<LinkRecord> link_records;
   int down = 0;
   for (auto &port : ports) {
@@ -300,16 +302,17 @@ int main(int argc, char *argv[]) {
       mac.set_pause_priority(config.pause == "global" ? ethernet_flow::PAUSE_GLOBAL : std::stoi(config.pause));
     }
     if (config.rx_filter) {
-      mac.set_address(MacAddress::unicast(uint32_t(rank), port->index).value());
       mac.set_broadcast(true);
       if (roles.member) mac.join_group(MacAddress::group(port->index).value());
       mac.set_filter(true);
     } else {
       mac.set_filter(false);
     }
+    const uint64_t pause_source = mac.pause_source();
     std::cout << "[rank " << rank << " port " << port->index << "] pause "
               << (mac.rx_pause_enabled() || mac.tx_pause_enabled() ? EthernetFlow::pause_name(mac.pause_priority())
                                                                    : "off")
+              << " from " << MacAddress{uint32_t(pause_source >> 32), uint32_t(pause_source)}.to_string()
               << ", receive filter " << (config.rx_filter ? "on" : "off")
               << (config.rx_filter && roles.member ? ", group member" : "") << std::endl;
   }
