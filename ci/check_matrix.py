@@ -5,7 +5,8 @@ from pathlib import Path
 
 DIRECT_TESTS = {'check_direct', 'direct', 'pause', 'pfc', 'nopause'}
 PAIR_TESTS = {'check_pair', 'pair'}
-TESTS = DIRECT_TESTS | PAIR_TESTS | {'check_link', 'unicast', 'bidir', 'incast', 'multicast', 'groups', 'sizes',
+LOOP_TESTS = {'loop_pause', 'loop_pfc', 'loop_nopause'}
+TESTS = DIRECT_TESTS | PAIR_TESTS | LOOP_TESTS | {'check_link', 'unicast', 'bidir', 'incast', 'multicast', 'groups', 'sizes',
                                      'depth', 'soak', 'pfc_switch', 'pfc_incast', 'dual', 'gaps'}
 PAUSE_VALUES = {'off', 'global'} | {str(priority) for priority in range(8)}
 MODES = {'unicast', 'bidir', 'multicast', 'incast'}
@@ -68,7 +69,9 @@ def main(directory):
             raise ValueError('direct links need an even rank count')
         if test in PAIR_TESTS and ranks != 1:
             raise ValueError('{} connects the two ports of one card and runs one rank'.format(test))
-        if test not in PAIR_TESTS | {'check_link'} and ranks < 2:
+        if test in LOOP_TESTS and ranks != 1:
+            raise ValueError('{} loops the ports of one card back and runs one rank'.format(test))
+        if test not in PAIR_TESTS | LOOP_TESTS | {'check_link'} and ranks < 2:
             raise ValueError('{} needs at least two ranks'.format(test))
         if test == 'pfc_incast' and ranks < 3:
             raise ValueError('incast through the switch needs at least two senders')

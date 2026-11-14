@@ -244,6 +244,9 @@ wire            ctl_tx_send_idle;
 wire            ctl_tx_test_pattern;
 wire [8:0]      ctl_tx_pause_req;
 wire [8:0]      ctl_tx_pause_enable;
+// The MAC turns received global and priority pause frames into pause requests, the hw_emu stub follows the same enables.
+wire            ctl_rx_enable_gpp = 1'b1;
+wire            ctl_rx_enable_ppp = 1'b1;
 wire            rx_aligned_t;
 
 wire            stat_rx_aligned;
@@ -691,19 +694,20 @@ cmac_usplus_@@@instance@@@ cmac_usplus_@@@instance@@@_0 (
   .stat_tx_vlan                         (stat_tx_vlan),
   .stat_tx_packet_small                 (stat_tx_packet_small),
   .stat_tx_packet_large                 (stat_tx_packet_large),
-  // Global and priority pause frames are recognised by their standard destination, type and opcode.
+  // A pause frame acts only through the pause packet checks, global (gpp) and priority (ppp), which match the standard destination, type and opcode of the IP configuration.
+  // The control packet checks (gcp, pcp) only keep MAC control frames out of the receive stream.
   .ctl_rx_check_etype_gcp               (1'b1),
-  .ctl_rx_check_etype_gpp               (1'b0),
+  .ctl_rx_check_etype_gpp               (1'b1),
   .ctl_rx_check_etype_pcp               (1'b1),
-  .ctl_rx_check_etype_ppp               (1'b0),
+  .ctl_rx_check_etype_ppp               (1'b1),
   .ctl_rx_check_mcast_gcp               (1'b1),
-  .ctl_rx_check_mcast_gpp               (1'b0),
+  .ctl_rx_check_mcast_gpp               (1'b1),
   .ctl_rx_check_mcast_pcp               (1'b1),
-  .ctl_rx_check_mcast_ppp               (1'b0),
+  .ctl_rx_check_mcast_ppp               (1'b1),
   .ctl_rx_check_opcode_gcp              (1'b1),
-  .ctl_rx_check_opcode_gpp              (1'b0),
+  .ctl_rx_check_opcode_gpp              (1'b1),
   .ctl_rx_check_opcode_pcp              (1'b1),
-  .ctl_rx_check_opcode_ppp              (1'b0),
+  .ctl_rx_check_opcode_ppp              (1'b1),
   .ctl_rx_check_sa_gcp                  (1'b0),
   .ctl_rx_check_sa_gpp                  (1'b0),
   .ctl_rx_check_sa_pcp                  (1'b0),
@@ -713,9 +717,9 @@ cmac_usplus_@@@instance@@@ cmac_usplus_@@@instance@@@_0 (
   .ctl_rx_check_ucast_pcp               (1'b0),
   .ctl_rx_check_ucast_ppp               (1'b0),
   .ctl_rx_enable_gcp                    (1'b1),
-  .ctl_rx_enable_gpp                    (1'b0),
+  .ctl_rx_enable_gpp                    (ctl_rx_enable_gpp),
   .ctl_rx_enable_pcp                    (1'b1),
-  .ctl_rx_enable_ppp                    (1'b0),
+  .ctl_rx_enable_ppp                    (ctl_rx_enable_ppp),
   .ctl_rx_pause_ack                     (9'b0),
   .ctl_rx_pause_enable                  (9'h1ff),
   .ctl_rx_enable                        (ctl_rx_enable),
@@ -837,6 +841,8 @@ ethernet_flow_cmac_stub #(
   .drp_we                               (drp_we),
   .drp_do                               (drp_do),
   .drp_rdy                              (drp_rdy),
+  .ctl_rx_enable_gpp                    (ctl_rx_enable_gpp),
+  .ctl_rx_enable_ppp                    (ctl_rx_enable_ppp),
   .ctl_rx_enable                        (ctl_rx_enable),
   .stat_rx_remote_fault                 (stat_rx_remote_fault),
   .stat_rx_status                       (stat_rx_status),

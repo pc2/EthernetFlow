@@ -253,9 +253,14 @@ int main(int argc, char *argv[]) {
   // The emulated MACs register their ports while the links come up.
   std::vector<std::unique_ptr<Port>> ports;
   for (uint32_t index : config.ports) ports.push_back(std::make_unique<Port>(index, device, uuid));
-  // The Ethernet switch ports run with RS-FEC, so the setting is applied before the links come up.
-  if (config.rs_fec >= 0)
-    for (auto &port : ports) port->mac.set_rs_fec(config.rs_fec == 1);
+  // The transceiver loopback and RS-FEC take effect with a core reset, so both precede the link wait.
+  for (auto &port : ports) {
+    if (config.pma_loopback) port->mac.set_loopback(true);
+    if (config.rs_fec >= 0)
+      port->mac.set_rs_fec(config.rs_fec == 1);
+    else if (config.pma_loopback)
+      port->mac.reset_core();
+  }
   // The own address also becomes the source of the pause frames, which restarts the link, so it is set before the wait.
   for (auto &port : ports) port->mac.set_address(MacAddress::unicast(uint32_t(rank), port->index).value());
   std::vector<LinkRecord> link_records;

@@ -105,6 +105,26 @@ ITERATIONS=1000
 STRICT=0
 FIXED_LINKS=1
 
+# Both ports of one card loop back inside their transceivers, the slow receiver must pause its own sender without loss.
+TEST=loop_pause,loop_pfc
+RUN_RANKS=1
+PORTS=0+1
+SIZES=64+1500+9000
+PKTS=100000
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
+# The same receiver without flow control must lose frames, which shows that the loopback cases above congest the link.
+TEST=loop_nopause
+RUN_RANKS=1
+PORTS=0+1
+SIZES=64+1500+9000
+PKTS=100000
+ITERATIONS=1
+STRICT=0
+FIXED_LINKS=1
+
 # Priority flow control through the switch, a slow receiver and two senders into one port.
 TEST=pfc_switch
 RUN_RANKS=2

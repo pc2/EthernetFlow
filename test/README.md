@@ -60,6 +60,7 @@ The ports warm up one after another, the measured cases run on both ports togeth
 `--rx-interval N` lets the receiver read at most one beat in N cycles, so with four it falls well below the line rate at every frame size and congests its link.
 `--expect-pause` fails a row of the measured cases unless the path congested, `receivers` must have sent pause frames, `senders` must have received pause frames and been paused, `both` asks for both.
 The warmup and the drain runs read at full speed without expectations.
+`--pma-loopback` loops every port back inside its transceiver, so one rank sends to itself and flow control runs without the link partner.
 The CSV records the pause setting and the read interval of every row.
 
 The PC2 Ethernet switch is a Huawei CloudEngine 9860, its FPGA ports are meant to run priority flow control on priority 3 with port priority 3, so the untagged test frames land in the lossless queue.
@@ -138,9 +139,12 @@ A row fails when its port received damaged frames, `--tolerate-link-errors` pass
 | `pause` | 2 | A receiver reading one beat in four cycles over a point to point link with global pause, which must stay lossless and pause the sender, strict. |
 | `pfc` | 2 | The same with priority flow control on `PFC_PRIORITY`, strict. |
 | `nopause` | 2 | The same receiver without flow control, which must lose frames to show that the link congests. |
+| `loop_pause` | 1 | The slow receiver with global pause on both ports of one card looped back inside the transceivers, strict. |
+| `loop_pfc` | 1 | The same with priority flow control on `PFC_PRIORITY`, strict. |
+| `loop_nopause` | 1 | The same without flow control, which must lose frames. |
 | `pfc_switch` | 2 | The slow receiver behind the switch with priority flow control, the receiver must send pause frames. |
 | `pfc_incast` | 3, 9 | Senders into one port behind the switch with priority flow control, the switch must pause the senders. |
 
-The matrix in `ci/matrix/hw-run.txt` defines 17 jobs with `FIXED_LINKS=1`, so CI runs only the switch cases with up to three ranks on n2fpga01, `ci/check_matrix.py` validates it.
+The matrix in `ci/matrix/hw-run.txt` defines 20 jobs with `FIXED_LINKS=1`, so CI runs only the switch and loopback cases with up to three ranks on n2fpga01, `ci/check_matrix.py` validates it.
 The direct, pair and multi node cases stay in the matrix as comments for nodes behind the optical switch.
 The CI pipeline and the evaluation book are described in the [library README](../README.md).

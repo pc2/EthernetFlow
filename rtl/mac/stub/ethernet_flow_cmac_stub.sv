@@ -11,6 +11,8 @@
 // The received pause classes and times come out on one bus with 16 bits per class instead of the nine ports of the CMAC.
 // The DRP answers from an attribute memory that holds the pause frame fields at the addresses of the CMAC,
 // the pause frames carry its source addresses, and the DRP reset leaves the emulated link up.
+// Like the CMAC the stub pauses on received global and priority pause frames only with their pause packet checks enabled.
+// Every MAC control frame stays out of the receive stream.
 // A quanta lasts one cycle, the time the stub takes for one 64 byte beat, and one quanta and refresh time serve every class.
 `include "ethernet_flow_define.v"
 
@@ -37,6 +39,8 @@ module ethernet_flow_cmac_stub #(
     input  wire [63:0]  tx_axis_tkeep,
     // Control
     input  wire         ctl_rx_enable,
+    input  wire         ctl_rx_enable_gpp,
+    input  wire         ctl_rx_enable_ppp,
     input  wire         ctl_tx_enable,
     input  wire [8:0]   ctl_tx_pause_enable,
     input  wire [8:0]   ctl_tx_pause_req,
@@ -397,12 +401,12 @@ module ethernet_flow_cmac_stub #(
                 stat_rx_total_bytes <= byte_count(rx_keep);
                 stat_rx_total_good_bytes <= byte_count(rx_keep);
                 stat_rx_multicast <= 1'b1;
-                if (rx_opcode == 16'h0001) begin
+                if (rx_opcode == 16'h0001 && ctl_rx_enable_gpp) begin
                     stat_rx_pause <= 1'b1;
                     pause_timer[8] <= field(rx_data, 16);
                     stat_rx_pause_valid[8] <= 1'b1;
                     stat_rx_pause_quanta[8*16 +: 16] <= field(rx_data, 16);
-                end else if (rx_opcode == 16'h0101) begin
+                end else if (rx_opcode == 16'h0101 && ctl_rx_enable_ppp) begin
                     stat_rx_user_pause <= 1'b1;
                     for (int i = 0; i < 8; i++) begin
                         if (rx_data[17*8 + i]) begin

@@ -35,6 +35,10 @@ case "$TEST" in
   pause) mode=unicast; links=direct; host_args+=(--pause global "${slow_receiver[@]}" --expect-pause both) ;;
   pfc) mode=unicast; links=direct; host_args+=(--pause "$pfc_priority" "${slow_receiver[@]}" --expect-pause both) ;;
   nopause) mode=unicast; links=direct; host_args+=(--pause off "${slow_receiver[@]}") ;;
+  # Every port loops back inside its transceiver, so one card tests flow control without the switch.
+  loop_pause) mode=unicast; host_args+=(--pma-loopback --pause global "${slow_receiver[@]}" --expect-pause both) ;;
+  loop_pfc) mode=unicast; host_args+=(--pma-loopback --pause "$pfc_priority" "${slow_receiver[@]}" --expect-pause both) ;;
+  loop_nopause) mode=unicast; host_args+=(--pma-loopback --pause off "${slow_receiver[@]}") ;;
   pfc_switch) mode=unicast; host_args+=(--pause "$pfc_priority" "${slow_receiver[@]}" --expect-pause receivers) ;;
   pfc_incast) mode=incast; host_args+=(--pause "$pfc_priority" --expect-pause senders) ;;
   *) echo "unknown TEST: $TEST" >&2; exit 1 ;;

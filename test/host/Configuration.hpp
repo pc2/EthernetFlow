@@ -80,6 +80,7 @@ public:
   std::string pause;  // off, global or a priority, empty keeps the image default.
   uint32_t rx_interval = 1;
   uint32_t gap_frames = 0;
+  bool pma_loopback = false;
   uint32_t gap_cycles = 64;
   uint32_t expect_pause = 0;
   bool rx_filter = true;
@@ -117,6 +118,8 @@ public:
         ("rs-fec", "RS-FEC at link up, 0 or 1, unset keeps the image default", cxxopts::value<std::string>()->default_value(""))
         ("pause", "Flow control: off, global, or a priority from 0 to 7 for priority flow control, unset keeps the image default",
          cxxopts::value<std::string>()->default_value(""))
+        ("pma-loopback", "Every port loops its frames back inside its transceiver, nothing reaches the link partner",
+         cxxopts::value<bool>()->default_value("false"))
         ("gap-frames", "Senders of the measured cases pause after every group of this many frames, zero sends without pauses",
          cxxopts::value<uint32_t>()->default_value("0"))
         ("gap-cycles", "Kernel cycles of every pause of a sender", cxxopts::value<uint32_t>()->default_value("64"))
@@ -174,6 +177,7 @@ public:
     if (!pause_values.count(pause)) fail_configuration("pause must be off, global or a priority from 0 to 7");
     rx_interval = result["rx-interval"].as<uint32_t>();
     gap_frames = result["gap-frames"].as<uint32_t>();
+    pma_loopback = result["pma-loopback"].as<bool>();
     gap_cycles = result["gap-cycles"].as<uint32_t>();
     if (rx_interval == 0) fail_configuration("rx-interval must be positive");
     const std::string expect = result["expect-pause"].as<std::string>();
