@@ -35,7 +35,8 @@ if(NOT DEFINED ETHERNET_FLOW_DIR)
     get_filename_component(ETHERNET_FLOW_DIR "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 endif()
 
-set(ETHERNET_FLOW_BUILD_DIR "${ETHERNET_FLOW_DIR}/build"
+# Every consumer builds the kernels in its own build tree, so two applications with different parameters never share them.
+set(ETHERNET_FLOW_BUILD_DIR "${CMAKE_BINARY_DIR}/ethernet-flow"
     CACHE PATH "EthernetFlow kernel build directory")
 
 find_path(ETHERNET_FLOW_INCLUDE_DIR
@@ -69,9 +70,9 @@ endif()
 
 # Forward ETHERNET_FLOW_<VAR> into <VAR>=value on the Makefile invocation.
 set(_ETHERNET_FLOW_MAKE_ARGS BUILD_DIR=${ETHERNET_FLOW_BUILD_DIR})
-foreach(var BOARD PLATFORM PART PADDING_MODE RS_FEC PAUSE_QUANTA PAUSE_REFRESH PAUSE_PRIORITY RX_FILTER RX_FILTER_GROUPS
-            RX_FIFO_SIZE RX_FIFO_PROG_FULL RX_FIFO_PROG_EMPTY TX_FIFO_SIZE
-            INIT_CLK CMAC_VERSION)
+# The board file sets the part, the MAC sites, the transceivers and the clocks, so they are no application parameters.
+foreach(var BOARD PLATFORM PADDING_MODE FEC MAX_FRAME PAUSE_PRIORITY RX_FILTER RX_FILTER_GROUPS
+            RX_FIFO_SIZE TX_FIFO_SIZE PAUSE_QUANTA PAUSE_REFRESH RX_FIFO_PROG_FULL RX_FIFO_PROG_EMPTY)
     if(DEFINED ETHERNET_FLOW_${var})
         list(APPEND _ETHERNET_FLOW_MAKE_ARGS "${var}=${ETHERNET_FLOW_${var}}")
     endif()
@@ -91,6 +92,7 @@ set(_ETHERNET_FLOW_RTL
     ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_padding.v
     ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_pause.v
     ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_sync_bus.v
+    ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_tx_guard.v
     ${ETHERNET_FLOW_DIR}/rtl/mac/cmac_usplus/ethernet_flow_link.v
 )
 

@@ -22,6 +22,7 @@
 // BIP-8 errors and sync header errors of PCS lanes 0 to 19,
 // then the maximum RX FIFO fill, the pause in flight maximum, the last received pause time of classes 0 to 8 with two classes per word,
 // and the PCS lane number of every received lane with six lanes per word.
+// Word order of counters_kernel, frames the length guard cut at the transmit limit, then received frames delivered with the error mark.
 // The link events in order are aligned lost, status lost, block lock lost, sync error, alignment error, misalignment, high bit error rate,
 // local fault, remote fault, received local fault, internal local fault, lane marker error, lane marker length error,
 // lane marker repeat error and RS-FEC high symbol error rate.
@@ -35,8 +36,11 @@ module ethernet_flow_monitor(
     input wire        rx_tvalid,
     input wire        rx_tready,
     input wire        rx_tlast,
+    input wire        rx_tuser,
+    input wire        tx_oversize,
     input wire [31:0] tx_fifo_count,
     output wire [7*32-1:0] counters_k,
+    output wire [2*32-1:0] counters_kernel,
 
     input wire        tx_clk,
     input wire        tx_rst,
@@ -138,6 +142,8 @@ reg [63:0] rx_frames;
 reg [63:0] tx_stall_cycles;
 reg [31:0] tx_fifo_fill;
 reg [31:0] tx_fifo_max;
+reg [31:0] tx_oversize_frames;
+reg [31:0] rx_marked_frames;
 
 always @(posedge clk) begin
     tx_fifo_fill <= tx_fifo_count;
@@ -146,7 +152,15 @@ always @(posedge clk) begin
         rx_frames <= 64'b0;
         tx_stall_cycles <= 64'b0;
         tx_fifo_max <= 32'b0;
+        tx_oversize_frames <= 32'b0;
+        rx_marked_frames <= 32'b0;
     end else begin
+        if (tx_oversize) begin
+            tx_oversize_frames <= tx_oversize_frames + 1'b1;
+        end
+        if (rx_tvalid && rx_tready && rx_tlast && rx_tuser) begin
+            rx_marked_frames <= rx_marked_frames + 1'b1;
+        end
         if (tx_tvalid && tx_tready && tx_tlast) begin
             tx_frames <= tx_frames + 1'b1;
         end
@@ -163,6 +177,7 @@ always @(posedge clk) begin
 end
 
 assign counters_k = {tx_fifo_max, tx_stall_cycles, rx_frames, tx_frames};
+assign counters_kernel = {rx_marked_frames, tx_oversize_frames};
 
 // MAC transmit clock.
 

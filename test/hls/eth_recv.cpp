@@ -65,6 +65,7 @@ extern "C" {
 // addresses, headers, lengths, per source sequence numbers and the payload pattern.
 // A read interval above one reads at most one beat in that many cycles, so the receiver falls behind the link.
 // ack_mode loopback or pair acknowledges every accepted frame to the send kernel of the same or the other port.
+// Accepted frames with the error mark of EthernetFlow at their last beat count as marked.
 void eth_recv(hls::stream<axis_word_t> &rx_axis, data_t *capture_mem, unsigned *status, unsigned local_mac_hi,
               unsigned local_mac_lo, unsigned group_mac_hi, unsigned group_mac_lo, unsigned ethertype,
               unsigned packet_size, unsigned expected_frames, unsigned capture_beats, unsigned idle_timeout_cycles,
@@ -108,7 +109,7 @@ void eth_recv(hls::stream<axis_word_t> &rx_axis, data_t *capture_mem, unsigned *
   }
   data_t capture[CAPTURE_BEATS];
 
-  unsigned frames = 0, foreign = 0, payload_errors = 0, captured = 0, idle = 0, wait = 0;
+  unsigned frames = 0, foreign = 0, payload_errors = 0, captured = 0, idle = 0, wait = 0, marked = 0;
   const unsigned read_gap = read_interval > 1 ? read_interval - 1 : 0;
   ap_uint<64> beats = 0, bytes = 0, cycle = 0, first_cycle = 0, last_cycle = 0;
   unsigned beat_in_frame = 0, frame_sequence = 0, frame_source = 0;
@@ -172,6 +173,7 @@ recv_loop:
         if (word.last) {
           if (accepted) {
             frames++;
+            if (word.user) marked++;
             // A full stream drops the acknowledgement, so a sender that does not wait for it cannot stall the receiver.
             ack_word_t ack;
             ack.data = 0;
@@ -238,8 +240,9 @@ capture_loop:
   status[RX_IDLE_TIMEOUT] = timed_out ? 1u : 0u;
   status[RX_SOURCES] = acc.sources;
   status[RX_CAPTURED_BEATS] = captured;
+  status[RX_MARKED] = marked;
 status_loop:
-  for (unsigned i = RX_CAPTURED_BEATS + 1; i < RX_WORDS; i++) {
+  for (unsigned i = RX_MARKED + 1; i < RX_WORDS; i++) {
 #pragma HLS PIPELINE II = 1
     status[i] = 0;
   }

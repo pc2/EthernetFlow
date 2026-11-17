@@ -6,12 +6,16 @@
 `include "ethernet_flow_define.v"
 
 // AXI-Lite register map of the kernel, every address is a 32 bit word.
-//   0x010 core reset        RW  bit 0 holds the MAC and the FIFOs in reset
+//   0x000 id                RO  0x45464c57, the characters EFLW
+//   0x004 version           RO  version of this register map and of the counter layout
+//   0x008 mac               RO  bits 3:0 MAC kind, 15:4 line rate in Gbit/s, 23:16 stream width in bytes, 31:24 supported FEC modes
+//   0x00c layout            RO  bits 7:0 PCS lanes, 15:8 FEC lanes, 31:16 counter words
+//   0x010 reset             RW  bit 0 holds the MAC and the FIFOs in reset, writing bit 1 returns every setting to its build default
 //   0x014 counter reset     RW  bit 0 clears every counter
 //   0x018 configuration     RO  build parameters
 //   0x01c fifo thresholds   RO  RX FIFO pause thresholds in beats
 //   0x020 link status       RO  link state bits
-//   0x024 control           RW  bit 0 RS-FEC, bit 1 loopback, bit 2 honor received pause, bit 3 request pause,
+//   0x024 control           RW  bit 1 loopback, bit 2 honor received pause, bit 3 request pause,
 //                               bits 6:4 priority, bit 7 priority flow control on that priority instead of global pause
 //   0x028 pause timing      RW  bits 15:0 pause quanta, bits 31:16 refresh quanta
 //   0x02c fifo status       RO  FIFO threshold flags
@@ -19,6 +23,8 @@
 //   0x034 drp write data    RW  bits 15:0 data of the next write access
 //   0x038 drp status        RO  bits 15:0 data of the last read access, bit 31 an access is in progress
 //   0x03c drp reset         RW  bit 0 holds the MAC in its DRP reset while attributes change
+//   0x040 fec               RW  bits 3:0 FEC mode, the MAC takes it with the next core reset
+//   0x044 max frame         RW  bits 13:0 longest transmitted frame in bytes without the frame check sequence
 //   0x100 filter            RW  bit 0 drop frames for addresses not accepted, bit 1 accept broadcast, bit 2 accept every group
 //   0x104 own address low   RW  last four bytes of the own unicast address, an address of zero is unset
 //   0x108 own address high  RW  bits 15:0 first two bytes of the own unicast address
@@ -28,7 +34,7 @@
 // A write takes effect once its address and its data arrived in either order.
 // A read answers two cycles after its address, the second cycle selects the word from the registered address.
 module ethernet_flow_control_s_axi #(
-    parameter integer COUNTER_WORDS = 182,
+    parameter integer COUNTER_WORDS = 184,
     parameter integer FILTER_GROUPS = `ETHERNET_FLOW_RX_FILTER_GROUPS
 )(
     input wire          ACLK,
@@ -56,10 +62,14 @@ module ethernet_flow_control_s_axi #(
     output reg          counter_reset,
     output reg  [7:0]   control,
     output reg  [31:0]  pause_timing,
+    output reg  [3:0]   fec_mode,
+    output reg  [13:0]  max_frame,
     output reg  [2:0]   filter_control,
     output reg  [47:0]  filter_own_address,
     output wire [FILTER_GROUPS*48-1:0] filter_group_address,
     output reg  [FILTER_GROUPS-1:0]    filter_group_valid,
+    input wire  [31:0]  mac_info,
+    input wire  [31:0]  layout,
     input wire  [31:0]  configuration,
     input wire  [31:0]  fifo_thresholds,
     input wire  [31:0]  link_status,
@@ -75,8 +85,16 @@ module ethernet_flow_control_s_axi #(
     input wire  [15:0]  drp_read_data
 );
 
+// The host compares the version with its own and refuses a kernel with another register map or counter layout.
+localparam [31:0] ID      = 32'h45464c57;
+localparam [31:0] VERSION = 32'd1;
+
 // Word indices of the registers, the counters follow WORD_COUNTERS.
 localparam [9:0]
+    WORD_ID              = 10'h000,
+    WORD_VERSION         = 10'h001,
+    WORD_MAC             = 10'h002,
+    WORD_LAYOUT          = 10'h003,
     WORD_CORE_RESET      = 10'h004,
     WORD_COUNTER_RESET   = 10'h005,
     WORD_CONFIGURATION   = 10'h006,
@@ -89,6 +107,8 @@ localparam [9:0]
     WORD_DRP_WRITE_DATA  = 10'h00d,
     WORD_DRP_STATUS      = 10'h00e,
     WORD_DRP_RESET       = 10'h00f,
+    WORD_FEC             = 10'h010,
+    WORD_MAX_FRAME       = 10'h011,
     WORD_FILTER          = 10'h040,
     WORD_OWN_LOW         = 10'h041,
     WORD_OWN_HIGH        = 10'h042,
@@ -96,8 +116,10 @@ localparam [9:0]
     WORD_COUNTERS        = 10'h100;
 
 // Both pause directions are active at reset, with the pause class of the build.
-localparam [7:0]  CONTROL_DEFAULT      = {`ETHERNET_FLOW_PAUSE_CLASS, 2'b11, 1'b0, `ETHERNET_FLOW_RS_FEC};
+localparam [7:0]  CONTROL_DEFAULT      = {`ETHERNET_FLOW_PAUSE_CLASS, 2'b11, 2'b00};
 localparam [31:0] PAUSE_TIMING_DEFAULT = {`ETHERNET_FLOW_PAUSE_REFRESH, `ETHERNET_FLOW_PAUSE_QUANTA};
+localparam [3:0]  FEC_DEFAULT          = `ETHERNET_FLOW_FEC;
+localparam [13:0] MAX_FRAME_DEFAULT    = `ETHERNET_FLOW_MAX_FRAME;
 // An enabled filter starts without any accepted address, so no frame enters before the host configures it.
 localparam [2:0]  FILTER_DEFAULT       = {2'b00, `ETHERNET_FLOW_RX_FILTER};
 
@@ -126,6 +148,8 @@ wire [31:0] write_mask = {{8{write_strobe[3]}}, {8{write_strobe[2]}}, {8{write_s
 wire [9:0]  group_write_word = write_word - WORD_GROUPS;
 wire        group_write = write_word >= WORD_GROUPS && group_write_word < 2 * FILTER_GROUPS;
 wire [9:0]  group_write_index = group_write_word >> 1;
+// A configuration reset applies the defaults in place of the write that requested it.
+wire        configuration_reset = !ARESETn || (write_now && write_word == WORD_CORE_RESET && write_strobe[0] && write_data[1]);
 
 assign AWREADY = !address_held && !write_done;
 assign WREADY  = !data_held && !write_done;
@@ -160,9 +184,18 @@ end
 always @(posedge ACLK) begin
     if (!ARESETn) begin
         core_reset <= 1'b0;
+    end else if (write_now && write_word == WORD_CORE_RESET && write_strobe[0]) begin
+        core_reset <= write_data[0];
+    end
+end
+
+always @(posedge ACLK) begin
+    if (configuration_reset) begin
         counter_reset <= 1'b0;
         control <= CONTROL_DEFAULT;
         pause_timing <= PAUSE_TIMING_DEFAULT;
+        fec_mode <= FEC_DEFAULT;
+        max_frame <= MAX_FRAME_DEFAULT;
         filter_control <= FILTER_DEFAULT;
         filter_own_address <= 48'b0;
         filter_group_valid <= {FILTER_GROUPS{1'b0}};
@@ -182,10 +215,11 @@ always @(posedge ACLK) begin
             if (write_strobe[3]) filter_group_valid[group_write_index] <= write_data[31];
         end
         case (write_word)
-            WORD_CORE_RESET:    if (write_strobe[0]) core_reset <= write_data[0];
             WORD_COUNTER_RESET: if (write_strobe[0]) counter_reset <= write_data[0];
-            WORD_CONTROL:       if (write_strobe[0]) control <= write_data[7:0];
+            WORD_CONTROL:       if (write_strobe[0]) control <= {write_data[7:1], 1'b0};
             WORD_PAUSE_TIMING:  pause_timing <= (pause_timing & ~write_mask) | (write_data & write_mask);
+            WORD_FEC:           if (write_strobe[0]) fec_mode <= write_data[3:0];
+            WORD_MAX_FRAME:     max_frame <= (max_frame & ~write_mask[13:0]) | (write_data[13:0] & write_mask[13:0]);
             WORD_FILTER:        if (write_strobe[0]) filter_control <= write_data[2:0];
             WORD_OWN_LOW:       filter_own_address[31:0] <= (filter_own_address[31:0] & ~write_mask) | (write_data & write_mask);
             WORD_OWN_HIGH:      filter_own_address[47:32] <=
@@ -237,6 +271,10 @@ always @(posedge ACLK) begin
             read_data <= {filter_group_valid[group_read_index], 15'b0, group_address[group_read_index][47:32]};
         end else begin
             case (read_word)
+                WORD_ID:              read_data <= ID;
+                WORD_VERSION:         read_data <= VERSION;
+                WORD_MAC:             read_data <= mac_info;
+                WORD_LAYOUT:          read_data <= layout;
                 WORD_CORE_RESET:      read_data <= {31'b0, core_reset};
                 WORD_COUNTER_RESET:   read_data <= {31'b0, counter_reset};
                 WORD_CONFIGURATION:   read_data <= configuration;
@@ -249,6 +287,8 @@ always @(posedge ACLK) begin
                 WORD_DRP_WRITE_DATA:  read_data <= {16'b0, drp_write_data};
                 WORD_DRP_STATUS:      read_data <= {drp_busy, 15'b0, drp_read_data};
                 WORD_DRP_RESET:       read_data <= {31'b0, drp_reset};
+                WORD_FEC:             read_data <= {28'b0, fec_mode};
+                WORD_MAX_FRAME:       read_data <= {18'b0, max_frame};
                 WORD_FILTER:          read_data <= {29'b0, filter_control};
                 WORD_OWN_LOW:         read_data <= filter_own_address[31:0];
                 WORD_OWN_HIGH:        read_data <= {16'b0, filter_own_address[47:32]};

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include <cxxopts.hpp>
+#include <EthernetFlow.hpp>
 
 #include "protocol.hpp"
 
@@ -76,7 +77,8 @@ public:
   uint32_t warmup_timeout_ms = 30000;
   bool strict = false;
   bool check_link = false;
-  int rs_fec = -1; // RS-FEC at link up, a negative value keeps the image default.
+  std::optional<ethernet_flow::Fec> fec; // FEC at link up, unset keeps the image default.
+  uint32_t max_frame = 0; // Longest transmitted frame, zero keeps the image default.
   std::string pause;  // off, global or a priority, empty keeps the image default.
   uint32_t rx_interval = 1;
   uint32_t gap_frames = 0;
@@ -121,7 +123,9 @@ public:
         ("strict", "Exit with status 2 when any rank reports loss, errors or timeouts",
          cxxopts::value<bool>()->default_value("false"))
         ("check-link", "Report the CMAC link state and exit", cxxopts::value<bool>()->default_value("false"))
-        ("rs-fec", "RS-FEC at link up, 0 or 1, unset keeps the image default", cxxopts::value<std::string>()->default_value(""))
+        ("fec", "FEC at link up: none, rs528 or rs544, unset keeps the image default", cxxopts::value<std::string>()->default_value(""))
+        ("max-frame", "Longest transmitted frame in bytes without the frame check sequence, a longer frame leaves cut and marked, zero keeps the image default",
+         cxxopts::value<uint32_t>()->default_value("0"))
         ("pause", "Flow control: off, global, or a priority from 0 to 7 for priority flow control, unset keeps the image default",
          cxxopts::value<std::string>()->default_value(""))
         ("pma-loopback", "Every port loops its frames back inside its transceiver, nothing reaches the link partner",
@@ -172,11 +176,12 @@ public:
     warmup_timeout_ms = result["warmup-timeout-ms"].as<uint32_t>();
     strict = result["strict"].as<bool>();
     check_link = result["check-link"].as<bool>();
-    const std::string rs_fec_text = result["rs-fec"].as<std::string>();
-    if (!rs_fec_text.empty()) {
-      if (rs_fec_text != "0" && rs_fec_text != "1") fail_configuration("rs-fec must be 0 or 1");
-      rs_fec = rs_fec_text == "1" ? 1 : 0;
-    }
+    const std::string fec_text = result["fec"].as<std::string>();
+    if (fec_text == "none") fec = ethernet_flow::Fec::none;
+    else if (fec_text == "rs528") fec = ethernet_flow::Fec::rs528;
+    else if (fec_text == "rs544") fec = ethernet_flow::Fec::rs544;
+    else if (!fec_text.empty()) fail_configuration("fec must be none, rs528 or rs544");
+    max_frame = result["max-frame"].as<uint32_t>();
 
     pause = result["pause"].as<std::string>();
     static const std::set<std::string> pause_values = {"", "off", "global", "0", "1", "2", "3", "4", "5", "6", "7"};

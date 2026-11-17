@@ -33,19 +33,33 @@ ifeq ($(filter $(PADDING_MODE),0 1 2),)
   $(error PADDING_MODE must be 0, 1 or 2)
 endif
 
-# RS-FEC state at reset.
-RS_FEC ?= 1
-ifeq ($(filter $(RS_FEC),0 1),)
-  $(error RS_FEC must be 0 or 1)
+# FEC mode at reset, none or rs528 for RS(528,514), the mode value is the register value of the host API.
+FEC ?= rs528
+ifeq ($(FEC),none)
+  FEC_MODE := 0
+else ifeq ($(FEC),rs528)
+  FEC_MODE := 1
+else
+  $(error FEC must be none or rs528)
+endif
+
+# Longest transmitted frame at reset in bytes without the frame check sequence, the PC2 Ethernet switch passes 9216.
+MAX_FRAME ?= 9216
+ifneq ($(shell [ "$(MAX_FRAME)" -ge 64 ] 2>/dev/null && [ "$(MAX_FRAME)" -le 16383 ] && echo ok),ok)
+  $(error MAX_FRAME must be a number from 64 to 16383)
 endif
 
 # A sent pause frame asks for PAUSE_QUANTA times 512 bit times and is repeated after PAUSE_REFRESH quanta.
 PAUSE_QUANTA  ?= 65535
 PAUSE_REFRESH ?= 32767
+ifneq ($(shell [ "$(PAUSE_QUANTA)" -ge 1 ] 2>/dev/null && [ "$(PAUSE_QUANTA)" -le 65535 ] && [ "$(PAUSE_REFRESH)" -ge 1 ] && [ "$(PAUSE_REFRESH)" -lt "$(PAUSE_QUANTA)" ] && echo ok),ok)
+  $(error PAUSE_QUANTA must be a number from 1 to 65535 and PAUSE_REFRESH a smaller positive number)
+endif
 
 # Pause class at reset, global for 802.3x pause or a priority from 0 to 7 for priority flow control.
 # The class value is 0 for global pause and 8 plus the priority for priority flow control.
-PAUSE_PRIORITY ?= global
+# The PC2 Ethernet switch runs its FPGA ports lossless on priority 3.
+PAUSE_PRIORITY ?= 3
 ifeq ($(PAUSE_PRIORITY),global)
   PAUSE_CLASS := 0
 else ifneq ($(filter $(PAUSE_PRIORITY),0 1 2 3 4 5 6 7),)
@@ -66,14 +80,28 @@ endif
 
 # Stream width in bytes and FIFO sizes in bytes.
 STREAM_WIDTH := 64
+# The RX FIFO accepts a frame only with room for the largest frame of the MAC, 9600 bytes, and the count latency.
+MAX_FRAME_BEATS := 152
 
-RX_FIFO_SIZE ?= 65536
+# Every received beat after a pause request needs room above the request threshold.
+# Through the PC2 Ethernet switch up to 592 beats arrived after a request at 9000 bytes, the defaults leave 1024 beats.
+RX_FIFO_SIZE ?= 131072
+ifneq ($(shell n=$(RX_FIFO_SIZE); [ "$$n" -ge 32768 ] 2>/dev/null && [ "$$n" -le 4194304 ] && [ $$((n & (n - 1))) -eq 0 ] && echo ok),ok)
+  $(error RX_FIFO_SIZE must be a power of two from 32768 to 4194304 bytes)
+endif
 RX_FIFO_DEPTH := $(shell echo $$(( $(RX_FIFO_SIZE) / $(STREAM_WIDTH) )))
 RX_FIFO_DEPTH_LOG2 := $(shell n=$(RX_FIFO_DEPTH); l=0; while [ $$n -gt 1 ]; do n=$$((n / 2)); l=$$((l + 1)); done; echo $$l)
 RX_FIFO_PROG_FULL ?= $(shell echo $$(( $(RX_FIFO_DEPTH) / 2 )))
 RX_FIFO_PROG_EMPTY ?= $(shell echo $$(( $(RX_FIFO_DEPTH) / 8 )))
+ifneq ($(shell [ "$(RX_FIFO_PROG_EMPTY)" -ge 8 ] 2>/dev/null && [ "$(RX_FIFO_PROG_EMPTY)" -lt "$(RX_FIFO_PROG_FULL)" ] && [ "$(RX_FIFO_PROG_FULL)" -le $$(( $(RX_FIFO_DEPTH) - 2 * $(MAX_FRAME_BEATS) )) ] && echo ok),ok)
+  $(error RX_FIFO_PROG_EMPTY must be at least 8 and below RX_FIFO_PROG_FULL, which must leave two maximum frames of $(MAX_FRAME_BEATS) beats below the depth of $(RX_FIFO_DEPTH) beats)
+endif
 
+# The TX FIFO holds whole frames up to half its size, so 32768 bytes hold the largest frame limit of 16383 bytes.
 TX_FIFO_SIZE ?= 32768
+ifneq ($(shell n=$(TX_FIFO_SIZE); [ "$$n" -ge 32768 ] 2>/dev/null && [ "$$n" -le 4194304 ] && [ $$((n & (n - 1))) -eq 0 ] && echo ok),ok)
+  $(error TX_FIFO_SIZE must be a power of two from 32768 to 4194304 bytes)
+endif
 TX_FIFO_DEPTH := $(shell echo $$(( $(TX_FIFO_SIZE) / $(STREAM_WIDTH) )))
 TX_FIFO_DEPTH_LOG2 := $(shell n=$(TX_FIFO_DEPTH); l=0; while [ $$n -gt 1 ]; do n=$$((n / 2)); l=$$((l + 1)); done; echo $$l)
 
@@ -121,7 +149,7 @@ $(BUILD_DIR)/rtl/hw_emu/ethernet_flow_1.v: $(ETHERNET_FLOW_DIR)/rtl/ethernet_flo
 	sed -i 's/@@@instance@@@/1/g' $@
 
 # The define file follows the variables on the command line, not only the Makefile.
-SETTINGS := $(PADDING_MODE):$(RX_FIFO_DEPTH):$(RX_FIFO_PROG_FULL):$(RX_FIFO_PROG_EMPTY):$(TX_FIFO_DEPTH):$(RS_FEC):$(PAUSE_QUANTA):$(PAUSE_REFRESH):$(PAUSE_CLASS):$(RX_FILTER):$(RX_FILTER_GROUPS)
+SETTINGS := $(PADDING_MODE):$(RX_FIFO_DEPTH):$(RX_FIFO_PROG_FULL):$(RX_FIFO_PROG_EMPTY):$(TX_FIFO_DEPTH):$(FEC_MODE):$(MAX_FRAME):$(PAUSE_QUANTA):$(PAUSE_REFRESH):$(PAUSE_CLASS):$(RX_FILTER):$(RX_FILTER_GROUPS)
 SETTINGS_FILE := $(BUILD_DIR)/rtl/.settings
 
 .PHONY: FORCE
@@ -145,7 +173,8 @@ $(BUILD_DIR)/rtl/ethernet_flow_define.v: $(ETHERNET_FLOW_DIR)/Makefile $(SETTING
 		"\`undef ETHERNET_FLOW_RX_FIFO_PROG_EMPTY" \
 		"\`undef ETHERNET_FLOW_TX_FIFO_DEPTH" \
 		"\`undef ETHERNET_FLOW_TX_FIFO_DEPTH_LOG2" \
-		"\`undef ETHERNET_FLOW_RS_FEC" \
+		"\`undef ETHERNET_FLOW_FEC" \
+		"\`undef ETHERNET_FLOW_MAX_FRAME" \
 		"\`undef ETHERNET_FLOW_PAUSE_QUANTA" \
 		"\`undef ETHERNET_FLOW_PAUSE_REFRESH" \
 		"\`undef ETHERNET_FLOW_PAUSE_CLASS" \
@@ -158,7 +187,8 @@ $(BUILD_DIR)/rtl/ethernet_flow_define.v: $(ETHERNET_FLOW_DIR)/Makefile $(SETTING
 		"\`define ETHERNET_FLOW_RX_FIFO_PROG_EMPTY $(RX_FIFO_PROG_EMPTY)" \
 		"\`define ETHERNET_FLOW_TX_FIFO_DEPTH $(TX_FIFO_DEPTH)" \
 		"\`define ETHERNET_FLOW_TX_FIFO_DEPTH_LOG2 $(TX_FIFO_DEPTH_LOG2)" \
-		"\`define ETHERNET_FLOW_RS_FEC 1'b$(RS_FEC)" \
+		"\`define ETHERNET_FLOW_FEC 4'd$(FEC_MODE)" \
+		"\`define ETHERNET_FLOW_MAX_FRAME 14'd$(MAX_FRAME)" \
 		"\`define ETHERNET_FLOW_PAUSE_QUANTA 16'd$(PAUSE_QUANTA)" \
 		"\`define ETHERNET_FLOW_PAUSE_REFRESH 16'd$(PAUSE_REFRESH)" \
 		"\`define ETHERNET_FLOW_PAUSE_CLASS 4'd$(PAUSE_CLASS)" \
@@ -187,7 +217,8 @@ RTL_STATIC := $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_control_s_axi.v \
               $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_monitor.v \
               $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_padding.v \
               $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_pause.v \
-              $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_sync_bus.v
+              $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_sync_bus.v \
+              $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_tx_guard.v
 
 RTL_HW_SRC_0 := $(RTL_STATIC) \
                 $(ETHERNET_FLOW_DIR)/rtl/mac/cmac_usplus/ethernet_flow_reset.v \
@@ -262,12 +293,12 @@ ethernet_sw_emu: $(BUILD_DIR)/ethernet_flow_sw_emu.xo
 SW_EMU_LAYOUT_FILE := $(BUILD_DIR)/.ethernet_flow_sw_emu_layout
 
 $(SW_EMU_LAYOUT_FILE): FORCE | $(BUILD_DIR)
-	printf '%s:%s:%s:%s:%s:%s\n' '$(PLATFORM)' '$(PADDING_MODE)' '$(RS_FEC)' '$(PAUSE_CLASS)' '$(RX_FILTER)' '$(RX_FILTER_GROUPS)' > $@.tmp
+	printf '%s:%s:%s:%s:%s:%s:%s\n' '$(PLATFORM)' '$(PADDING_MODE)' '$(FEC_MODE)' '$(MAX_FRAME)' '$(PAUSE_CLASS)' '$(RX_FILTER)' '$(RX_FILTER_GROUPS)' > $@.tmp
 	if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm -f $@.tmp; fi
 
 $(BUILD_DIR)/ethernet_flow_sw_emu.xo: $(ETHERNET_FLOW_DIR)/hls/ethernet_flow_sw_emu.cpp $(ETHERNET_FLOW_DIR)/include/ethernet_flow_pipe.h $(SW_EMU_LAYOUT_FILE) | $(BUILD_DIR)
 	v++ --compile --platform $(PLATFORM) --target sw_emu --save-temps --debug \
-	    -DPADDING_MODE=$(PADDING_MODE) -DRS_FEC=$(RS_FEC) -DPAUSE_CLASS=$(PAUSE_CLASS) -DRX_FILTER=$(RX_FILTER) \
+	    -DPADDING_MODE=$(PADDING_MODE) -DFEC=$(FEC_MODE) -DMAX_FRAME=$(MAX_FRAME) -DPAUSE_CLASS=$(PAUSE_CLASS) -DRX_FILTER=$(RX_FILTER) \
 	    -DRX_FILTER_GROUPS=$(RX_FILTER_GROUPS) -I$(ETHERNET_FLOW_DIR)/include \
 	    --temp_dir $(BUILD_DIR)/_x_ethernet_flow_sw_emu \
 	    --kernel ethernet_flow_sw_emu --output $@ $<
@@ -363,6 +394,25 @@ run_filter_tb: filter_tb
 
 run_filter_tb_gui: filter_tb
 	xsim --gui filter_tb
+
+.PHONY: tx_guard_tb run_tx_guard_tb run_tx_guard_tb_gui
+
+xsim.dir/work/ethernet_flow_tx_guard.sdb: $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_tx_guard.v
+	xvlog $<
+
+xsim.dir/work/ethernet_flow_tx_guard_tb.sdb: $(ETHERNET_FLOW_DIR)/rtl/tb/ethernet_flow_tx_guard_tb.v
+	xvlog $<
+
+xsim.dir/tx_guard_tb/xsimk: xsim.dir/work/ethernet_flow_tx_guard.sdb xsim.dir/work/ethernet_flow_tx_guard_tb.sdb
+	xelab -mt 4 -timescale 1ns/1ps -debug typical ethernet_flow_tx_guard_tb -s tx_guard_tb
+
+tx_guard_tb: xsim.dir/tx_guard_tb/xsimk
+
+run_tx_guard_tb: tx_guard_tb
+	xsim --tclbatch $(ETHERNET_FLOW_DIR)/tcl/run_tx_guard_tb.tcl tx_guard_tb --wdb tx_guard_tb.wdb
+
+run_tx_guard_tb_gui: tx_guard_tb
+	xsim --gui tx_guard_tb
 
 .PHONY: link_tb run_link_tb run_link_tb_gui
 

@@ -110,6 +110,7 @@ forward_loop:
           word.keep = beat_word.keep;
           word.strb = beat_word.keep;
           word.last = beat_word.last;
+          word.user = 0;
           if (tx_axis.write_nb(word)) {
             pending = false;
             if (sent_beats == 0) first_cycle = cycle;

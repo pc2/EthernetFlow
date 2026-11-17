@@ -4,7 +4,10 @@
  */
 
 // Replaces the MAC kernel in sw_emu, the streams run through the named pipes of an emulated port.
-// Short frames are padded like the kernel does, the configuration word carries the build parameters the host reads, the control word ends the kernel.
+// Short frames are padded like the kernel does, the configuration word carries the build parameters the host reads.
+// Word 0 of the control buffer ends the kernel, word 1 holds the longest transmitted frame like the max frame register.
+// A longer frame ends at the limit with the error mark like in the kernel, the rest of it is dropped.
+// The error mark of a frame travels with the pipe record and comes out at the last beat of the received frame.
 // Received pause frames end here like in the MAC, the port has no transmitter that a pause could stop.
 // The receive address filter works like the kernel's, its settings mirror the filter registers from 0x100 on in the
 // filter buffer, word 0 the control bits, words 1 and 2 the own address and two words per group entry from word 4 on.
@@ -22,12 +25,12 @@
 #define PADDING_MODE 1
 #endif
 
-#ifndef RS_FEC
-#define RS_FEC 1
+#ifndef FEC
+#define FEC 1
 #endif
 
 #ifndef PAUSE_CLASS
-#define PAUSE_CLASS 0
+#define PAUSE_CLASS 11
 #endif
 
 #ifndef RX_FILTER
@@ -38,18 +41,24 @@
 #define RX_FILTER_GROUPS 32
 #endif
 
+#ifndef MAX_FRAME
+#define MAX_FRAME 9216
+#endif
+
 #define CONFIGURATION_READY (1u << 31)
-#define RS_FEC_DEFAULT (1u << 12)
-#define PAUSE_CLASS_SHIFT 14
-#define FILTER_GROUPS_SHIFT 18
+#define PAUSE_CLASS_SHIFT 13
+#define FILTER_GROUPS_SHIFT 17
+#define FEC_SHIFT 24
 #define FILTER_ENABLE 1u
 #define FILTER_BROADCAST 2u
 #define FILTER_ALL_GROUPS 4u
 #define FILTER_GROUP_VALID 0x80000000u
 #define FILTER_OWN_WORD 1
 #define FILTER_GROUP_WORD 4
+#define CONTROL_SHUTDOWN 0
+#define CONTROL_MAX_FRAME 1
 
-using axis_packet = ap_axiu<512, 0, 0, 0>;
+using axis_packet = ap_axiu<512, 1, 0, 0>;
 
 #ifndef __SYNTHESIS__
 static const unsigned PAD_BYTES = PADDING_MODE == 2 ? 64 : 60;
@@ -66,7 +75,24 @@ static void pad_frame(axis_packet &pkt, bool first) {
 static void encode(uint8_t record[ETHERNET_FLOW_PIPE_RECORD_BYTES], const axis_packet &pkt) {
     uint8_t data[ETHERNET_FLOW_PIPE_DATA_BYTES];
     for (unsigned i = 0; i < ETHERNET_FLOW_PIPE_DATA_BYTES; i++) data[i] = pkt.data.range(i * 8 + 7, i * 8);
-    ethernet_flow_pipe_encode(record, data, pkt.keep.to_uint64(), pkt.last != 0);
+    uint32_t flags = 0;
+    if (pkt.last) flags = ETHERNET_FLOW_PIPE_LAST | (pkt.user ? ETHERNET_FLOW_PIPE_ERROR : 0);
+    ethernet_flow_pipe_encode_flags(record, data, pkt.keep.to_uint64(), flags);
+}
+
+// Ends a frame at max_frame bytes with the error mark, returns whether the frame got cut at this beat.
+static bool limit_frame(axis_packet &pkt, unsigned beat, unsigned max_frame) {
+    if (max_frame < 64) max_frame = 64;
+    const unsigned limit_beats = (max_frame + 63) / 64;
+    if (beat + 1 != limit_beats) return false;
+    const unsigned tail = max_frame - (limit_beats - 1) * 64;
+    bool over = !pkt.last;
+    for (unsigned i = tail; i < 64; i++) over = over || pkt.keep.bit(i);
+    if (!over) return false;
+    for (unsigned i = tail; i < 64; i++) pkt.keep.bit(i) = 0;
+    pkt.last = 1;
+    pkt.user = 1;
+    return true;
 }
 
 // The destination of a frame is its first record's first six bytes, the first byte most significant.
@@ -89,11 +115,12 @@ static bool accepted(volatile unsigned int *filter, const uint8_t record[ETHERNE
 }
 
 static bool decode(const uint8_t record[ETHERNET_FLOW_PIPE_RECORD_BYTES], axis_packet &pkt) {
+    if (!ethernet_flow_pipe_flags_valid(record)) return false;
     for (unsigned i = 0; i < ETHERNET_FLOW_PIPE_DATA_BYTES; i++) pkt.data.range(i * 8 + 7, i * 8) = record[i];
     pkt.keep = ethernet_flow_pipe_keep(record);
-    const uint32_t last = ethernet_flow_pipe_last(record);
-    pkt.last = last != 0;
-    return last <= 1;
+    pkt.last = ethernet_flow_pipe_last(record) != 0;
+    pkt.user = ethernet_flow_pipe_error(record);
+    return true;
 }
 #endif
 
@@ -108,13 +135,14 @@ void ethernet_flow_sw_emu(
     volatile unsigned int *filter
 ) {
     filter[0] = RX_FILTER ? FILTER_ENABLE : 0;
-    *configuration = CONFIGURATION_READY | PADDING_MODE | (RS_FEC ? RS_FEC_DEFAULT : 0) | (PAUSE_CLASS << PAUSE_CLASS_SHIFT) |
-                     (RX_FILTER_GROUPS << FILTER_GROUPS_SHIFT);
+    control[CONTROL_MAX_FRAME] = MAX_FRAME;
+    *configuration = CONFIGURATION_READY | PADDING_MODE | (PAUSE_CLASS << PAUSE_CLASS_SHIFT) |
+                     (RX_FILTER_GROUPS << FILTER_GROUPS_SHIFT) | (FEC << FEC_SHIFT);
 
 #ifdef __SYNTHESIS__
     axis_packet pkt = tx_axis.read();
     rx_axis.write(pkt);
-    *control = 0;
+    control[CONTROL_SHUTDOWN] = 0;
 #else
     ethernet_flow_port port = ETHERNET_FLOW_PORT_INIT;
     if (ethernet_flow_port_locate_rank(&port, instance) < 0) {
@@ -122,7 +150,7 @@ void ethernet_flow_sw_emu(
         return;
     }
     int state;
-    while ((state = ethernet_flow_port_open(&port)) == 0 && *control == 0) {
+    while ((state = ethernet_flow_port_open(&port)) == 0 && control[CONTROL_SHUTDOWN] == 0) {
         usleep(1000);
     }
     if (state < 0) {
@@ -133,19 +161,29 @@ void ethernet_flow_sw_emu(
     if (state == 1) fprintf(stderr, "ethernet_flow_sw_emu[%u]: port %s connected\n", instance, port.output_path);
 
     std::thread tx_thread([&tx_axis, &port, control]() {
-        bool first = true;
-        while (*control == 0) {
+        bool first = true, discard = false;
+        unsigned beat = 0;
+        while (control[CONTROL_SHUTDOWN] == 0) {
             if (tx_axis.empty()) {
                 usleep(100);
                 continue;
             }
             axis_packet pkt = tx_axis.read();
+            if (discard) {
+                discard = !pkt.last;
+                first = pkt.last != 0;
+                continue;
+            }
             pad_frame(pkt, first);
-            first = pkt.last != 0;
+            const bool last = pkt.last != 0;
+            const unsigned max_frame = control[CONTROL_MAX_FRAME] ? control[CONTROL_MAX_FRAME] : MAX_FRAME;
+            if (limit_frame(pkt, beat, max_frame)) discard = !last;
+            beat = pkt.last ? 0 : beat + 1;
+            first = last;
             uint8_t record[ETHERNET_FLOW_PIPE_RECORD_BYTES];
             encode(record, pkt);
             int result;
-            while ((result = ethernet_flow_port_write(&port, record)) == 0 && *control == 0) {
+            while ((result = ethernet_flow_port_write(&port, record)) == 0 && control[CONTROL_SHUTDOWN] == 0) {
                 usleep(100);
             }
             if (result < 0) break;
@@ -154,7 +192,7 @@ void ethernet_flow_sw_emu(
 
     bool rx_first = true;
     bool rx_drop = false;
-    while (*control == 0) {
+    while (control[CONTROL_SHUTDOWN] == 0) {
         uint8_t record[ETHERNET_FLOW_PIPE_RECORD_BYTES];
         const int result = ethernet_flow_port_read(&port, record);
         if (result < 0) break;

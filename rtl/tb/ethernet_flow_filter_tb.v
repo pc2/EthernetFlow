@@ -6,7 +6,7 @@
 `default_nettype none
 
 // Verifies which destination addresses the receive filter accepts in every configuration,
-// and that the stream and its accept flag leave the filter together two cycles later.
+// and that the stream, its error mark and its accept flag leave the filter together two cycles later.
 module ethernet_flow_filter_tb();
     localparam real CLK_PERIOD_NS = 3.103;
     localparam integer GROUPS = 4;
@@ -29,10 +29,13 @@ module ethernet_flow_filter_tb();
     reg [511:0] s_tdata = 512'b0;
     reg [63:0] s_tkeep = 64'b0;
     reg s_tlast = 1'b0;
+    reg s_tuser = 1'b0;
+    reg mark = 1'b0;
     reg s_tvalid = 1'b0;
     wire [511:0] m_tdata;
     wire [63:0] m_tkeep;
     wire m_tlast;
+    wire m_tuser;
     wire m_tvalid;
     wire m_accept;
 
@@ -49,10 +52,12 @@ module ethernet_flow_filter_tb();
         .s_tdata(s_tdata),
         .s_tkeep(s_tkeep),
         .s_tlast(s_tlast),
+        .s_tuser(s_tuser),
         .s_tvalid(s_tvalid),
         .m_tdata(m_tdata),
         .m_tkeep(m_tkeep),
         .m_tlast(m_tlast),
+        .m_tuser(m_tuser),
         .m_tvalid(m_tvalid),
         .m_accept(m_accept)
     );
@@ -76,13 +81,15 @@ module ethernet_flow_filter_tb();
             s_tdata = beat;
             s_tkeep = 64'h0fffffffffffffff;
             s_tlast = 1'b1;
+            mark = !mark;
+            s_tuser = mark;
             s_tvalid = 1'b1;
             @(negedge clk);
             s_tvalid = 1'b0;
             s_tdata = 512'b0;
             @(posedge clk);
             #0.001;
-            if (!m_tvalid || m_tdata !== beat || m_tkeep !== 64'h0fffffffffffffff || !m_tlast)
+            if (!m_tvalid || m_tdata !== beat || m_tkeep !== 64'h0fffffffffffffff || !m_tlast || m_tuser !== mark)
                 $fatal(1, "%0s: the beat did not leave the filter two cycles later", name);
             if (m_accept !== expected)
                 $fatal(1, "%0s: accept is %0d, expected %0d", name, m_accept, expected);

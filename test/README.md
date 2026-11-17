@@ -15,7 +15,7 @@ Every payload lane is a function of the sequence number, the beat index and the 
 The receiver accepts frames for its own MAC, the group MAC and broadcast with the benchmark ethertype and counts everything else as foreign.
 Before every case the receiver drains frames that arrived after the previous kernel exited and reports them as stale frames.
 It keeps one expected sequence number per source, so losses, reorderings and the first lost sequence are counted per sender in incast and multicast traffic.
-It also counts header, payload and length errors, bytes and beats, cycles from the first to the last beat and total cycles, and copies the first beats into a capture buffer.
+It also counts header, payload and length errors, frames with the error mark of EthernetFlow, bytes and beats, cycles from the first to the last beat and total cycles, and copies the first beats into a capture buffer.
 It ends when the expected frame count arrived or when the stream stayed idle for the configured time, so a lost frame never hangs a run.
 The sender counts frames, beats, stalled cycles while the kernel withholds ready and its active cycles.
 `--gap-frames N` lets the senders of the measured cases pause for `--gap-cycles` kernel cycles after every N frames, so the TX FIFO runs empty and the next frame starts into an empty FIFO.
@@ -104,7 +104,7 @@ The host polls the kernel state instead of blocking in `xrt::run::wait`, which s
 
 Hardware runs need an FPGA allocation and use the same command files as CI.
 One job runs a link check per requested topology and then the cases listed in `TESTS`, `RUN_RANKS` selects the FPGAs, three per node, and `TESTS`, `SIZES` and `PKTS` take plus separated lists.
-`RS_FEC` selects RS-FEC at link up and defaults to 1 like the Ethernet switch ports, `PFC_PRIORITY` the priority of the priority flow control cases.
+`FEC` selects the FEC mode at link up, `none` or `rs528`, its default `rs528` matches the Ethernet switch ports, `PFC_PRIORITY` selects the priority of the priority flow control cases.
 `PORTS` runs the cases on the listed ports of every card, `0+1` uses both planes, and `WORK_DIR` replaces the work directory of the job.
 `FIXED_LINKS=1` marks nodes whose ports are cabled to the Ethernet switch without the optical switch, the link step then leaves the cabling alone and only switch cases are possible.
 
@@ -117,7 +117,8 @@ sbatch -A <account> -N 1 -n 3 --ntasks-per-node=3 \
 Every case resets the cards, lets topomux connect their QSFP0 ports, or both ports for the two port cases, to the Ethernet switch through the optical switch, `direct` pairs the cards and `pair` connects the two ports of each card instead, and runs the host under `mpirun`.
 A failed link check skips the traffic cases of its topology.
 Results land in `work/<job>-hw/<test>/results.csv` and `link.csv`, `host.log` holds one summary line per rank and case.
-A row fails when its port received damaged frames, `--tolerate-link-errors` passes such a port when it missed at most that many frames and nothing else failed.
+A row fails when its port received damaged or marked frames, `--tolerate-link-errors` passes such a port when it missed at most that many frames and nothing else failed.
+`--fec none|rs528|rs544` selects the FEC at link up, `--max-frame` the transmit limit of the kernels, a longer frame leaves cut and marked.
 `--strict` makes the host exit with status 2 when any rank saw loss, errors, reordering or a timeout, the job exits with the status of the first failing case.
 `--check-link` writes the link CSV and exits.
 
@@ -125,7 +126,7 @@ A row fails when its port received damaged frames, `--tolerate-link-errors` pass
 
 | Test | Ranks | Purpose |
 | --- | --- | --- |
-| `check_link` | 3 | Link state and RS-FEC of every card on one node. |
+| `check_link` | 3 | Link state and FEC of every card on one node. |
 | `check_direct` | 2 | Link state of a point to point optical link between two cards. |
 | `unicast`, `bidir` | 2, 3 | Lossless baseline, strict. |
 | `direct` | 2 | The same traffic over a point to point optical link without the switch, strict. |
@@ -138,7 +139,7 @@ A row fails when its port received damaged frames, `--tolerate-link-errors` pass
 | `check_pair` | 1 | Link state of both ports of one card connected to each other. |
 | `pair` | 1 | Both directions between the two ports of one card, strict. |
 | `dual` | 2, 3 | Both ports of every card on the switch at the same time. |
-| `soak` | 2 | A thousand bursts of a million frames in both directions, which tolerates link errors without RS-FEC. |
+| `soak` | 2, 3 | A thousand bursts of a million frames in both directions, which tolerates link errors without FEC. |
 | `gaps` | 2 | Both ports in both directions with a pause after every 16 frames, so frames of every size start into an empty TX FIFO. |
 | `pause` | 2 | A receiver reading one beat in four cycles over a point to point link with global pause, which must stay lossless and pause the sender, strict. |
 | `pfc` | 2 | The same with priority flow control on `PFC_PRIORITY`, strict. |

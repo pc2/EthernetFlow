@@ -6,11 +6,11 @@
 `default_nettype none
 `include "ethernet_flow_define.v"
 
-// Verifies the register map, the reset values and the AXI-Lite protocol of the control block.
+// Verifies the register map, the reset values, the configuration reset and the AXI-Lite protocol of the control block.
 module ethernet_flow_control_s_axi_tb();
     localparam real CLK_PERIOD_NS = 3.333;
     localparam integer TIMEOUT_CYCLES = 8;
-    localparam integer COUNTER_WORDS = 182;
+    localparam integer COUNTER_WORDS = 184;
 
     reg ACLK = 1'b0;
     reg ARESETn = 1'b0;
@@ -35,12 +35,16 @@ module ethernet_flow_control_s_axi_tb();
     wire counter_reset;
     wire [7:0] control;
     wire [31:0] pause_timing;
+    wire [3:0] fec_mode;
+    wire [13:0] max_frame;
     wire [2:0] filter_control;
     wire [47:0] filter_own_address;
     wire [`ETHERNET_FLOW_RX_FILTER_GROUPS*48-1:0] filter_group_address;
     wire [`ETHERNET_FLOW_RX_FILTER_GROUPS-1:0] filter_group_valid;
 
-    reg [31:0] configuration = 32'h00002a55;
+    reg [31:0] mac_info = 32'h03400641;
+    reg [31:0] layout = 32'h00b80414;
+    reg [31:0] configuration = 32'h01762a55;
     reg [31:0] fifo_thresholds = 32'h02000080;
     reg [31:0] link_status = 32'h00035303;
     reg [7:0] fifo_status = 8'ha5;
@@ -90,10 +94,14 @@ module ethernet_flow_control_s_axi_tb();
         .counter_reset(counter_reset),
         .control(control),
         .pause_timing(pause_timing),
+        .fec_mode(fec_mode),
+        .max_frame(max_frame),
         .filter_control(filter_control),
         .filter_own_address(filter_own_address),
         .filter_group_address(filter_group_address),
         .filter_group_valid(filter_group_valid),
+        .mac_info(mac_info),
+        .layout(layout),
         .configuration(configuration),
         .fifo_thresholds(fifo_thresholds),
         .link_status(link_status),
@@ -230,14 +238,22 @@ module ethernet_flow_control_s_axi_tb();
         #0.001;
         if (core_reset !== 1'b0 || counter_reset !== 1'b0)
             $fatal(1, "reset outputs were not reset");
-        if (control !== {`ETHERNET_FLOW_PAUSE_CLASS, 2'b11, 1'b0, `ETHERNET_FLOW_RS_FEC})
+        if (control !== {`ETHERNET_FLOW_PAUSE_CLASS, 2'b11, 2'b00})
             $fatal(1, "control reset value was %08b", control);
         if (pause_timing !== {`ETHERNET_FLOW_PAUSE_REFRESH, `ETHERNET_FLOW_PAUSE_QUANTA})
             $fatal(1, "pause timing reset value was 0x%08h", pause_timing);
+        if (fec_mode !== `ETHERNET_FLOW_FEC || max_frame !== `ETHERNET_FLOW_MAX_FRAME)
+            $fatal(1, "FEC mode %0d or max frame %0d after reset", fec_mode, max_frame);
 
         @(negedge ACLK);
         ARESETn = 1'b1;
         repeat (2) @(posedge ACLK);
+
+        // The host identifies the kernel by these four words before anything else.
+        axi_read(12'h000, 32'h45464c57, 0);
+        axi_read(12'h004, 32'd1, 0);
+        axi_read(12'h008, mac_info, 1);
+        axi_read(12'h00c, layout, 0);
 
         // EthernetFlow::read_configuration() performs these two reads.
         axi_read(12'h018, configuration, 3);
@@ -252,12 +268,23 @@ module ethernet_flow_control_s_axi_tb();
         axi_read(12'h400, counters[0 +: 32], 0);
         axi_read(12'h428, counters[10*32 +: 32], 2);
         axi_read(12'h6d4, counters[181*32 +: 32], 0);
-        axi_read(12'h6d8, 32'b0, 0);
+        axi_read(12'h6dc, counters[183*32 +: 32], 0);
+        axi_read(12'h6e0, 32'b0, 0);
 
-        axi_write(12'h024, 32'h000000b2, 4'b0001);
+        // Bit 0 of the control register is reserved and stays zero.
+        axi_write(12'h024, 32'h000000b3, 4'b0001);
         if (control !== 8'hb2)
             $fatal(1, "control write failed, control is %08b", control);
         axi_read(12'h024, 32'h000000b2, 0);
+
+        axi_write(12'h040, 32'h00000002, 4'b0001);
+        if (fec_mode !== 4'd2)
+            $fatal(1, "FEC mode write failed");
+        axi_read(12'h040, 32'h00000002, 0);
+        axi_write(12'h044, 32'h000005dc, 4'b0011);
+        if (max_frame !== 14'd1500)
+            $fatal(1, "max frame write failed, max frame is %0d", max_frame);
+        axi_read(12'h044, 32'h000005dc, 0);
 
         axi_write(12'h028, 32'h12345678, 4'b1111);
         if (pause_timing !== 32'h12345678)
@@ -322,12 +349,33 @@ module ethernet_flow_control_s_axi_tb();
         if (counter_reset !== 1'b0)
             $fatal(1, "counter reset was not cleared");
 
+        // A configuration reset returns every setting to its build default, bit 0 of the same write sets the core reset.
+        axi_write(12'h118, 32'h00000001, 4'b1111);
+        axi_write(12'h11c, 32'h80000300, 4'b1111);
+        axi_write(12'h03c, 32'h00000001, 4'b0001);
+        if (control === {`ETHERNET_FLOW_PAUSE_CLASS, 2'b11, 2'b00} || filter_own_address === 48'b0 ||
+            filter_group_valid === 0 || fec_mode === `ETHERNET_FLOW_FEC || drp_reset !== 1'b1)
+            $fatal(1, "the settings did not differ from their defaults before the configuration reset");
+        axi_write(12'h010, 32'h00000003, 4'b0001);
+        if (control !== {`ETHERNET_FLOW_PAUSE_CLASS, 2'b11, 2'b00} ||
+            pause_timing !== {`ETHERNET_FLOW_PAUSE_REFRESH, `ETHERNET_FLOW_PAUSE_QUANTA} ||
+            fec_mode !== `ETHERNET_FLOW_FEC || max_frame !== `ETHERNET_FLOW_MAX_FRAME ||
+            filter_control !== {2'b00, `ETHERNET_FLOW_RX_FILTER} || filter_own_address !== 48'b0 ||
+            filter_group_valid !== 0 || drp_reset !== 1'b0)
+            $fatal(1, "the configuration reset left a setting changed");
+        if (core_reset !== 1'b1)
+            $fatal(1, "the core reset bit of the configuration reset write was lost");
+        axi_read(12'h010, 32'h00000001, 0);
+        axi_write(12'h010, 32'h00000000, 4'b0001);
+        if (core_reset !== 1'b0)
+            $fatal(1, "core reset was not cleared after the configuration reset");
+
         $display("PASS: EthernetFlow AXI-Lite register map");
         $finish;
     end
 
     initial begin
-        #(CLK_PERIOD_NS * 400.0);
+        #(CLK_PERIOD_NS * 1000.0);
         $fatal(1, "testbench timeout");
     end
 endmodule

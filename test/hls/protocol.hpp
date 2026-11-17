@@ -65,6 +65,7 @@ enum RecvStatus : unsigned {
   RX_IDLE_TIMEOUT,
   RX_SOURCES,
   RX_CAPTURED_BEATS,
+  RX_MARKED,
   RX_WORDS = 32
 };
 

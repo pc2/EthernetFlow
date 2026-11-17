@@ -13,6 +13,7 @@
 // the pause frames carry its source addresses, and the DRP reset leaves the emulated link up.
 // Like the CMAC the stub pauses on received global and priority pause frames only with their pause packet checks enabled.
 // Every MAC control frame stays out of the receive stream.
+// A frame marked at its last beat travels with the error flag of the pipe record, counts as a bad frame check sequence and arrives marked.
 // A quanta lasts one cycle, the time the stub takes for one 64 byte beat, and one quanta and refresh time serve every class.
 `include "ethernet_flow_define.v"
 
@@ -31,12 +32,14 @@ module ethernet_flow_cmac_stub #(
     output reg  [511:0] rx_axis_tdata,
     output reg          rx_axis_tlast,
     output reg  [63:0]  rx_axis_tkeep,
+    output reg          rx_axis_tuser,
     // TX AXI-Stream (from the TX FIFO)
     output wire         tx_axis_tready,
     input  wire         tx_axis_tvalid,
     input  wire [511:0] tx_axis_tdata,
     input  wire         tx_axis_tlast,
     input  wire [63:0]  tx_axis_tkeep,
+    input  wire         tx_axis_tuser,
     // Control
     input  wire         ctl_rx_enable,
     input  wire         ctl_rx_enable_gpp,
@@ -60,7 +63,7 @@ module ethernet_flow_cmac_stub #(
     output wire         stat_tx_local_fault,
     // Statistics
     output wire [2:0]   stat_rx_bad_code,
-    output wire [2:0]   stat_rx_bad_fcs,
+    output reg  [2:0]   stat_rx_bad_fcs,
     output wire [2:0]   stat_rx_fragment,
     output wire         stat_rx_jabber,
     output wire         stat_rx_oversize,
@@ -75,7 +78,7 @@ module ethernet_flow_cmac_stub #(
     output reg          stat_rx_total_good_packets,
     output reg  [2:0]   stat_rx_total_packets,
     output wire [2:0]   stat_rx_undersize,
-    output wire         stat_tx_bad_fcs,
+    output reg          stat_tx_bad_fcs,
     output wire         stat_tx_frame_error,
     output reg  [5:0]   stat_tx_total_bytes,
     output reg  [13:0]  stat_tx_total_good_bytes,
@@ -109,13 +112,13 @@ module ethernet_flow_cmac_stub #(
         input int inst,
         input bit [511:0] data,
         input bit [63:0] keep,
-        input int last
+        input int flags
     );
     import "DPI-C" function int  ethernet_flow_dpi_read(
         input int inst,
         output bit [511:0] data,
         output bit [63:0] keep,
-        output int last
+        output int flags
     );
     import "DPI-C" function void ethernet_flow_dpi_close(input int inst);
 
@@ -137,7 +140,6 @@ module ethernet_flow_cmac_stub #(
     assign stat_tx_local_fault = 1'b0;
 
     assign stat_rx_bad_code = 3'b0;
-    assign stat_rx_bad_fcs = 3'b0;
     assign stat_rx_fragment = 3'b0;
     assign stat_rx_jabber = 1'b0;
     assign stat_rx_oversize = 1'b0;
@@ -146,7 +148,6 @@ module ethernet_flow_cmac_stub #(
     assign stat_rx_stomped_fcs = 3'b0;
     assign stat_rx_toolong = 1'b0;
     assign stat_rx_undersize = 3'b0;
-    assign stat_tx_bad_fcs = 1'b0;
     assign stat_tx_frame_error = 1'b0;
 
     always @(posedge ap_clk) begin
@@ -284,6 +285,7 @@ module ethernet_flow_cmac_stub #(
 
     always @(posedge ap_clk) begin
         stat_tx_total_packets <= 1'b0;
+        stat_tx_bad_fcs <= 1'b0;
         stat_tx_total_good_packets <= 1'b0;
         stat_tx_total_good_bytes <= 14'b0;
         tx_bytes = 7'd0;
@@ -334,7 +336,8 @@ module ethernet_flow_cmac_stub #(
                 tx_in_frame <= !tx_axis_tlast;
                 tx_data = tx_axis_tdata;
                 tx_keep = tx_axis_tkeep;
-                tx_last = int'(tx_axis_tlast);
+                // A frame marked at its last beat leaves with a bad frame check sequence, the pipe carries the mark.
+                tx_last = int'(tx_axis_tlast) | (tx_axis_tlast && tx_axis_tuser ? 2 : 0);
                 tx_bytes = byte_count(tx_axis_tkeep);
                 tx_kind_now = tx_in_frame ? tx_kind : frame_kind(tx_axis_tdata);
                 tx_kind <= tx_kind_now;
@@ -343,7 +346,8 @@ module ethernet_flow_cmac_stub #(
                 if (result < 0) $fatal(1, "Ethernet pipe write failed.");
                 tx_pending <= result != 1;
                 stat_tx_total_packets <= tx_axis_tlast;
-                stat_tx_total_good_packets <= tx_axis_tlast;
+                stat_tx_total_good_packets <= tx_axis_tlast && !tx_axis_tuser;
+                stat_tx_bad_fcs <= tx_axis_tlast && tx_axis_tuser;
                 stat_tx_total_good_bytes <= tx_bytes;
             end
             if (pause_changed[8]) global_due <= 1'b1;
@@ -379,6 +383,7 @@ module ethernet_flow_cmac_stub #(
         stat_rx_pause <= 1'b0;
         stat_rx_user_pause <= 1'b0;
         stat_rx_total_packets <= 3'b0;
+        stat_rx_bad_fcs <= 3'b0;
         stat_rx_total_good_packets <= 1'b0;
         stat_rx_total_bytes <= 7'b0;
         stat_rx_total_good_bytes <= 14'b0;
@@ -393,7 +398,7 @@ module ethernet_flow_cmac_stub #(
         end else if (ctl_rx_enable) begin
             result = ethernet_flow_dpi_read(INSTANCE, rx_data, rx_keep, rx_last);
             if (result < 0) $fatal(1, "Ethernet pipe read failed.");
-            rx_opcode = result == 1 && !rx_in_frame ? control_opcode(rx_data, rx_last != 0) : 16'h0;
+            rx_opcode = result == 1 && !rx_in_frame ? control_opcode(rx_data, rx_last == 1) : 16'h0;
             if (result == 1) rx_in_frame <= rx_last == 0;
             if (rx_opcode != 16'h0) begin
                 stat_rx_total_packets <= 3'd1;
@@ -424,8 +429,10 @@ module ethernet_flow_cmac_stub #(
                 rx_axis_tdata <= rx_data;
                 rx_axis_tkeep <= rx_keep;
                 rx_axis_tlast <= rx_last != 0;
+                rx_axis_tuser <= (rx_last & 2) != 0;
                 stat_rx_total_packets <= {2'b0, rx_last != 0};
-                stat_rx_total_good_packets <= rx_last != 0;
+                stat_rx_total_good_packets <= rx_last == 1;
+                stat_rx_bad_fcs <= {2'b0, (rx_last & 2) != 0};
                 stat_rx_total_bytes <= byte_count(rx_keep);
                 stat_rx_total_good_bytes <= byte_count(rx_keep);
             end

@@ -12,6 +12,7 @@
 // a frame that does not fit is dropped as a whole and counted.
 // The receive address filter decides before the FIFO, a frame it rejects never occupies the FIFO and counts as filtered.
 // The filter settings arrive in the MAC receive clock domain.
+// Both streams carry the error mark at the last beat of a frame, it reaches the MAC on transmit and comes from the MAC and from cut frames on receive.
 module ethernet_flow_io (
     input wire          ap_clk,
     input wire          ap_rst_n,
@@ -19,12 +20,14 @@ module ethernet_flow_io (
     input wire  [511:0] tx_axis_tdata,
     input wire  [63:0]  tx_axis_tkeep,
     input wire          tx_axis_tlast,
+    input wire          tx_axis_tuser,
     input wire          tx_axis_tvalid,
     output wire         tx_axis_tready,
 
     output wire [511:0] rx_axis_tdata,
     output wire [63:0]  rx_axis_tkeep,
     output wire         rx_axis_tlast,
+    output wire         rx_axis_tuser,
     output wire         rx_axis_tvalid,
     input wire          rx_axis_tready,
 
@@ -32,6 +35,7 @@ module ethernet_flow_io (
     output wire [511:0] mac_tx_tdata,
     output wire [63:0]  mac_tx_tkeep,
     output wire         mac_tx_tlast,
+    output wire         mac_tx_tuser,
     output wire         mac_tx_tvalid,
     input wire          mac_tx_tready,
 
@@ -40,6 +44,7 @@ module ethernet_flow_io (
     input wire  [511:0] mac_rx_tdata,
     input wire  [63:0]  mac_rx_tkeep,
     input wire          mac_rx_tlast,
+    input wire          mac_rx_tuser,
     input wire          mac_rx_tvalid,
 
     input wire          filter_enable,
@@ -106,7 +111,7 @@ xpm_fifo_axis #(
     .s_axis_tlast       (tx_axis_tlast),
     .s_axis_tid         (1'b0),
     .s_axis_tdest       (1'b0),
-    .s_axis_tuser       (1'b0),
+    .s_axis_tuser       (tx_axis_tuser),
     .m_axis_tvalid      (mac_tx_tvalid),
     .m_axis_tready      (mac_tx_tready),
     .m_axis_tdata       (mac_tx_tdata),
@@ -115,7 +120,7 @@ xpm_fifo_axis #(
     .m_axis_tlast       (mac_tx_tlast),
     .m_axis_tid         (),
     .m_axis_tdest       (),
-    .m_axis_tuser       (),
+    .m_axis_tuser       (mac_tx_tuser),
     .prog_full_axis     (fifo_tx_prog_full),
     .wr_data_count_axis (tx_count),
     .almost_full_axis   (fifo_tx_almost_full),
@@ -133,6 +138,7 @@ wire                      rx_fifo_tready;
 wire [511:0]              guard_tdata;
 wire [63:0]               guard_tkeep;
 wire                      guard_tlast;
+wire                      guard_tuser;
 wire                      guard_tvalid;
 wire                      guard_accept;
 reg                       in_frame;
@@ -154,10 +160,12 @@ ethernet_flow_filter #(
     .s_tdata        (mac_rx_tdata),
     .s_tkeep        (mac_rx_tkeep),
     .s_tlast        (mac_rx_tlast),
+    .s_tuser        (mac_rx_tuser && mac_rx_tlast),
     .s_tvalid       (mac_rx_tvalid),
     .m_tdata        (guard_tdata),
     .m_tkeep        (guard_tkeep),
     .m_tlast        (guard_tlast),
+    .m_tuser        (guard_tuser),
     .m_tvalid       (guard_tvalid),
     .m_accept       (guard_accept)
 );
@@ -171,9 +179,10 @@ wire beat_lost = guard_tvalid && !(write && rx_fifo_tready);
 wire frame_lost = first ? beat_lost : (lost || beat_lost);
 wire frame_filtered = first ? !guard_accept : filtered;
 
-// A frame that loses a beat after others entered the FIFO gets a closing beat, so the stream stays framed.
+// A frame that loses a beat after others entered the FIFO gets a closing beat with the error mark, so the stream stays framed.
 wire         rx_fifo_tvalid = write || terminate;
 wire         rx_fifo_tlast = terminate ? 1'b1 : guard_tlast;
+wire         rx_fifo_tuser = terminate ? 1'b1 : guard_tuser && guard_tlast;
 wire [63:0]  rx_fifo_tkeep = terminate ? 64'd1 : guard_tkeep;
 wire [511:0] rx_fifo_tdata = terminate ? 512'd0 : guard_tdata;
 
@@ -245,7 +254,7 @@ xpm_fifo_axis #(
     .s_axis_tlast       (rx_fifo_tlast),
     .s_axis_tid         (1'b0),
     .s_axis_tdest       (1'b0),
-    .s_axis_tuser       (1'b0),
+    .s_axis_tuser       (rx_fifo_tuser),
     .m_axis_tvalid      (rx_axis_tvalid),
     .m_axis_tready      (rx_axis_tready),
     .m_axis_tdata       (rx_axis_tdata),
@@ -254,7 +263,7 @@ xpm_fifo_axis #(
     .m_axis_tlast       (rx_axis_tlast),
     .m_axis_tid         (),
     .m_axis_tdest       (),
-    .m_axis_tuser       (),
+    .m_axis_tuser       (rx_axis_tuser),
     .prog_full_axis     (fifo_rx_prog_full_r),
     .wr_data_count_axis (rx_count),
     .almost_full_axis   (fifo_rx_almost_full_r),

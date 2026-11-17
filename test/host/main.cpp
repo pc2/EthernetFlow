@@ -258,24 +258,36 @@ int main(int argc, char *argv[]) {
   // The emulated MACs register their ports while the links come up.
   std::vector<std::unique_ptr<Port>> ports;
   for (uint32_t index : config.ports) ports.push_back(std::make_unique<Port>(index, device, uuid));
-  // The transceiver loopback and RS-FEC take effect with a core reset, so both precede the link wait.
+  // Every port starts from the build defaults, configure applies the FEC and the loopback with one core reset and then the own address.
+  // The own address becomes the pause source and restarts the link, so the link wait follows it.
+  // Flow control holds for the warmup and every case, a switch with priority flow control needs its lossless priority.
+  // The filter passes the own address, the warmup broadcasts and the test group of its plane for members, nothing else.
+  const Roles roles = assign_roles(config.mode, rank, world, loopback, config.group_members);
   for (auto &port : ports) {
-    if (config.pma_loopback) port->mac.set_loopback(true);
-    if (config.rs_fec >= 0)
-      port->mac.set_rs_fec(config.rs_fec == 1);
-    else if (config.pma_loopback)
-      port->mac.reset_core();
+    ethernet_flow::Settings settings;
+    settings.address = MacAddress::unicast(uint32_t(rank), port->index).value();
+    if (roles.member) settings.groups.push_back(MacAddress::group(port->index).value());
+    settings.filter = config.rx_filter;
+    settings.loopback = config.pma_loopback;
+    settings.fec = config.fec;
+    if (config.pause == "off") {
+      settings.rx_pause = false;
+      settings.tx_pause = false;
+    } else if (!config.pause.empty()) {
+      settings.pause_priority = config.pause == "global" ? ethernet_flow::PAUSE_GLOBAL : std::stoi(config.pause);
+    }
+    if (config.max_frame) settings.max_frame = config.max_frame;
+    port->mac.configure(settings);
   }
-  // The own address also becomes the source of the pause frames, which restarts the link, so it is set before the wait.
-  for (auto &port : ports) port->mac.set_address(MacAddress::unicast(uint32_t(rank), port->index).value());
   std::vector<LinkRecord> link_records;
   int down = 0;
   for (auto &port : ports) {
     const bool up = port->mac.wait_for_link(20000);
-    LinkRecord link{uint32_t(rank), port->index, port->mac.rs_fec() ? 1u : 0u, port->mac.link()};
+    const bool fec = port->mac.fec() != ethernet_flow::Fec::none;
+    LinkRecord link{uint32_t(rank), port->index, fec ? 1u : 0u, port->mac.link()};
     std::cout << "[rank " << rank << " port " << port->index << "] mac "
               << MacAddress::unicast(rank, port->index).to_string() << " link " << (up ? "up" : "down")
-              << " rs_fec=" << link.rs_fec << " rx_aligned=" << link.link.rx_aligned
+              << " fec=" << ethernet_flow::fec_name(port->mac.fec()) << " rx_aligned=" << link.link.rx_aligned
               << " rx_hi_ber=" << link.link.rx_hi_ber << " rx_local_fault=" << link.link.rx_local_fault
               << " rx_remote_fault=" << link.link.rx_remote_fault << std::endl;
     link_records.push_back(link);
@@ -298,33 +310,16 @@ int main(int argc, char *argv[]) {
     return EXIT_SUCCESS;
   }
 
-  // Flow control holds for the warmup and every case, a switch with priority flow control needs its lossless priority.
-  // The filter passes the own address, the warmup broadcasts and the test group of its plane for members, nothing else.
-  const Roles roles = assign_roles(config.mode, rank, world, loopback, config.group_members);
   for (auto &port : ports) {
     EthernetFlow &mac = port->mac;
-    if (config.pause == "off") {
-      mac.set_rx_pause(false);
-      mac.set_tx_pause(false);
-    } else if (!config.pause.empty()) {
-      mac.set_rx_pause(true);
-      mac.set_tx_pause(true);
-      mac.set_pause_priority(config.pause == "global" ? ethernet_flow::PAUSE_GLOBAL : std::stoi(config.pause));
-    }
-    if (config.rx_filter) {
-      mac.set_broadcast(true);
-      if (roles.member) mac.join_group(MacAddress::group(port->index).value());
-      mac.set_filter(true);
-    } else {
-      mac.set_filter(false);
-    }
     const uint64_t pause_source = mac.pause_source();
     std::cout << "[rank " << rank << " port " << port->index << "] pause "
               << (mac.rx_pause_enabled() || mac.tx_pause_enabled() ? EthernetFlow::pause_name(mac.pause_priority())
                                                                    : "off")
               << " from " << MacAddress{uint32_t(pause_source >> 32), uint32_t(pause_source)}.to_string()
               << ", receive filter " << (config.rx_filter ? "on" : "off")
-              << (config.rx_filter && roles.member ? ", group member" : "") << std::endl;
+              << (config.rx_filter && roles.member ? ", group member" : "") << ", frame limit " << mac.max_frame()
+              << " bytes" << std::endl;
   }
 
   Benchmark benchmark{config, rank, world, clock_hz};

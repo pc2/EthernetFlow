@@ -32,16 +32,17 @@ int ethernet_flow_dpi_open(int instance) {
 }
 
 // The caller retains its beat until the complete record is accepted.
-int ethernet_flow_dpi_write(int instance, const svBitVecVal *data, const svBitVecVal *keep, int last) {
+// The flags of a beat carry ETHERNET_FLOW_PIPE_LAST and, on the last beat of a damaged frame, ETHERNET_FLOW_PIPE_ERROR.
+int ethernet_flow_dpi_write(int instance, const svBitVecVal *data, const svBitVecVal *keep, int flags) {
     if (instance < 0 || instance >= MAX_INSTANCES) return -1;
     uint8_t bytes[ETHERNET_FLOW_PIPE_DATA_BYTES];
     uint8_t record[ETHERNET_FLOW_PIPE_RECORD_BYTES];
     for (unsigned i = 0; i < ETHERNET_FLOW_PIPE_DATA_BYTES; ++i) bytes[i] = (uint8_t)(data[i / 4] >> (8 * (i % 4)));
-    ethernet_flow_pipe_encode(record, bytes, (uint64_t)keep[0] | ((uint64_t)keep[1] << 32), last != 0);
+    ethernet_flow_pipe_encode_flags(record, bytes, (uint64_t)keep[0] | ((uint64_t)keep[1] << 32), (uint32_t)flags);
     return ethernet_flow_port_write(&ports[instance], record);
 }
 
-int ethernet_flow_dpi_read(int instance, svBitVecVal *data, svBitVecVal *keep, int *last) {
+int ethernet_flow_dpi_read(int instance, svBitVecVal *data, svBitVecVal *keep, int *flags) {
     if (instance < 0 || instance >= MAX_INSTANCES) return -1;
     uint8_t record[ETHERNET_FLOW_PIPE_RECORD_BYTES];
     int result = ethernet_flow_port_read(&ports[instance], record);
@@ -51,9 +52,8 @@ int ethernet_flow_dpi_read(int instance, svBitVecVal *data, svBitVecVal *keep, i
     uint64_t mask = ethernet_flow_pipe_keep(record);
     keep[0] = (uint32_t)mask;
     keep[1] = (uint32_t)(mask >> 32);
-    uint32_t tail = ethernet_flow_pipe_last(record);
-    if (tail > 1) return -1;
-    *last = (int)tail;
+    if (!ethernet_flow_pipe_flags_valid(record)) return -1;
+    *flags = (int)ethernet_flow_pipe_flags(record);
     return 1;
 }
 

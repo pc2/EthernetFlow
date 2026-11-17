@@ -78,7 +78,8 @@ struct RankRecord {
       return false;
     return true;
   }
-  bool link_errors() const { return mac_present && mac.frames_with_errors() != 0; }
+  // A frame damaged on the link reaches the receive kernel with the error mark.
+  bool link_errors() const { return (mac_present && mac.frames_with_errors() != 0) || rx[ethernet_flow_test::RX_MARKED] != 0; }
   bool ok() const {
     if (send_timeout || recv_timeout) return false;
     if (expect_pause && !pause_seen()) return false;
@@ -127,10 +128,10 @@ inline void print_counter_header(std::ostream &out) {
          "cmac_rx_internal_local_fault_events,cmac_rx_mf_err_events,cmac_rx_mf_len_err_events,"
          "cmac_rx_mf_repeat_err_events,cmac_rsfec_hi_ser_events,cmac_rsfec_codewords,cmac_rsfec_corrected,"
          "cmac_rsfec_uncorrected";
-  for (uint32_t i = 0; i < RSFEC_LANES; i++) out << ",cmac_rsfec_symbol_errors_" << i;
-  for (uint32_t i = 0; i < PCS_LANES; i++) out << ",cmac_rx_bip_errors_" << i;
-  for (uint32_t i = 0; i < PCS_LANES; i++) out << ",cmac_rx_framing_errors_" << i;
-  for (uint32_t i = 0; i < PCS_LANES; i++) out << ",cmac_rx_pcs_lane_" << i;
+  for (uint32_t i = 0; i < MAX_FEC_LANES; i++) out << ",cmac_rsfec_symbol_errors_" << i;
+  for (uint32_t i = 0; i < MAX_PCS_LANES; i++) out << ",cmac_rx_bip_errors_" << i;
+  for (uint32_t i = 0; i < MAX_PCS_LANES; i++) out << ",cmac_rx_framing_errors_" << i;
+  for (uint32_t i = 0; i < MAX_PCS_LANES; i++) out << ",cmac_rx_pcs_lane_" << i;
   for (uint32_t i = 0; i < PAUSE_CLASSES; i++) out << ",cmac_tx_pause_class_" << i;
   for (uint32_t i = 0; i < PAUSE_CLASSES; i++) out << ",cmac_rx_pause_xoff_" << i;
   for (uint32_t i = 0; i < PAUSE_CLASSES; i++) out << ",cmac_rx_pause_xon_" << i;
@@ -151,10 +152,10 @@ inline void print_counter_values(std::ostream &out, const ethernet_flow::Counter
       << c.rx_internal_local_fault_events << ',' << c.rx_mf_err_events << ',' << c.rx_mf_len_err_events << ','
       << c.rx_mf_repeat_err_events << ',' << c.rsfec_hi_ser_events << ',' << c.rsfec_codewords << ','
       << c.rsfec_corrected << ',' << c.rsfec_uncorrected;
-  for (uint32_t i = 0; i < RSFEC_LANES; i++) out << ',' << c.rsfec_symbol_errors[i];
-  for (uint32_t i = 0; i < PCS_LANES; i++) out << ',' << c.rx_bip_errors[i];
-  for (uint32_t i = 0; i < PCS_LANES; i++) out << ',' << c.rx_framing_errors[i];
-  for (uint32_t i = 0; i < PCS_LANES; i++) out << ',' << unsigned(c.rx_pcs_lane[i]);
+  for (uint32_t i = 0; i < MAX_FEC_LANES; i++) out << ',' << c.rsfec_symbol_errors[i];
+  for (uint32_t i = 0; i < MAX_PCS_LANES; i++) out << ',' << c.rx_bip_errors[i];
+  for (uint32_t i = 0; i < MAX_PCS_LANES; i++) out << ',' << c.rx_framing_errors[i];
+  for (uint32_t i = 0; i < MAX_PCS_LANES; i++) out << ',' << unsigned(c.rx_pcs_lane[i]);
   for (uint32_t i = 0; i < PAUSE_CLASSES; i++) out << ',' << c.tx_pause_class[i];
   for (uint32_t i = 0; i < PAUSE_CLASSES; i++) out << ',' << c.rx_pause_xoff[i];
   for (uint32_t i = 0; i < PAUSE_CLASSES; i++) out << ',' << c.rx_pause_xon[i];
@@ -176,7 +177,7 @@ inline void print_csv_header(std::ostream &out) {
          "link_rx_status,link_rx_aligned,link_rx_misaligned,link_rx_aligned_err,link_rx_hi_ber,"
          "link_rx_remote_fault,link_rx_local_fault,link_rx_got_signal_os,link_tx_local_fault,"
          "pause,rx_interval,cmac_rx_filtered,non_member,port,acks,ack_timeout,latency_min_ns,latency_mean_ns,"
-         "latency_max_ns,";
+         "latency_max_ns,recv_marked,cmac_tx_oversize,cmac_rx_marked,";
   print_counter_header(out);
   out << '\n';
 }
@@ -209,7 +210,8 @@ inline void print_csv_row(std::ostream &out, const std::string &label, const std
       << r.link.tx_local_fault << ',' << pause_text(r.pause) << ',' << r.read_interval << ',' << r.mac.rx_filtered_frames
       << ',' << r.non_member << ',' << r.port << ',' << r.tx[TX_ACKS] << ',' << r.tx[TX_ACK_TIMEOUT] << ','
       << std::setprecision(1) << r.latency_ns(r.tx[TX_LATENCY_MIN]) << ',' << r.latency_mean_ns() << ','
-      << r.latency_ns(r.tx[TX_LATENCY_MAX]) << ',';
+      << r.latency_ns(r.tx[TX_LATENCY_MAX]) << ',' << r.rx[RX_MARKED] << ',' << r.mac.tx_oversize_frames << ','
+      << r.mac.rx_marked_frames << ',';
   print_counter_values(out, r.mac);
   out << '\n';
 }
@@ -229,7 +231,7 @@ inline void print_summary(std::ostream &out, const std::string &label, const Ran
       << " bip=" << r.mac.bip_errors() << " link_events=" << r.mac.link_events()
       << " tx_underflow=" << r.mac.tx_underflow << " dropped=" << r.mac.rx_dropped_frames
       << " cut=" << r.mac.rx_cut_frames
-      << " filtered=" << r.mac.rx_filtered_frames << " pause_rx="
+      << " filtered=" << r.mac.rx_filtered_frames << " marked=" << r.rx[RX_MARKED] << " pause_rx="
       << r.pause_received() << " pause_tx=" << r.pause_sent();
   if (r.acknowledged && (r.role & ROLE_SEND))
     out << " acks=" << r.tx[TX_ACKS] << (r.tx[TX_ACK_TIMEOUT] ? " ack_timeout" : "") << std::setprecision(1)

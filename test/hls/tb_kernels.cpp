@@ -234,6 +234,16 @@ void swapped_frames_count_one_loss_and_one_reordering() {
   check(rx[RX_FIRST_LOST] == 6 && rx[RX_IDLE_TIMEOUT] == 0, test, "first lost sequence");
 }
 
+void frames_with_the_error_mark_are_counted_as_marked() {
+  const char *test = __func__;
+  auto frames = send(1500, 10, 0);
+  frames[2].back().user = 1;
+  frames[5].front().user = 1;
+  frames[7].back().user = 1;
+  auto rx = receive(frames, 1500, 10);
+  check(rx[RX_FRAMES] == 10 && rx[RX_MARKED] == 2 && rx[RX_PAYLOAD_ERRORS] == 0, test, "marks at the last beat");
+}
+
 void listening_receiver_ends_on_idle_timeout() {
   const char *test = __func__;
   auto rx = receive({}, 1500, 0);
@@ -296,6 +306,7 @@ int main() {
   group_and_broadcast_destinations_are_accepted();
   interleaved_sources_keep_separate_sequences();
   swapped_frames_count_one_loss_and_one_reordering();
+  frames_with_the_error_mark_are_counted_as_marked();
   listening_receiver_ends_on_idle_timeout();
   acknowledged_frames_are_timed_from_the_first_beat_to_the_acknowledgement();
   missing_acknowledgement_ends_the_sender_after_the_timeout();

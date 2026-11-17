@@ -9,6 +9,7 @@
 // an unknown unicast address and every group address reach every other port.
 // A frame waits in front of a slow port instead of being dropped, a malformed stream disables its port
 // until its pipes are created anew.
+// A damaged frame passes with its mark like through a cut through switch, so the receiving port sees the error.
 // Flow control follows a switch with priority flow control on one lossless priority and that priority as the
 // port priority, so every frame belongs to it.
 // MAC control frames end at the port, a priority pause for the lossless priority stops the output of the port,
@@ -368,7 +369,7 @@ static bool receive_frame(unsigned index) {
       continue;
     uint32_t last = ethernet_flow_pipe_last(port->record);
     size_t beats = port->incoming ? port->incoming->beats : 0;
-    if (last > 1 || (!beats && (ethernet_flow_pipe_keep(port->record) & 4095) != 4095)) {
+    if (!ethernet_flow_pipe_flags_valid(port->record) || (!beats && (ethernet_flow_pipe_keep(port->record) & 4095) != 4095)) {
       fail_port(index, "invalid AXI record or address bytes");
       return true;
     }

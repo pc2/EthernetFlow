@@ -27,11 +27,13 @@ module ethernet_flow_filter #(
     input wire  [511:0]         s_tdata,
     input wire  [63:0]          s_tkeep,
     input wire                  s_tlast,
+    input wire                  s_tuser,
     input wire                  s_tvalid,
 
     output reg  [511:0]         m_tdata,
     output reg  [63:0]          m_tkeep,
     output reg                  m_tlast,
+    output reg                  m_tuser,
     output reg                  m_tvalid,
     output reg                  m_accept
 );
@@ -41,6 +43,7 @@ wire [47:0] destination = {s_tdata[7:0], s_tdata[15:8], s_tdata[23:16], s_tdata[
 reg [511:0]      data_1;
 reg [63:0]       keep_1;
 reg              last_1;
+reg              user_1;
 reg              valid_1 = 1'b0;
 reg              own_hit;
 reg              broadcast_hit;
@@ -54,6 +57,7 @@ always @(posedge clk) begin
     data_1 <= s_tdata;
     keep_1 <= s_tkeep;
     last_1 <= s_tlast;
+    user_1 <= s_tuser;
     valid_1 <= s_tvalid;
     own_hit <= own_address != 48'b0 && destination == own_address;
     broadcast_hit <= &destination;
@@ -65,6 +69,7 @@ always @(posedge clk) begin
     m_tdata <= data_1;
     m_tkeep <= keep_1;
     m_tlast <= last_1;
+    m_tuser <= user_1;
     m_tvalid <= valid_1;
     m_accept <= !enable || own_hit || (broadcast && broadcast_hit) || (all_groups && group_bit) || |group_hit;
 end

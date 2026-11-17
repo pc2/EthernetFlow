@@ -16,12 +16,14 @@ module ethernet_flow_@@@instance@@@ (
     input wire           rx_axis_tready,
     output wire          rx_axis_tlast,
     output wire [63:0]   rx_axis_tkeep,
+    output wire          rx_axis_tuser,
 
     input wire  [511:0]  tx_axis_tdata,
     input wire           tx_axis_tvalid,
     output wire          tx_axis_tready,
     input wire           tx_axis_tlast,
     input wire  [63:0]   tx_axis_tkeep,
+    input wire           tx_axis_tuser,
 
   // AXI4-Lite slave interface
     input wire           s_axi_control_awvalid,
@@ -63,10 +65,22 @@ wire            core_reset;
 wire            counter_reset;
 wire [7:0]      control;
 wire [31:0]     pause_timing;
+wire [3:0]      fec_mode;
+wire [13:0]     max_frame;
 wire [31:0]     configuration;
 wire [31:0]     fifo_thresholds;
 wire [31:0]     link_status;
 wire [7:0]      fifo_status;
+
+// The MAC behind this kernel as the host reads it, the UltraScale+ CMAC at 100 Gbit/s with RS(528,514) as its only FEC.
+localparam [3:0]  MAC_KIND     = 4'd1;
+localparam [11:0] LINE_RATE    = 12'd100;
+localparam [7:0]  STREAM_BYTES = 8'd64;
+localparam [3:0]  FEC_RS528    = 4'd1;
+localparam [7:0]  FEC_MODES    = 8'b0000_0011;
+localparam [7:0]  PCS_LANES    = 8'd20;
+localparam [7:0]  FEC_LANES    = 8'd4;
+wire [31:0]     mac_info = {FEC_MODES, STREAM_BYTES, LINE_RATE, MAC_KIND};
 
 // dynamic reconfiguration of the MAC attributes, the register block in the kernel clock and the DRP in the init clock
 wire            drp_start;
@@ -167,9 +181,11 @@ ethernet_flow_drp ethernet_flow_drp_0 (
     .drp_rdy        (drp_rdy)
 );
 
-// control bits in the MAC clock domains
+// control bits in the MAC clock domains, bit 0 carries the RS-FEC of the FEC mode register.
 // The bits cross one by one without a handshake, the host writes them rarely, RS-FEC changes under a core reset
 // and the pause class only between pause requests.
+// The CMAC knows no FEC mode besides RS(528,514), the host refuses the others through the supported modes of the MAC register.
+wire [7:0]      control_mac = {control[7:1], fec_mode == FEC_RS528};
 wire [7:0]      control_t;
 wire [7:0]      control_r;
 wire [31:0]     pause_timing_t;
@@ -177,14 +193,14 @@ wire            counter_reset_t;
 wire            counter_reset_r;
 
 xpm_cdc_array_single #(.WIDTH(8)) control_sync_0 (
-    .src_in     (control),
+    .src_in     (control_mac),
     .src_clk    (ap_clk),
     .dest_clk   (tx_clk),
     .dest_out   (control_t)
 );
 
 xpm_cdc_array_single #(.WIDTH(8)) control_sync_1 (
-    .src_in     (control),
+    .src_in     (control_mac),
     .src_clk    (ap_clk),
     .dest_clk   (rx_clk),
     .dest_out   (control_r)
@@ -223,6 +239,7 @@ wire [11:0]     gt_loopback_in = control[1] ? {4{3'b010}} : 12'b0;
 wire [511:0]    mac_tx_tdata;
 wire [63:0]     mac_tx_tkeep;
 wire            mac_tx_tlast;
+wire            mac_tx_tuser;
 wire            fifo_tx_tvalid;
 wire            fifo_tx_tready;
 wire            mac_tx_tvalid;
@@ -231,6 +248,7 @@ wire            mac_tx_tready;
 wire [511:0]    mac_rx_tdata;
 wire [63:0]     mac_rx_tkeep;
 wire            mac_rx_tlast;
+wire            mac_rx_tuser;
 wire            mac_rx_tvalid;
 
 // MAC control and status signals
@@ -331,6 +349,13 @@ wire [63:0]     pad_tkeep;
 wire            pad_tlast;
 wire            pad_tvalid;
 wire            pad_tready;
+wire [511:0]    guard_tdata;
+wire [63:0]     guard_tkeep;
+wire            guard_tlast;
+wire            guard_tuser;
+wire            guard_tvalid;
+wire            guard_tready;
+wire            tx_oversize;
 
 wire            fifo_tx_prog_full;
 wire            fifo_tx_almost_full;
@@ -401,23 +426,49 @@ ethernet_flow_padding #(
     .m_axis_tready  (pad_tready)
 );
 
+// The padding passes every beat in the same cycle, so the error mark of the application bypasses it.
+// The TX FIFO starts a frame before its last beat when it runs almost full, so the longest frame fills at most half of it.
+ethernet_flow_tx_guard #(
+    .MAX_BEATS      (`ETHERNET_FLOW_TX_FIFO_DEPTH / 2)
+) ethernet_flow_tx_guard_0 (
+    .clk            (ap_clk),
+    .rst_n          (ap_rst_n_core),
+    .max_frame      (max_frame),
+    .s_axis_tdata   (pad_tdata),
+    .s_axis_tkeep   (pad_tkeep),
+    .s_axis_tlast   (pad_tlast),
+    .s_axis_tuser   (tx_axis_tuser),
+    .s_axis_tvalid  (pad_tvalid),
+    .s_axis_tready  (pad_tready),
+    .m_axis_tdata   (guard_tdata),
+    .m_axis_tkeep   (guard_tkeep),
+    .m_axis_tlast   (guard_tlast),
+    .m_axis_tuser   (guard_tuser),
+    .m_axis_tvalid  (guard_tvalid),
+    .m_axis_tready  (guard_tready),
+    .oversize       (tx_oversize)
+);
+
 ethernet_flow_io ethernet_flow_io_0 (
     .ap_clk                 (ap_clk),
     .ap_rst_n               (ap_rst_n_core),
-    .tx_axis_tdata          (pad_tdata),
-    .tx_axis_tkeep          (pad_tkeep),
-    .tx_axis_tlast          (pad_tlast),
-    .tx_axis_tvalid         (pad_tvalid),
-    .tx_axis_tready         (pad_tready),
+    .tx_axis_tdata          (guard_tdata),
+    .tx_axis_tkeep          (guard_tkeep),
+    .tx_axis_tlast          (guard_tlast),
+    .tx_axis_tuser          (guard_tuser),
+    .tx_axis_tvalid         (guard_tvalid),
+    .tx_axis_tready         (guard_tready),
     .rx_axis_tdata          (rx_axis_tdata),
     .rx_axis_tkeep          (rx_axis_tkeep),
     .rx_axis_tlast          (rx_axis_tlast),
+    .rx_axis_tuser          (rx_axis_tuser),
     .rx_axis_tvalid         (rx_axis_tvalid),
     .rx_axis_tready         (rx_axis_tready),
     .tx_clk                 (tx_clk),
     .mac_tx_tdata           (mac_tx_tdata),
     .mac_tx_tkeep           (mac_tx_tkeep),
     .mac_tx_tlast           (mac_tx_tlast),
+    .mac_tx_tuser           (mac_tx_tuser),
     .mac_tx_tvalid          (fifo_tx_tvalid),
     .mac_tx_tready          (fifo_tx_tready),
     .rx_clk                 (rx_clk),
@@ -425,6 +476,7 @@ ethernet_flow_io ethernet_flow_io_0 (
     .mac_rx_tdata           (mac_rx_tdata),
     .mac_rx_tkeep           (mac_rx_tkeep),
     .mac_rx_tlast           (mac_rx_tlast),
+    .mac_rx_tuser           (mac_rx_tuser),
     .mac_rx_tvalid          (mac_rx_tvalid),
     .filter_enable          (filter_control_r[0]),
     .filter_broadcast       (filter_control_r[1]),
@@ -549,7 +601,7 @@ cmac_usplus_@@@instance@@@ cmac_usplus_@@@instance@@@_0 (
   .rx_axis_tdata                        (mac_rx_tdata),
   .rx_axis_tlast                        (mac_rx_tlast),
   .rx_axis_tkeep                        (mac_rx_tkeep),
-  .rx_axis_tuser                        (),
+  .rx_axis_tuser                        (mac_rx_tuser),
   .rx_preambleout                       (),
   .usr_rx_reset                         (usr_rx_reset),
   .gt_rxusrclk2                         (rx_clk),
@@ -778,7 +830,7 @@ cmac_usplus_@@@instance@@@ cmac_usplus_@@@instance@@@_0 (
   .tx_axis_tdata                        (mac_tx_tdata),
   .tx_axis_tlast                        (mac_tx_tlast),
   .tx_axis_tkeep                        (mac_tx_tkeep),
-  .tx_axis_tuser                        (1'b0),
+  .tx_axis_tuser                        (mac_tx_tuser && mac_tx_tlast),
   .tx_ovfout                            (tx_ovfout),
   .tx_unfout                            (tx_unfout),
   .tx_preamblein                        (56'b0),
@@ -804,6 +856,7 @@ ethernet_flow_cmac_stub #(
   .rx_axis_tdata                        (mac_rx_tdata),
   .rx_axis_tlast                        (mac_rx_tlast),
   .rx_axis_tkeep                        (mac_rx_tkeep),
+  .rx_axis_tuser                        (mac_rx_tuser),
   .usr_rx_reset                         (usr_rx_reset),
   .gt_rxusrclk2                         (rx_clk),
   .stat_rx_aligned                      (stat_rx_aligned),
@@ -872,6 +925,7 @@ ethernet_flow_cmac_stub #(
   .tx_axis_tdata                        (mac_tx_tdata),
   .tx_axis_tlast                        (mac_tx_tlast),
   .tx_axis_tkeep                        (mac_tx_tkeep),
+  .tx_axis_tuser                        (mac_tx_tuser && mac_tx_tlast),
   .usr_tx_reset                         (usr_tx_reset)
 );
 
@@ -1015,9 +1069,11 @@ assign fifo_status = {
 localparam integer COUNTER_WORDS_K = 7;
 localparam integer COUNTER_WORDS_TX = 40;
 localparam integer COUNTER_WORDS_RX = 135;
-localparam integer COUNTER_WORDS = COUNTER_WORDS_K + COUNTER_WORDS_TX + COUNTER_WORDS_RX;
+localparam integer COUNTER_WORDS_KERNEL = 2;
+localparam integer COUNTER_WORDS = COUNTER_WORDS_K + COUNTER_WORDS_TX + COUNTER_WORDS_RX + COUNTER_WORDS_KERNEL;
 
 wire [COUNTER_WORDS_K*32-1:0]  counters_k;
+wire [COUNTER_WORDS_KERNEL*32-1:0] counters_kernel;
 wire [COUNTER_WORDS_TX*32-1:0] counters_tx_t;
 wire [COUNTER_WORDS_TX*32-1:0] counters_tx;
 wire [COUNTER_WORDS_RX*32-1:0] counters_rx_r;
@@ -1034,8 +1090,11 @@ ethernet_flow_monitor ethernet_flow_monitor_0 (
     .rx_tvalid                      (rx_axis_tvalid),
     .rx_tready                      (rx_axis_tready),
     .rx_tlast                       (rx_axis_tlast),
+    .rx_tuser                       (rx_axis_tuser),
+    .tx_oversize                    (tx_oversize),
     .tx_fifo_count                  (tx_fifo_count),
     .counters_k                     (counters_k),
+    .counters_kernel                (counters_kernel),
     .tx_clk                         (tx_clk),
     .tx_rst                         (tx_rst),
     .counter_reset_t                (counter_reset_t),
@@ -1140,8 +1199,12 @@ ethernet_flow_sync_bus #(.WIDTH(COUNTER_WORDS_RX*32)) counters_rx_sync (
     .dest_out   (counters_rx)
 );
 
-// The counter words start with the kernel clock bus, then the transmit and the receive bus.
-assign counters = {counters_rx, counters_tx, counters_k};
+// The counter words start with the kernel clock bus, then the transmit and the receive bus, the later kernel clock counters follow them.
+assign counters = {counters_kernel, counters_rx, counters_tx, counters_k};
+
+// The lanes size the per lane counters, the counter words the whole block.
+localparam [15:0] LAYOUT_COUNTER_WORDS = COUNTER_WORDS;
+wire [31:0]     layout = {LAYOUT_COUNTER_WORDS, FEC_LANES, PCS_LANES};
 
 ethernet_flow_configuration ethernet_flow_configuration_0 (
     .configuration      (configuration),
@@ -1175,10 +1238,14 @@ ethernet_flow_control_s_axi #(
   .counter_reset        (counter_reset),
   .control              (control),
   .pause_timing         (pause_timing),
+  .fec_mode             (fec_mode),
+  .max_frame            (max_frame),
   .filter_control       (filter_control),
   .filter_own_address   (filter_own_address),
   .filter_group_address (filter_group_address),
   .filter_group_valid   (filter_group_valid),
+  .mac_info             (mac_info),
+  .layout               (layout),
   .configuration        (configuration),
   .fifo_thresholds      (fifo_thresholds),
   .link_status          (link_status),

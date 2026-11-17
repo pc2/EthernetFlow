@@ -10,7 +10,8 @@
 // return over a loopback pipe and arrive on rx_axis with the padding applied,
 // the receive filter passes the own address and joined groups and holds back the rest,
 // and the frame counters and MAC statistics account for them,
-// and the DRP registers reach the attribute memory of the stub.
+// the DRP registers reach the attribute memory of the stub, the kernel identifies itself,
+// and an aborted frame and a frame above the length limit arrive with the error mark.
 // The pipe directory of the port must be prepared as a loopback before the run.
 module ethernet_flow_hw_emu_tb();
     localparam real CLK_PERIOD_NS = 3.333;
@@ -46,6 +47,11 @@ module ethernet_flow_hw_emu_tb();
     localparam integer WORD_RX_FILTERED = 65;
     localparam integer WORD_RX_CUT = 94;
     localparam integer WORD_RX_FIFO_MAX = 171;
+    localparam integer WORD_TX_BAD_FCS = 38;
+    localparam integer WORD_RX_BAD_FCS = 79;
+    localparam integer WORD_TX_OVERSIZE = 182;
+    localparam integer WORD_RX_MARKED = 183;
+    localparam [11:0] MAX_FRAME_ADDRESS = 12'h044;
 
     reg ap_clk = 1'b0;
     reg ap_rst_n = 1'b0;
@@ -53,11 +59,13 @@ module ethernet_flow_hw_emu_tb();
     reg  [511:0] tx_tdata = 512'b0;
     reg  [63:0]  tx_tkeep = 64'b0;
     reg          tx_tlast = 1'b0;
+    reg          tx_tuser = 1'b0;
     reg          tx_tvalid = 1'b0;
     wire         tx_tready;
     wire [511:0] rx_tdata;
     wire [63:0]  rx_tkeep;
     wire         rx_tlast;
+    wire         rx_tuser;
     wire         rx_tvalid;
     reg          rx_tready = 1'b1;
 
@@ -100,11 +108,13 @@ module ethernet_flow_hw_emu_tb();
         .rx_axis_tready(rx_tready),
         .rx_axis_tlast(rx_tlast),
         .rx_axis_tkeep(rx_tkeep),
+        .rx_axis_tuser(rx_tuser),
         .tx_axis_tdata(tx_tdata),
         .tx_axis_tvalid(tx_tvalid),
         .tx_axis_tready(tx_tready),
         .tx_axis_tlast(tx_tlast),
         .tx_axis_tkeep(tx_tkeep),
+        .tx_axis_tuser(tx_tuser),
         .s_axi_control_awvalid(AWVALID),
         .s_axi_control_awready(AWREADY),
         .s_axi_control_awaddr(AWADDR),
@@ -288,6 +298,7 @@ module ethernet_flow_hw_emu_tb();
             #0.001;
             tx_tvalid = 1'b0;
             tx_tlast = 1'b0;
+            tx_tuser = 1'b0;
         end
     endtask
 
@@ -295,6 +306,7 @@ module ethernet_flow_hw_emu_tb();
         input [511:0] data;
         input [63:0] keep;
         input last;
+        input marked;
         input [255:0] name;
         begin
             @(negedge ap_clk);
@@ -307,6 +319,7 @@ module ethernet_flow_hw_emu_tb();
             if (rx_tkeep !== keep) $fatal(1, "%0s: keep 0x%016h, expected 0x%016h", name, rx_tkeep, keep);
             if (rx_tlast !== last) $fatal(1, "%0s: last %0d, expected %0d", name, rx_tlast, last);
             if (rx_tdata !== data) $fatal(1, "%0s: data mismatch", name);
+            if (last && rx_tuser !== marked) $fatal(1, "%0s: error mark %0d, expected %0d", name, rx_tuser, marked);
             @(posedge ap_clk);
             #0.001;
         end
@@ -357,7 +370,7 @@ module ethernet_flow_hw_emu_tb();
         repeat (50) @(posedge ap_clk);
 
         send_beat(frame_a, keep_of(20), 1'b1);
-        expect_beat(frame_a, keep_of(padded(20)), 1'b1, "short frame");
+        expect_beat(frame_a, keep_of(padded(20)), 1'b1, 1'b0, "short frame");
 
         send_beat(foreign_unicast, keep_of(64), 1'b1);
         send_beat(foreign_group, keep_of(64), 1'b1);
@@ -365,12 +378,12 @@ module ethernet_flow_hw_emu_tb();
         send_beat(frame_b0, keep_of(64), 1'b0);
         send_beat(frame_b1, keep_of(64), 1'b0);
         send_beat(frame_b2, keep_of(20), 1'b1);
-        expect_beat(frame_b0, keep_of(64), 1'b0, "long frame beat 0");
-        expect_beat(frame_b1, keep_of(64), 1'b0, "long frame beat 1");
-        expect_beat(frame_b2, keep_of(20), 1'b1, "long frame beat 2");
+        expect_beat(frame_b0, keep_of(64), 1'b0, 1'b0, "long frame beat 0");
+        expect_beat(frame_b1, keep_of(64), 1'b0, 1'b0, "long frame beat 1");
+        expect_beat(frame_b2, keep_of(20), 1'b1, 1'b0, "long frame beat 2");
 
         send_beat(frame_c, keep_of(64), 1'b1);
-        expect_beat(frame_c, keep_of(64), 1'b1, "full beat frame");
+        expect_beat(frame_c, keep_of(64), 1'b1, 1'b0, "full beat frame");
 
         @(negedge ap_clk);
         if (rx_tvalid) $fatal(1, "unexpected beat after the last frame");
@@ -403,6 +416,38 @@ module ethernet_flow_hw_emu_tb();
         drp_access(10'h01e, 1'b1, 16'h0607);
         drp_access(10'h01e, 1'b0, 16'h0);
         if (value[15:0] !== 16'h0607) $fatal(1, "DRP attribute 0x01e reads 0x%04h after a write", value[15:0]);
+
+        // The kernel identifies itself and its counter layout.
+        axi_read(12'h000, value);
+        if (value !== 32'h45464c57) $fatal(1, "identification reads 0x%08h", value);
+        axi_read(12'h004, value);
+        if (value !== 32'd1) $fatal(1, "interface version reads %0d", value);
+        axi_read(12'h00c, value);
+        if (value[31:16] !== 16'd184) $fatal(1, "the layout names %0d counter words", value[31:16]);
+
+        // A frame the application marks leaves with a bad frame check sequence and returns marked.
+        @(negedge ap_clk);
+        tx_tuser = 1'b1;
+        send_beat(frame_b0, keep_of(64), 1'b1);
+        expect_beat(frame_b0, keep_of(64), 1'b1, 1'b1, "aborted frame");
+
+        // A frame above the limit ends at the limit with the mark, its third beat never leaves.
+        axi_write(MAX_FRAME_ADDRESS, 32'd100);
+        repeat (4) @(posedge ap_clk);
+        send_beat(frame_b0, keep_of(64), 1'b0);
+        send_beat(frame_b1, keep_of(64), 1'b0);
+        send_beat(frame_b2, keep_of(20), 1'b1);
+        expect_beat(frame_b0, keep_of(64), 1'b0, 1'b0, "cut frame beat 0");
+        expect_beat(frame_b1, keep_of(36), 1'b1, 1'b1, "cut frame beat 1");
+        send_beat(frame_c, keep_of(64), 1'b1);
+        expect_beat(frame_c, keep_of(64), 1'b1, 1'b0, "frame after the cut frame");
+        axi_write(MAX_FRAME_ADDRESS, 32'd9216);
+
+        repeat (500) @(posedge ap_clk);
+        read_counter(WORD_TX_OVERSIZE, 32'd1, "frames cut at the length limit");
+        read_counter(WORD_RX_MARKED, 32'd2, "received frames with the error mark");
+        read_counter(WORD_TX_BAD_FCS, 32'd2, "MAC transmitted bad FCS");
+        read_counter(WORD_RX_BAD_FCS, 32'd2, "MAC received bad FCS");
 
         $display("PASS: EthernetFlow hw_emu loopback through the pipe stub");
         $finish;
