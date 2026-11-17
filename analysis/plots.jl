@@ -90,3 +90,53 @@ function plot_pattern_throughput(summary)
                                  framevisible=false)
     fig
 end
+
+# The patterns of the throughput comparison, the latency series and the names their legends show.
+const PATTERNS = ["unicast", "bidir", "incast", "multicast"]
+const LATENCY_NAMES = Dict("latency" => "through the switch", "loop_latency" => "transceiver loopback")
+
+# Lowest or summed receiver throughput of every pattern per frame size as grouped bars.
+# With line rate marks a short line over each group marks the line rate of one port.
+function plot_pattern_bars(summary, column, ylabel; line_rate_marks=false)
+    data = summary[in.(summary.label, Ref(PATTERNS)) .& isfinite.(summary[!, column]), :]
+    data = combine(groupby(data, [:label, :size]), column => minimum => :value)
+    fig, ax = figure("Frame size [bytes]", ylabel)
+    sizes = sort(unique(data.size))
+    tests = [test for test in PATTERNS if test in data.label]
+    barplot!(ax, [findfirst(==(s), sizes) for s in data.size], data.value,
+             dodge=[findfirst(==(t), tests) for t in data.label], n_dodge=length(tests),
+             color=[test_color(t) for t in data.label], gap=0.25, dodge_gap=0.05,
+             strokecolor=:white, strokewidth=1)
+    elements = Any[PolyElement(color=test_color(t)) for t in tests]
+    names = copy(tests)
+    if line_rate_marks
+        for (index, size) in enumerate(sizes)
+            lines!(ax, [index - 0.4, index + 0.4], fill(line_rate(size), 2), color=MUTED, linewidth=2)
+        end
+        push!(elements, LineElement(color=MUTED, linewidth=2))
+        push!(names, "line rate of one port")
+    end
+    ax.xticks = (1:length(sizes), string.(sizes))
+    ylims!(ax, 0, nothing)
+    Legend(fig[1, 2], elements, names, framevisible=false)
+    fig
+end
+
+plot_pattern_comparison(summary) =
+    plot_pattern_bars(summary, :device_gbps_min, "Slowest receiving port [Gbit/s]", line_rate_marks=true)
+plot_total_throughput(summary) = plot_pattern_bars(summary, :device_gbps_total, "All receiving ports together [Gbit/s]")
+
+# Mean latency of single frames over the frame size, through the switch and through the transceiver loopback.
+function plot_latency_over_size(latency)
+    fig, ax = figure("Frame size [bytes]", "Mean latency [µs]", xscale=log2)
+    size_ticks!(ax)
+    for (index, test) in enumerate(LATENCY_TESTS)
+        data = sort(latency[latency.label .== test, :], :size)
+        nrow(data) == 0 && continue
+        scatterlines!(ax, data.size, data.mean_ns ./ 1000, color=SERIES[index], linewidth=2, markersize=8,
+                      label=LATENCY_NAMES[test])
+    end
+    ylims!(ax, 0, nothing)
+    Legend(fig[1, 2], ax, framevisible=false)
+    fig
+end

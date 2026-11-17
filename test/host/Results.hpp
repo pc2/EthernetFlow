@@ -36,6 +36,7 @@ struct RankRecord {
   uint32_t expect_pause = 0;
   uint32_t non_member = 0;
   uint32_t tolerate_link_errors = 0;
+  uint32_t acknowledged = 0;
   uint32_t tx[ethernet_flow_test::TX_WORDS] = {};
   uint32_t rx[ethernet_flow_test::RX_WORDS] = {};
   Counters mac;
@@ -60,6 +61,12 @@ struct RankRecord {
     return cycles && clock_hz ? recv_bytes() * 8.0 / (double(cycles) / clock_hz) / 1e9 : 0.0;
   }
   double host_gbps() const { return host_elapsed_s > 0.0 ? recv_bytes() * 8.0 / host_elapsed_s / 1e9 : 0.0; }
+  // A frame's latency runs from its first beat in the sender to the acknowledgement of the receiver on the same card.
+  double latency_ns(uint64_t cycles) const { return clock_hz ? cycles * 1e9 / clock_hz : 0.0; }
+  double latency_mean_ns() const {
+    const uint32_t acks = tx[ethernet_flow_test::TX_ACKS];
+    return acks ? latency_ns(pair(tx, ethernet_flow_test::TX_LATENCY_SUM_LO)) / acks : 0.0;
+  }
   // The MAC counts global and priority pause frames separately.
   uint64_t pause_sent() const { return uint64_t(mac.tx_pause_frames) + mac.tx_user_pause; }
   uint64_t pause_received() const { return uint64_t(mac.rx_pause_frames) + mac.rx_user_pause; }
@@ -77,6 +84,9 @@ struct RankRecord {
     if (expect_pause && !pause_seen()) return false;
     if (non_member && rx[ethernet_flow_test::RX_FOREIGN] != 0) return false;
     if ((role & ROLE_SEND) && tx[ethernet_flow_test::TX_FRAMES] != frames()) return false;
+    if (acknowledged && (role & ROLE_SEND) &&
+        (tx[ethernet_flow_test::TX_ACKS] != frames() || tx[ethernet_flow_test::TX_ACK_TIMEOUT] != 0))
+      return false;
     if (link_errors()) {
       // One damaged header can disturb the loss, order and error counts, but each damaged frame removes at most itself.
       if (!tolerate_link_errors) return false;
@@ -165,7 +175,8 @@ inline void print_csv_header(std::ostream &out) {
          "cmac_pause_requests,cmac_pause_inflight_max,"
          "link_rx_status,link_rx_aligned,link_rx_misaligned,link_rx_aligned_err,link_rx_hi_ber,"
          "link_rx_remote_fault,link_rx_local_fault,link_rx_got_signal_os,link_tx_local_fault,"
-         "pause,rx_interval,cmac_rx_filtered,non_member,port,";
+         "pause,rx_interval,cmac_rx_filtered,non_member,port,acks,ack_timeout,latency_min_ns,latency_mean_ns,"
+         "latency_max_ns,";
   print_counter_header(out);
   out << '\n';
 }
@@ -196,7 +207,9 @@ inline void print_csv_row(std::ostream &out, const std::string &label, const std
       << r.link.rx_aligned << ',' << r.link.rx_misaligned << ',' << r.link.rx_aligned_err << ',' << r.link.rx_hi_ber
       << ',' << r.link.rx_remote_fault << ',' << r.link.rx_local_fault << ',' << r.link.rx_got_signal_os << ','
       << r.link.tx_local_fault << ',' << pause_text(r.pause) << ',' << r.read_interval << ',' << r.mac.rx_filtered_frames
-      << ',' << r.non_member << ',' << r.port << ',';
+      << ',' << r.non_member << ',' << r.port << ',' << r.tx[TX_ACKS] << ',' << r.tx[TX_ACK_TIMEOUT] << ','
+      << std::setprecision(1) << r.latency_ns(r.tx[TX_LATENCY_MIN]) << ',' << r.latency_mean_ns() << ','
+      << r.latency_ns(r.tx[TX_LATENCY_MAX]) << ',';
   print_counter_values(out, r.mac);
   out << '\n';
 }
@@ -217,8 +230,12 @@ inline void print_summary(std::ostream &out, const std::string &label, const Ran
       << " tx_underflow=" << r.mac.tx_underflow << " dropped=" << r.mac.rx_dropped_frames
       << " cut=" << r.mac.rx_cut_frames
       << " filtered=" << r.mac.rx_filtered_frames << " pause_rx="
-      << r.pause_received() << " pause_tx=" << r.pause_sent()
-      << (r.send_timeout || r.recv_timeout ? " TIMEOUT" : "") << (r.ok() ? " ok" : " FAILED") << std::endl;
+      << r.pause_received() << " pause_tx=" << r.pause_sent();
+  if (r.acknowledged && (r.role & ROLE_SEND))
+    out << " acks=" << r.tx[TX_ACKS] << (r.tx[TX_ACK_TIMEOUT] ? " ack_timeout" : "") << std::setprecision(1)
+        << " latency_ns=" << r.latency_ns(r.tx[TX_LATENCY_MIN]) << "/" << r.latency_mean_ns() << "/"
+        << r.latency_ns(r.tx[TX_LATENCY_MAX]);
+  out << (r.send_timeout || r.recv_timeout ? " TIMEOUT" : "") << (r.ok() ? " ok" : " FAILED") << std::endl;
 }
 
 struct LinkRecord {

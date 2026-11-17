@@ -5,11 +5,11 @@ from pathlib import Path
 
 DIRECT_TESTS = {'check_direct', 'direct', 'pause', 'pfc', 'nopause'}
 PAIR_TESTS = {'check_pair', 'pair'}
-LOOP_TESTS = {'loop_pause', 'loop_pfc', 'loop_nopause'}
+LOOP_TESTS = {'loop_pause', 'loop_pfc', 'loop_nopause', 'loop_latency'}
 TESTS = DIRECT_TESTS | PAIR_TESTS | LOOP_TESTS | {'check_link', 'unicast', 'bidir', 'incast', 'multicast', 'groups', 'sizes',
-                                     'depth', 'soak', 'pfc_switch', 'pfc_incast', 'dual', 'gaps'}
+                                     'depth', 'soak', 'pfc_switch', 'pfc_incast', 'dual', 'gaps', 'latency'}
 PAUSE_VALUES = {'off', 'global'} | {str(priority) for priority in range(8)}
-MODES = {'unicast', 'bidir', 'multicast', 'incast'}
+MODES = {'unicast', 'bidir', 'multicast', 'incast', 'latency'}
 TARGETS = {'sw_emu', 'hw_emu'}
 TOPOLOGIES = {'loopback', 'direct', 'switch', 'pair'}
 MIN_FRAME, MAX_FRAME, MAX_RANKS = 64, 16384, 10
@@ -77,6 +77,8 @@ def main(directory):
             raise ValueError('incast through the switch needs at least two senders')
         if test == 'groups' and ranks < 3:
             raise ValueError('groups need a sender, a member and a non-member')
+        if test == 'latency' and combination.get('PORTS') != '0+1':
+            raise ValueError('latency sends from one port of a card to its other port, so it needs both ports')
         if combination['STRICT'] not in ('0', '1'):
             raise ValueError('STRICT must be 0 or 1')
         count += 1
@@ -107,14 +109,16 @@ def main(directory):
             raise ValueError('direct links take an even rank count with unicast or bidir traffic')
         if topology == 'switch' and ranks < 2:
             raise ValueError('the switch needs at least two ranks')
-        if topology in ('loopback', 'pair') and (ranks != 1 or combination['MODE'] not in ('unicast', 'bidir')):
-            raise ValueError('{} runs one rank with unicast or bidir traffic'.format(topology))
+        if topology in ('loopback', 'pair') and (ranks != 1 or combination['MODE'] not in ('unicast', 'bidir', 'latency')):
+            raise ValueError('{} runs one rank with unicast, bidir or latency traffic'.format(topology))
         ports = combination.get('PORTS', '0').split('+')
         if not set(ports) <= {'0', '1'} or len(set(ports)) != len(ports):
             raise ValueError('PORTS lists ports 0 and 1 once each')
         cross = combination.get('CROSS_PORTS', '0')
         if cross not in ('0', '1') or (cross == '1' and len(ports) != 2):
             raise ValueError('CROSS_PORTS needs both ports')
+        if combination['MODE'] == 'latency' and topology != 'loopback' and cross != '1':
+            raise ValueError('latency frames return to the own card, a looped port or CROSS_PORTS')
         if topology == 'pair' and (cross != '1' or len(ports) != 2):
             raise ValueError('pair connects port 0 with port 1, so it needs both ports and CROSS_PORTS')
         count += 1

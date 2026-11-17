@@ -1,8 +1,9 @@
 # Lists inside one value use plus signs, commas separate matrix combinations.
 # FIXED_LINKS=1 runs on the node in PC2_FIXED_LINKS_NODES, whose ports are cabled to the Ethernet switch without the optical switch.
 # Such a node allows only switch cases with at most three ranks.
+# The switch keeps the six ports of that node in one VLAN with priority flow control on priority 3, so every case uses both ports of all three cards.
 
-# Link state of both ports of every card on one node.
+# Link state of both ports of every card.
 TEST=check_link
 RUN_RANKS=3
 PORTS=0+1
@@ -12,46 +13,60 @@ ITERATIONS=1
 STRICT=1
 FIXED_LINKS=1
 
-# Baseline cases that must stay lossless.
-TEST=unicast,bidir
-RUN_RANKS=2
-SIZES=1500
-PKTS=1000
+# One rank to another, every rank to its neighbour, two senders into one port and one sender to two receivers.
+TEST=unicast,bidir,incast,multicast
+RUN_RANKS=3
+PORTS=0+1
+SIZES=64+1500+9000
+PKTS=10000
 ITERATIONS=10
 STRICT=1
 FIXED_LINKS=1
 
-# Both ports of every card on the switch at the same time.
-TEST=dual
-RUN_RANKS=2,3
-SIZES=64+1500+9000
-PKTS=10000
-ITERATIONS=10
-STRICT=0
-FIXED_LINKS=1
-
-# Every rank sends to its neighbour around the switch.
-TEST=bidir
+# One of the two receivers joins the multicast group, the other must receive nothing.
+TEST=groups
 RUN_RANKS=3
+PORTS=0+1
 SIZES=64+1500+9000
 PKTS=10000
 ITERATIONS=1
-STRICT=0
+STRICT=1
 FIXED_LINKS=1
 
-# Frame size limit of the CMAC and the switch.
+# One frame at a time from one port of a card to its other port through the switch.
+TEST=latency
+RUN_RANKS=3
+PORTS=0+1
+SIZES=64+128+256+512+1024+1500+4096+9000
+PKTS=100000
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
+# The same frames looped back inside the transceivers, without the switch.
+TEST=loop_latency
+RUN_RANKS=1
+PORTS=0+1
+SIZES=64+128+256+512+1024+1500+4096+9000
+PKTS=100000
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
+# Frame size limit of the CMAC and the switch, the switch drops the 9600 byte frames.
 TEST=sizes
-RUN_RANKS=2
+RUN_RANKS=3
+PORTS=0+1
 SIZES=64+65+127+128+255+256+511+512+1023+1024+1500+1518+2047+2048+4095+4096+8191+8192+9000+9216+9600
 PKTS=1000
 ITERATIONS=1
 STRICT=0
 FIXED_LINKS=1
 
-# Senders in both directions on both ports pause after every 16 frames, so the next frame starts into an empty TX FIFO.
+# Senders in both directions pause after every 16 frames, so the next frame starts into an empty TX FIFO.
 # Frames of two to seven beats are shorter than the eight beats the TX FIFO packet mode needs across clocks without its short packet option, 64, 449 and 1500 bytes are the controls.
 TEST=gaps
-RUN_RANKS=2
+RUN_RANKS=3
 PORTS=0+1
 SIZES=64+65+127+128+129+193+257+321+385+448+449+1500
 PKTS=1000000
@@ -61,48 +76,22 @@ FIXED_LINKS=1
 
 # Burst depth into one receiver.
 TEST=depth
-RUN_RANKS=2
+RUN_RANKS=3
+PORTS=0+1
 SIZES=64+1500+9000
 PKTS=1+10+100+1000+10000+100000+1000000
-ITERATIONS=1
-STRICT=0
-FIXED_LINKS=1
-
-# Two senders into one port and one sender into two ports.
-TEST=incast,multicast
-RUN_RANKS=3
-SIZES=64+1500+9000
-PKTS=10000
-ITERATIONS=1
-STRICT=0
-FIXED_LINKS=1
-
-# One of the two receivers joins the multicast group, the other must receive nothing.
-TEST=groups
-RUN_RANKS=3
-SIZES=64+1500+9000
-PKTS=10000
 ITERATIONS=1
 STRICT=1
 FIXED_LINKS=1
 
-# Group traffic on both ports of every card, the switch must keep the group frames of each port number apart.
-TEST=multicast,groups
-RUN_RANKS=3
-PORTS=0+1
-SIZES=64+1500+9000
-PKTS=10000
-ITERATIONS=1
-STRICT=0
-FIXED_LINKS=1
-
 # Sustained bidirectional traffic for about two minutes.
 TEST=soak
-RUN_RANKS=2
+RUN_RANKS=3
+PORTS=0+1
 SIZES=1500
 PKTS=1000000
 ITERATIONS=1000
-STRICT=0
+STRICT=1
 FIXED_LINKS=1
 
 # Both ports of one card loop back inside their transceivers, the slow receiver must pause its own sender without loss.
@@ -125,21 +114,24 @@ ITERATIONS=1
 STRICT=0
 FIXED_LINKS=1
 
-# Priority flow control through the switch, a slow receiver and two senders into one port.
+# Priority flow control through the switch, a slow receiver pauses the switch, which pauses the sender.
 TEST=pfc_switch
-RUN_RANKS=2
+RUN_RANKS=3
+PORTS=0+1
 SIZES=64+1500+9000
 PKTS=100000
 ITERATIONS=1
-STRICT=0
+STRICT=1
 FIXED_LINKS=1
 
+# Two senders into one port, the switch pauses both senders.
 TEST=pfc_incast
 RUN_RANKS=3
-SIZES=1500+9000
+PORTS=0+1
+SIZES=64+1500+9000
 PKTS=100000
 ITERATIONS=1
-STRICT=0
+STRICT=1
 FIXED_LINKS=1
 
 # The cases below need the optical switch and run without FIXED_LINKS.

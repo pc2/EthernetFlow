@@ -9,11 +9,13 @@
 extern "C" {
 void eth_send(hls::stream<axis_word_t> &tx_axis, unsigned *status, unsigned dst_mac_hi, unsigned dst_mac_lo,
               unsigned src_mac_hi, unsigned src_mac_lo, unsigned ethertype, unsigned packet_size, unsigned frames,
-              unsigned source_id, unsigned pattern_seed, unsigned gap_frames, unsigned gap_cycles);
+              unsigned source_id, unsigned pattern_seed, unsigned gap_frames, unsigned gap_cycles, unsigned ack_mode,
+              unsigned ack_timeout_cycles, hls::stream<ack_word_t> &loopback_ack, hls::stream<ack_word_t> &pair_ack);
 void eth_recv(hls::stream<axis_word_t> &rx_axis, data_t *capture_mem, unsigned *status, unsigned local_mac_hi,
               unsigned local_mac_lo, unsigned group_mac_hi, unsigned group_mac_lo, unsigned ethertype,
               unsigned packet_size, unsigned expected_frames, unsigned capture_beats, unsigned idle_timeout_cycles,
-              unsigned pattern_seed, unsigned read_interval);
+              unsigned pattern_seed, unsigned read_interval, unsigned ack_mode, hls::stream<ack_word_t> &loopback_ack,
+              hls::stream<ack_word_t> &pair_ack);
 }
 
 using namespace ethernet_flow_test;
@@ -32,13 +34,7 @@ void check(bool condition, const char *test, const char *detail) {
   }
 }
 
-std::vector<Frame> send(unsigned size, unsigned frames, unsigned source, unsigned dst_hi = LOCAL_HI,
-                        unsigned dst_lo = LOCAL_LO, unsigned gap_frames = 0, unsigned gap_cycles = 0) {
-  hls::stream<axis_word_t> stream;
-  unsigned status[TX_WORDS] = {};
-  eth_send(stream, status, dst_hi, dst_lo, 0x0200, source + 1, ETHERTYPE, size, frames, source, SEED, gap_frames,
-           gap_cycles);
-  check(status[TX_FRAMES] == frames && status[TX_STALL_CYCLES_LO] == 0, "send", "frame count or stalls");
+std::vector<Frame> frames_on(hls::stream<axis_word_t> &stream) {
   std::vector<Frame> result;
   Frame frame;
   while (!stream.empty()) {
@@ -49,20 +45,68 @@ std::vector<Frame> send(unsigned size, unsigned frames, unsigned source, unsigne
       frame.clear();
     }
   }
+  return result;
+}
+
+std::vector<Frame> send(unsigned size, unsigned frames, unsigned source, unsigned dst_hi = LOCAL_HI,
+                        unsigned dst_lo = LOCAL_LO, unsigned gap_frames = 0, unsigned gap_cycles = 0) {
+  hls::stream<axis_word_t> stream;
+  hls::stream<ack_word_t> loopback_ack, pair_ack;
+  unsigned status[TX_WORDS] = {};
+  eth_send(stream, status, dst_hi, dst_lo, 0x0200, source + 1, ETHERTYPE, size, frames, source, SEED, gap_frames,
+           gap_cycles, ACK_NONE, 0, loopback_ack, pair_ack);
+  check(status[TX_FRAMES] == frames && status[TX_STALL_CYCLES_LO] == 0, "send", "frame count or stalls");
+  check(status[TX_ACKS] == 0 && status[TX_ACK_TIMEOUT] == 0, "send", "acknowledgements without acknowledged mode");
+  std::vector<Frame> result = frames_on(stream);
   check(result.size() == frames, "send", "frames on the stream");
   return result;
 }
 
-std::array<unsigned, RX_WORDS> receive(const std::vector<Frame> &frames, unsigned size, unsigned expected,
-                                       unsigned read_interval = 1) {
+// The acknowledgements arrive before the sender starts, so every frame is acknowledged right after its last beat.
+std::array<unsigned, TX_WORDS> send_acknowledged(unsigned size, unsigned frames, unsigned acks, unsigned ack_mode,
+                                                 unsigned timeout, std::vector<Frame> &sent) {
   hls::stream<axis_word_t> stream;
+  hls::stream<ack_word_t> loopback_ack, pair_ack;
+  for (unsigned i = 0; i < acks; i++) {
+    ack_word_t ack;
+    ack.data = 0;
+    ack.last = 1;
+    (ack_mode == ACK_LOOPBACK ? loopback_ack : pair_ack).write(ack);
+  }
+  std::array<unsigned, TX_WORDS> status{};
+  eth_send(stream, status.data(), LOCAL_HI, LOCAL_LO, 0x0200, 1, ETHERTYPE, size, frames, 0, SEED, 0, 0, ack_mode,
+           timeout, loopback_ack, pair_ack);
+  sent = frames_on(stream);
+  check(loopback_ack.empty() && pair_ack.empty(), "send_acknowledged", "unused acknowledgements");
+  return status;
+}
+
+struct Received {
+  std::array<unsigned, RX_WORDS> status{};
+  unsigned loopback_acks = 0;
+  unsigned pair_acks = 0;
+};
+
+Received receive_acknowledging(const std::vector<Frame> &frames, unsigned size, unsigned expected,
+                               unsigned read_interval, unsigned ack_mode) {
+  hls::stream<axis_word_t> stream;
+  hls::stream<ack_word_t> loopback_ack, pair_ack;
   for (const Frame &frame : frames)
     for (const axis_word_t &word : frame) stream.write(word);
   static data_t capture[CAPTURE_BEATS];
-  std::array<unsigned, RX_WORDS> status{};
-  eth_recv(stream, capture, status.data(), LOCAL_HI, LOCAL_LO, GROUP_HI, GROUP_LO, ETHERTYPE, size, expected, 8, IDLE,
-           SEED, read_interval);
-  return status;
+  Received received;
+  eth_recv(stream, capture, received.status.data(), LOCAL_HI, LOCAL_LO, GROUP_HI, GROUP_LO, ETHERTYPE, size,
+           expected, 8, IDLE, SEED, read_interval, ack_mode, loopback_ack, pair_ack);
+  for (; !loopback_ack.empty(); loopback_ack.read()) received.loopback_acks++;
+  for (; !pair_ack.empty(); pair_ack.read()) received.pair_acks++;
+  return received;
+}
+
+std::array<unsigned, RX_WORDS> receive(const std::vector<Frame> &frames, unsigned size, unsigned expected,
+                                       unsigned read_interval = 1) {
+  Received received = receive_acknowledging(frames, size, expected, read_interval, ACK_NONE);
+  check(received.loopback_acks == 0 && received.pair_acks == 0, "receive", "acknowledgements without acknowledged mode");
+  return received.status;
 }
 
 void complete_burst_is_counted_without_errors() {
@@ -196,6 +240,48 @@ void listening_receiver_ends_on_idle_timeout() {
   check(rx[RX_FRAMES] == 0 && rx[RX_IDLE_TIMEOUT] == 1 && rx[RX_TOTAL_CYCLES_LO] == IDLE + 2, test, "idle exit");
 }
 
+void acknowledged_frames_are_timed_from_the_first_beat_to_the_acknowledgement() {
+  const char *test = __func__;
+  for (unsigned size : {64u, 1500u}) {
+    for (unsigned mode : {unsigned(ACK_LOOPBACK), unsigned(ACK_PAIR)}) {
+      std::vector<Frame> sent;
+      auto tx = send_acknowledged(size, 20, 20, mode, 1000, sent);
+      const unsigned beats = (size + 63) / 64;
+      check(tx[TX_FRAMES] == 20 && tx[TX_ACKS] == 20 && tx[TX_ACK_TIMEOUT] == 0, test, "frames and acknowledgements");
+      check(tx[TX_LATENCY_MIN] == beats && tx[TX_LATENCY_MAX] == beats, test, "last beat to waiting acknowledgement");
+      check(tx[TX_LATENCY_SUM_LO] == 20 * beats && tx[TX_LATENCY_SUM_HI] == 0, test, "latency sum");
+      auto plain = send(size, 20, 0);
+      bool same = sent.size() == plain.size();
+      for (size_t f = 0; same && f < sent.size(); f++) {
+        same = sent[f].size() == plain[f].size();
+        for (size_t b = 0; same && b < sent[f].size(); b++)
+          same = sent[f][b].data == plain[f][b].data && sent[f][b].keep == plain[f][b].keep;
+      }
+      check(same, test, "the same frames as without acknowledgements");
+    }
+  }
+}
+
+void missing_acknowledgement_ends_the_sender_after_the_timeout() {
+  const char *test = __func__;
+  std::vector<Frame> sent;
+  auto tx = send_acknowledged(1500, 10, 4, ACK_PAIR, 100, sent);
+  check(tx[TX_ACKS] == 4 && tx[TX_ACK_TIMEOUT] == 1, test, "four acknowledgements and the timeout");
+  check(tx[TX_FRAMES] == 5 && sent.size() == 5, test, "the unacknowledged frame is the last one sent");
+  check(tx[TX_TOTAL_CYCLES_LO] > 100, test, "the sender waited for the timeout");
+}
+
+void receiver_acknowledges_accepted_frames_on_the_selected_stream() {
+  const char *test = __func__;
+  auto frames = send(256, 10, 0);
+  put_mac(frames[3][0].data, 0, mac_address(0x0200, 7));
+  auto pair = receive_acknowledging(frames, 256, 10, 1, ACK_PAIR);
+  check(pair.status[RX_FRAMES] == 9 && pair.status[RX_FOREIGN] == 1, test, "accepted and foreign frames");
+  check(pair.pair_acks == 9 && pair.loopback_acks == 0, test, "pair acknowledgements");
+  auto loopback = receive_acknowledging(frames, 256, 10, 4, ACK_LOOPBACK);
+  check(loopback.loopback_acks == 9 && loopback.pair_acks == 0, test, "loopback acknowledgements");
+}
+
 } // namespace
 
 int main() {
@@ -211,6 +297,9 @@ int main() {
   interleaved_sources_keep_separate_sequences();
   swapped_frames_count_one_loss_and_one_reordering();
   listening_receiver_ends_on_idle_timeout();
+  acknowledged_frames_are_timed_from_the_first_beat_to_the_acknowledgement();
+  missing_acknowledgement_ends_the_sender_after_the_timeout();
+  receiver_acknowledges_accepted_frames_on_the_selected_stream();
   if (failures) {
     std::printf("%d failing checks\n", failures);
     return EXIT_FAILURE;

@@ -19,6 +19,8 @@ It also counts header, payload and length errors, bytes and beats, cycles from t
 It ends when the expected frame count arrived or when the stream stayed idle for the configured time, so a lost frame never hangs a run.
 The sender counts frames, beats, stalled cycles while the kernel withholds ready and its active cycles.
 `--gap-frames N` lets the senders of the measured cases pause for `--gap-cycles` kernel cycles after every N frames, so the TX FIFO runs empty and the next frame starts into an empty FIFO.
+In the latency mode the sender sends one frame at a time and waits until the receive kernel on the same card acknowledges it over an on chip stream, from the same port for a looped port and from the other port with `--cross-ports`.
+The sender counts the kernel cycles from the first beat of every frame to its acknowledgement and reports the acknowledgements with the minimum, mean and maximum latency, a missing acknowledgement ends the sender after the idle timeout.
 Both kernels write their counters to a small status buffer that the host reads after each case.
 
 The host samples all counters of the kernel around every case, among them good and bad packets and bytes, FCS, code and length errors, transmit underflows, BIP-8 errors per PCS lane, link events, pause frames per class, frames dropped and cut at the receive FIFO and the pause requests the kernel raised, plus the link state bits.
@@ -32,6 +34,7 @@ Rank zero gathers all records and writes one CSV row per rank and case, the thro
 | `bidir` | Every rank sends to the next rank. | Every rank. |
 | `multicast` | Rank zero sends to the group MAC. | Every other rank. |
 | `incast` | Every other rank sends to rank zero. | Rank zero expects the sum of all senders. |
+| `latency` | Every rank sends one frame at a time to its own card, from port p to port 1 - p with `--cross-ports`, otherwise back to the looped port. | The same rank, which acknowledges every frame to its sender. |
 
 A run takes lists of frame sizes and frame counts and measures their cross product, each case repeats its burst for the given iterations.
 A link counts as up once it stays aligned without local or remote fault for half a second.
@@ -63,7 +66,8 @@ The warmup and the drain runs read at full speed without expectations.
 `--pma-loopback` loops every port back inside its transceiver, so one rank sends to itself and flow control runs without the link partner.
 The CSV records the pause setting and the read interval of every row.
 
-The PC2 Ethernet switch is a Huawei CloudEngine 9860, its FPGA ports are meant to run priority flow control on priority 3 with port priority 3, so the untagged test frames land in the lossless queue.
+The PC2 Ethernet switch is a Huawei CloudEngine 9860, its FPGA ports run priority flow control on priority 3 with port priority 3, so the untagged test frames land in the lossless queue.
+The switch holds 100 KB of headroom on priority 3 per port, its default headroom lost 64 byte frames at line rate.
 `PFC_PRIORITY` selects another priority for the hardware cases.
 
 ## Build
@@ -123,7 +127,7 @@ A row fails when its port received damaged frames, `--tolerate-link-errors` pass
 | --- | --- | --- |
 | `check_link` | 3 | Link state and RS-FEC of every card on one node. |
 | `check_direct` | 2 | Link state of a point to point optical link between two cards. |
-| `unicast`, `bidir` | 2 | Lossless baseline at 1500 bytes, strict. |
+| `unicast`, `bidir` | 2, 3 | Lossless baseline, strict. |
 | `direct` | 2 | The same traffic over a point to point optical link without the switch, strict. |
 | `bidir` | 3, 6, 9 | Every port sending and receiving at once around the switch. |
 | `sizes` | 2 | Frame sizes from 64 to 9600 bytes to find the size limit of the MAC and the switch. |
@@ -144,7 +148,10 @@ A row fails when its port received damaged frames, `--tolerate-link-errors` pass
 | `loop_nopause` | 1 | The same without flow control, which must lose frames. |
 | `pfc_switch` | 2 | The slow receiver behind the switch with priority flow control, the receiver must send pause frames. |
 | `pfc_incast` | 3, 9 | Senders into one port behind the switch with priority flow control, the switch must pause the senders. |
+| `latency` | 3 | One frame at a time from one port of every card to its other port through the switch, strict. |
+| `loop_latency` | 1 | The same frames looped back inside the transceivers of both ports of one card, strict. |
 
-The matrix in `ci/matrix/hw-run.txt` defines 20 jobs with `FIXED_LINKS=1`, so CI runs only the switch and loopback cases with up to three ranks on n2fpga01, `ci/check_matrix.py` validates it.
+The matrix in `ci/matrix/hw-run.txt` defines 17 jobs with `FIXED_LINKS=1`, so CI runs the switch cases on both ports of all three cards of n2fpga01 and the loopback cases on both ports of one card, `ci/check_matrix.py` validates it.
+The switch keeps the six ports of n2fpga01 in one VLAN with priority flow control on priority 3, so every case except `sizes` and `loop_nopause` runs strict.
 The direct, pair and multi node cases stay in the matrix as comments for nodes behind the optical switch.
 The CI pipeline and the evaluation book are described in the [library README](../README.md).

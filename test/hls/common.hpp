@@ -11,6 +11,8 @@ constexpr int DATA_WIDTH_BYTES = DATA_WIDTH / 8;
 constexpr int LANES = DATA_WIDTH / 32;
 
 using axis_word_t = ap_axiu<DATA_WIDTH, 0, 0, 0>;
+// One acknowledgement per frame, the data carries nothing.
+using ack_word_t = ap_axiu<8, 0, 0, 0>;
 using data_t = ap_uint<DATA_WIDTH>;
 using keep_t = ap_uint<DATA_WIDTH_BYTES>;
 

@@ -61,9 +61,10 @@ struct Roles {
 };
 
 // A multicast receiver outside the configured members joins nothing and expects nothing.
+// Latency frames stay on the own card, every rank sends to itself like a looped rank.
 Roles assign_roles(const std::string &mode, int rank, int world, bool loopback, uint32_t group_members) {
   Roles roles;
-  if (loopback) {
+  if (loopback || mode == "latency") {
     roles.send = roles.recv = true;
     roles.group = mode == "multicast";
     roles.dst_rank = uint32_t(rank);
@@ -152,6 +153,7 @@ struct Benchmark {
       record.read_interval = measured ? config.rx_interval : 1;
       record.expect_pause = measured ? config.expect_pause : 0;
       record.tolerate_link_errors = measured && config.tolerate_link_errors ? 1 : 0;
+      record.acknowledged = measured && config.ack_mode() != ethernet_flow_test::ACK_NONE ? 1 : 0;
       record.role = (c.send ? ROLE_SEND : 0) | (c.recv ? ROLE_RECV : 0);
       record.size = size;
       record.packets = packets;
@@ -160,6 +162,8 @@ struct Benchmark {
       record.clock_hz = clock_hz;
     }
 
+    // Only the measured cases of the latency mode acknowledge, the warmup and the drain run without.
+    const uint32_t ack_mode = measured ? config.ack_mode() : ethernet_flow_test::ACK_NONE;
     drain(cases, records);
     for (PortCase &c : cases) c.port->mac.reset_counters();
     MPI_Barrier(MPI_COMM_WORLD);
@@ -169,7 +173,7 @@ struct Benchmark {
         c.port->recv.start(MacAddress::unicast(rank, c.port->index),
                            c.member ? MacAddress::group(c.port->index) : MacAddress::other_group(c.port->index),
                            config.ethertype, size, c.expected, config.capture_beats, cycles(config.idle_timeout_ms),
-                           PATTERN_SEED, records[i].read_interval);
+                           PATTERN_SEED, records[i].read_interval, ack_mode);
     }
     MPI_Barrier(MPI_COMM_WORLD);
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -178,7 +182,8 @@ struct Benchmark {
     for (PortCase &c : cases)
       if (c.send)
         c.port->send.start(c.dst, MacAddress::unicast(rank, c.port->index), config.ethertype, size, frames,
-                           uint32_t(rank), PATTERN_SEED, measured ? config.gap_frames : 0, config.gap_cycles);
+                           uint32_t(rank), PATTERN_SEED, measured ? config.gap_frames : 0, config.gap_cycles,
+                           ack_mode, cycles(config.idle_timeout_ms));
     for (size_t i = 0; i < cases.size(); i++) {
       PortCase &c = cases[i];
       RankRecord &record = records[i];

@@ -81,6 +81,30 @@ end
     end
 end
 
+@testset "A result CSV without latency columns loads without acknowledgements" begin
+    mktempdir() do directory
+        result = load_results(write_collection(directory))
+        @test result.results.acks == [0, 0, 0] && result.results.port == [0, 0, 0]
+        @test all(isnan, result.results.latency_mean_ns)
+        @test nrow(latency_summary(result.results)) == 0
+    end
+end
+
+@testset "The latency summary weights the ports by their acknowledged frames" begin
+    results = DataFrame(label=["latency", "latency", "latency", "loop_latency", "bidir"], ranks=[3, 3, 3, 1, 3],
+                        size=fill(64, 5), role=["both", "both", "recv", "both", "both"],
+                        acks=[100, 300, 0, 50, 0], ack_timeout=zeros(Int, 5),
+                        latency_min_ns=[900.0, 950.0, NaN, 400.0, NaN],
+                        latency_mean_ns=[1000.0, 1200.0, NaN, 500.0, NaN],
+                        latency_max_ns=[2000.0, 1500.0, NaN, 600.0, NaN], ok=ones(Int, 5))
+    summary = sort(latency_summary(results), :label)
+    @test summary.label == ["latency", "loop_latency"]
+    @test summary.ports == [2, 1] && summary.frames == [400, 50]
+    @test summary.min_ns == [900.0, 400.0] && summary.max_ns == [2000.0, 600.0]
+    @test summary.mean_ns[1] ≈ (100 * 1000 + 300 * 1200) / 400
+    @test all(summary.ok) && summary.timeouts == [0, 0]
+end
+
 @testset "The case summary totals the receivers and keeps the worst sender stall" begin
     mktempdir() do directory
         summary = case_summary(load_results(write_collection(directory)).results)
@@ -89,7 +113,7 @@ end
         @test row.senders == 2 && row.receivers == 1
         @test row.expected == 2000 && row.received == 1500 && row.lost == 500 && row.not_received == 500
         @test row.stale == 21 && row.errors == 0 && row.foreign == 0
-        @test row.device_gbps_min == 98.4 && row.stall_percent == 50.0
+        @test row.device_gbps_min == 98.4 && row.device_gbps_total == 98.4 && row.stall_percent == 50.0
         @test row.strict && row.ok
         @test lost_percent(summary) == [25.0]
         @test absorbed_bytes(summary) == [1000 * 1504 - 500 * 1504]

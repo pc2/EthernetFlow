@@ -39,6 +39,10 @@ case "$TEST" in
   loop_pause) mode=unicast; host_args+=(--pma-loopback --pause global "${slow_receiver[@]}" --expect-pause both) ;;
   loop_pfc) mode=unicast; host_args+=(--pma-loopback --pause "$pfc_priority" "${slow_receiver[@]}" --expect-pause both) ;;
   loop_nopause) mode=unicast; host_args+=(--pma-loopback --pause off "${slow_receiver[@]}") ;;
+  # One frame at a time from port p to port 1 - p of the own card, the receive kernel acknowledges every frame to the sender.
+  latency) mode=latency; port_list=0+1; host_args+=(--cross-ports) ;;
+  # The same with every port looped back inside its transceiver, so the difference to latency is the path through the switch.
+  loop_latency) mode=latency; host_args+=(--pma-loopback) ;;
   pfc_switch) mode=unicast; host_args+=(--pause "$pfc_priority" "${slow_receiver[@]}" --expect-pause receivers) ;;
   pfc_incast) mode=incast; host_args+=(--pause "$pfc_priority" --expect-pause senders) ;;
   *) echo "unknown TEST: $TEST" >&2; exit 1 ;;

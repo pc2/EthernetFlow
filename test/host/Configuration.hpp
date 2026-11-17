@@ -89,12 +89,18 @@ public:
   bool cross_ports = false;
   bool tolerate_link_errors = false;
 
+  // Latency frames come back on the other port of the own card with cross-ports, otherwise on the looped port itself.
+  uint32_t ack_mode() const {
+    if (mode != "latency") return ethernet_flow_test::ACK_NONE;
+    return cross_ports ? ethernet_flow_test::ACK_PAIR : ethernet_flow_test::ACK_LOOPBACK;
+  }
+
   Configuration(int argc, char **argv) {
     cxxopts::Options options("host_ethernet_flow_test", "EthernetFlow validation");
     options.add_options()
         ("p,xclbin", "Path to the xclbin", cxxopts::value<std::string>())
         ("d,device", "XRT device index or PCI address", cxxopts::value<std::string>()->default_value(""))
-        ("m,mode", "Traffic pattern: unicast, bidir, multicast or incast",
+        ("m,mode", "Traffic pattern: unicast, bidir, multicast, incast or latency, latency sends one frame at a time to the own card, from port p to port 1 - p with cross-ports and otherwise back to port p, which needs looped ports",
          cxxopts::value<std::string>()->default_value("unicast"))
         ("s,sizes", "Comma separated frame sizes in bytes including the Ethernet header",
          cxxopts::value<std::string>()->default_value("1500"))
@@ -199,7 +205,7 @@ public:
     if (cross_ports && ports.size() != 2) fail_configuration("cross-ports needs both ports");
     tolerate_link_errors = result["tolerate-link-errors"].as<bool>();
 
-    static const std::set<std::string> modes = {"unicast", "bidir", "multicast", "incast"};
+    static const std::set<std::string> modes = {"unicast", "bidir", "multicast", "incast", "latency"};
     if (!modes.count(mode)) fail_configuration("unknown mode " + mode);
     for (uint32_t size : sizes)
       if (size < ethernet_flow_test::MIN_FRAME_BYTES || size > ethernet_flow_test::MAX_FRAME_BYTES)

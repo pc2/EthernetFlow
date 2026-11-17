@@ -15,8 +15,12 @@ const LINK_COLUMNS = [
     :rank, :rs_fec, :rx_status, :rx_aligned, :rx_misaligned, :rx_aligned_err, :rx_hi_ber,
     :rx_remote_fault, :rx_local_fault, :rx_got_signal_os, :tx_local_fault,
 ]
+# Results before the latency mode lack these columns, the loader fills them.
+const LATENCY_COLUMNS = [:latency_min_ns, :latency_mean_ns, :latency_max_ns]
 # One case is one burst configuration of one test.
 const CASE = [:label, :ranks, :size, :packets, :iterations]
+# The tests that time single acknowledged frames, through the switch and through the transceiver loopback.
+const LATENCY_TESTS = ["latency", "loop_latency"]
 # Preamble, start of frame, frame check sequence and the inter frame gap.
 const WIRE_OVERHEAD_BYTES = 24
 const FCS_BYTES = 4
@@ -65,6 +69,13 @@ function case_rows(path, matrix, url, key)
     absent = setdiff(RESULT_COLUMNS, propertynames(data))
     isempty(absent) || error("Result CSV $path lacks $(join(absent, ", ")).")
     hasproperty(data, :stale_frames) || (data.stale_frames = zeros(Int, nrow(data)))
+    hasproperty(data, :port) || (data.port = zeros(Int, nrow(data)))
+    for column in (:acks, :ack_timeout)
+        hasproperty(data, column) || (data[!, column] = zeros(Int, nrow(data)))
+    end
+    for column in LATENCY_COLUMNS
+        hasproperty(data, column) || (data[!, column] = fill(NaN, nrow(data)))
+    end
     data.strict .= matrix_value(matrix, "STRICT", "0") == "1"
     data.job_url .= url
     data.content_key .= key
@@ -130,11 +141,28 @@ function case_summary(results)
             timeouts=sum(rows.send_timeout) + sum(rows.recv_timeout),
             device_gbps_min=nrow(active) == 0 ? NaN : minimum(active.device_gbps),
             device_gbps_max=nrow(active) == 0 ? NaN : maximum(active.device_gbps),
+            device_gbps_total=nrow(active) == 0 ? NaN : sum(active.device_gbps),
             host_gbps_max=nrow(active) == 0 ? NaN : maximum(active.host_gbps),
             stall_percent=nrow(tx) == 0 ? NaN : maximum(100 .* tx.send_stall_cycles ./ tx.send_active_cycles),
             bad_fcs=sum(rows.cmac_rx_bad_fcs), pause=sum(rows.cmac_rx_pause) + sum(rows.cmac_tx_pause) + sum(rows.cmac_rx_user_pause) + sum(rows.cmac_tx_user_pause),
             oversize=sum(rows.cmac_rx_oversize) + sum(rows.cmac_rx_toolong),
             strict=any(rows.strict), ok=all(rows.ok .== 1), job_url=first(rows.job_url),
+        )
+    end
+end
+
+# One row per latency test and frame size over the senders of all ports, the mean weights every port by its acknowledged frames.
+function latency_summary(results)
+    nrow(results) == 0 && return DataFrame()
+    rows = results[in.(results.label, Ref(LATENCY_TESTS)) .& sender.(results.role) .& (results.acks .> 0), :]
+    nrow(rows) == 0 && return DataFrame()
+    combine(groupby(rows, [:label, :ranks, :size])) do group
+        (
+            ports=nrow(group), frames=sum(group.acks),
+            min_ns=minimum(group.latency_min_ns),
+            mean_ns=sum(group.latency_mean_ns .* group.acks) / sum(group.acks),
+            max_ns=maximum(group.latency_max_ns),
+            timeouts=sum(group.ack_timeout), ok=all(group.ok .== 1),
         )
     end
 end

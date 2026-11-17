@@ -1,0 +1,41 @@
+# Latency
+
+The latency cases send one frame at a time and wait for the acknowledgement of the receive kernel before the next frame.
+The sender counts kernel cycles from the first beat of a frame to its acknowledgement, which covers the serialization of the frame, both MACs, the transceivers, the cables, the switch and the on chip stream back to the sender.
+Through the switch a frame goes from one port of a card to the other port of the same card, the loopback case returns every frame inside the transceiver of its own port.
+The difference of both cases is the path through the cables and the switch.
+Every port of every card measures at the same time, the mean weights the ports by their frames, minimum and maximum are the extremes of all frames.
+
+```{julia}
+#| output: false
+include("results.jl")
+include("plots.jl")
+result = load_results(ENV["ETHERNET_FLOW_RESULTS_FILE"])
+latency = latency_summary(result.results)
+```
+
+```{julia}
+nrow(latency) == 0 && println("No latency case was collected.")
+```
+
+```{julia}
+#| fig-alt: "Mean latency of single frames over the frame size through the switch and through the transceiver loopback."
+if nrow(latency) > 0
+    plot_latency_over_size(latency)
+end
+```
+
+```{julia}
+if nrow(latency) > 0
+    rows = sort(select(latency, :label, :ranks, :size, :ports, :frames,
+                       :min_ns => ByRow(x -> round(x / 1000, digits=3)) => :min_us,
+                       :mean_ns => ByRow(x -> round(x / 1000, digits=3)) => :mean_us,
+                       :max_ns => ByRow(x -> round(x / 1000, digits=3)) => :max_us, :timeouts, :ok), [:label, :size])
+    loopback = Dict(row.size => row.mean_us for row in eachrow(rows) if row.label == "loop_latency")
+    rows.switch_us = [row.label == "latency" && haskey(loopback, row.size) ? round(row.mean_us - loopback[row.size], digits=3) : NaN
+                      for row in eachrow(rows)]
+    table(rows)
+end
+```
+
+The switch column subtracts the mean loopback latency of the same frame size from the mean latency through the switch.

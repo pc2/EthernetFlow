@@ -1,7 +1,8 @@
 # Overview
 
 The EthernetFlow validation measures the raw Ethernet path of Alveo U280 cards through the PC2 Ethernet switch.
-The EthernetFlow kernel on QSFP0 sends pattern frames with sequence numbers and the receive kernel checks every frame, so each case reports loss, reordering, corruption and the throughput seen on the device.
+The send kernels on both QSFP ports of all three cards of one node send pattern frames with sequence numbers and the receive kernels check every frame, so each case reports loss, reordering, corruption and the throughput seen on the device.
+The latency cases send one frame at a time and time it until the receive kernel on the same card acknowledges it.
 Every chapter loads the same CSV extracts collected from the pipeline and answers one question.
 
 [Pipeline {{< env CI_PIPELINE_ID history >}}]({{< env CI_PIPELINE_URL https://git.uni-paderborn.de/pc2/fpga/serial-channels/layer2-microbenchmarks/-/pipelines >}})

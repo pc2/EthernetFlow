@@ -3,7 +3,7 @@
 Ready to link 100G Ethernet kernel for Xilinx Alveo cards, with pause based flow control, monitoring and full software/hardware emulation support.
 Usable as a library in any Vitis project via Make or CMake, validated by the layer 2 microbenchmarks in [`test/`](./test).
 
-The [CI evaluation](analysis/) renders the measured frame loss, throughput and link state of every validation run into a book.
+The [CI evaluation](analysis/) renders the measured frame loss, throughput, latency and link state of every validation run into a book.
 
 ## What you get
 
@@ -324,7 +324,7 @@ Hardware stages skip on `SKIP_HW=true` or a `[skip hw]` commit message.
 
 Quarto renders the collected results into a book with its Julia engine.
 The chapters are Markdown in `analysis/*.qmd`, their Julia cells load the CSV extracts through `analysis/results.jl` and plot them with CairoMakie through `analysis/plots.jl`.
-One chapter answers one question, link state, frame sizes, traffic patterns, incast with burst depth, and the soak, the overview lists every indexed combination and links the data as CSV.
+One chapter answers one question, link state, the throughput of the traffic patterns, the latency of single frames, frame sizes, traffic patterns per rank count, incast with burst depth, and the soak, the overview lists every indexed combination and links the data as CSV.
 `ci/render-analysis.sh` loads the Quarto and Julia modules, instantiates the pinned environment in `analysis`, runs `analysis/test_results.jl` and writes the book to `analysis/_book`.
 Run it locally with a collected `hpc-ci-results.json`, `ETHERNET_FLOW_RESULTS_FILE` selects the snapshot and `ETHERNET_FLOW_JULIA_DEPOT` the Julia depot, a colon separated list reads packages from further depots.
 

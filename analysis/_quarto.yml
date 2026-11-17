@@ -9,6 +9,8 @@ book:
   chapters:
     - index.qmd
     - links.qmd
+    - throughput.qmd
+    - latency.qmd
     - sizes.qmd
     - patterns.qmd
     - incast.qmd

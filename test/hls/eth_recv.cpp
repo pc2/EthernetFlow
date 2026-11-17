@@ -64,10 +64,12 @@ extern "C" {
 // Receives frames until the expected count arrives or the stream stays idle, checking
 // addresses, headers, lengths, per source sequence numbers and the payload pattern.
 // A read interval above one reads at most one beat in that many cycles, so the receiver falls behind the link.
+// ack_mode loopback or pair acknowledges every accepted frame to the send kernel of the same or the other port.
 void eth_recv(hls::stream<axis_word_t> &rx_axis, data_t *capture_mem, unsigned *status, unsigned local_mac_hi,
               unsigned local_mac_lo, unsigned group_mac_hi, unsigned group_mac_lo, unsigned ethertype,
               unsigned packet_size, unsigned expected_frames, unsigned capture_beats, unsigned idle_timeout_cycles,
-              unsigned pattern_seed, unsigned read_interval) {
+              unsigned pattern_seed, unsigned read_interval, unsigned ack_mode, hls::stream<ack_word_t> &loopback_ack,
+              hls::stream<ack_word_t> &pair_ack) {
 #pragma HLS INTERFACE axis port = rx_axis
 #pragma HLS INTERFACE m_axi port = capture_mem offset = slave bundle = gmem0
 #pragma HLS INTERFACE m_axi port = status offset = slave bundle = gmem1
@@ -82,6 +84,9 @@ void eth_recv(hls::stream<axis_word_t> &rx_axis, data_t *capture_mem, unsigned *
 #pragma HLS INTERFACE s_axilite port = idle_timeout_cycles
 #pragma HLS INTERFACE s_axilite port = pattern_seed
 #pragma HLS INTERFACE s_axilite port = read_interval
+#pragma HLS INTERFACE s_axilite port = ack_mode
+#pragma HLS INTERFACE axis port = loopback_ack
+#pragma HLS INTERFACE axis port = pair_ack
 #pragma HLS INTERFACE s_axilite port = return
 
   const unsigned beats_per_frame = (packet_size + DATA_WIDTH_BYTES - 1) / DATA_WIDTH_BYTES;
@@ -167,6 +172,14 @@ recv_loop:
         if (word.last) {
           if (accepted) {
             frames++;
+            // A full stream drops the acknowledgement, so a sender that does not wait for it cannot stall the receiver.
+            ack_word_t ack;
+            ack.data = 0;
+            ack.keep = 1;
+            ack.strb = 1;
+            ack.last = 1;
+            if (ack_mode == ACK_LOOPBACK) loopback_ack.write_nb(ack);
+            if (ack_mode == ACK_PAIR) pair_ack.write_nb(ack);
           } else {
             foreign++;
           }
