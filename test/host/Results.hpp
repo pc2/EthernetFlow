@@ -85,6 +85,8 @@ struct RankRecord {
     if (expect_pause && !pause_seen()) return false;
     if (non_member && rx[ethernet_flow_test::RX_FOREIGN] != 0) return false;
     if ((role & ROLE_SEND) && tx[ethernet_flow_test::TX_FRAMES] != frames()) return false;
+    // A frame above the transmit limit leaves cut and marked, so it never arrives intact.
+    if ((role & ROLE_SEND) && mac_present && mac.tx_oversize_frames != 0) return false;
     if (acknowledged && (role & ROLE_SEND) &&
         (tx[ethernet_flow_test::TX_ACKS] != frames() || tx[ethernet_flow_test::TX_ACK_TIMEOUT] != 0))
       return false;
@@ -230,7 +232,7 @@ inline void print_summary(std::ostream &out, const std::string &label, const Ran
       << " frames_with_errors=" << r.mac.frames_with_errors() << " bad_fcs=" << r.mac.rx_bad_fcs
       << " bip=" << r.mac.bip_errors() << " link_events=" << r.mac.link_events()
       << " tx_underflow=" << r.mac.tx_underflow << " dropped=" << r.mac.rx_dropped_frames
-      << " cut=" << r.mac.rx_cut_frames
+      << " cut=" << r.mac.rx_cut_frames << " oversize=" << r.mac.tx_oversize_frames
       << " filtered=" << r.mac.rx_filtered_frames << " marked=" << r.rx[RX_MARKED] << " pause_rx="
       << r.pause_received() << " pause_tx=" << r.pause_sent();
   if (r.acknowledged && (r.role & ROLE_SEND))

@@ -12,6 +12,7 @@ host_args=()
 # The flow control cases read one beat in four cycles, which keeps the receiver well below the line rate.
 pfc_priority="${PFC_PRIORITY:-3}"
 slow_receiver=(--rx-interval 4)
+late_receiver_ms=2000
 # The Ethernet switch ports run with RS(528,514), both ends of a link must agree.
 fec="${FEC:-rs528}"
 case "$TEST" in
@@ -45,6 +46,10 @@ case "$TEST" in
   loop_latency) mode=latency; host_args+=(--pma-loopback) ;;
   pfc_switch) mode=unicast; host_args+=(--pause "$pfc_priority" "${slow_receiver[@]}" --expect-pause receivers) ;;
   pfc_incast) mode=incast; host_args+=(--pause "$pfc_priority" --expect-pause senders) ;;
+  # The receivers start seconds after the senders, so the switch must hold the senders until the receivers read.
+  late_receiver) mode=unicast; host_args+=(--pause "$pfc_priority" --rx-delay-ms "$late_receiver_ms" --expect-pause both) ;;
+  # The same inside one card, every looped port pauses its own sender.
+  loop_late_receiver) mode=unicast; host_args+=(--pma-loopback --pause "$pfc_priority" --rx-delay-ms "$late_receiver_ms" --expect-pause both) ;;
   *) echo "unknown TEST: $TEST" >&2; exit 1 ;;
 esac
 host_args+=(--ports "${port_list//+/,}")

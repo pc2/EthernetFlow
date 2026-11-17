@@ -13,7 +13,7 @@
 // the pause frames carry its source addresses, and the DRP reset leaves the emulated link up.
 // Like the CMAC the stub pauses on received global and priority pause frames only with their pause packet checks enabled.
 // Every MAC control frame stays out of the receive stream.
-// A frame marked at its last beat travels with the error flag of the pipe record, counts as a bad frame check sequence and arrives marked.
+// A frame marked at its last beat travels with the error flag of the pipe record, counts as a transmit frame error like on the CMAC and arrives marked.
 // A quanta lasts one cycle, the time the stub takes for one 64 byte beat, and one quanta and refresh time serve every class.
 `include "ethernet_flow_define.v"
 
@@ -78,8 +78,8 @@ module ethernet_flow_cmac_stub #(
     output reg          stat_rx_total_good_packets,
     output reg  [2:0]   stat_rx_total_packets,
     output wire [2:0]   stat_rx_undersize,
-    output reg          stat_tx_bad_fcs,
-    output wire         stat_tx_frame_error,
+    output wire         stat_tx_bad_fcs,
+    output reg          stat_tx_frame_error,
     output reg  [5:0]   stat_tx_total_bytes,
     output reg  [13:0]  stat_tx_total_good_bytes,
     output reg          stat_tx_total_good_packets,
@@ -148,7 +148,7 @@ module ethernet_flow_cmac_stub #(
     assign stat_rx_stomped_fcs = 3'b0;
     assign stat_rx_toolong = 1'b0;
     assign stat_rx_undersize = 3'b0;
-    assign stat_tx_frame_error = 1'b0;
+    assign stat_tx_bad_fcs = 1'b0;
 
     always @(posedge ap_clk) begin
         usr_rx_reset <= sys_reset;
@@ -285,7 +285,7 @@ module ethernet_flow_cmac_stub #(
 
     always @(posedge ap_clk) begin
         stat_tx_total_packets <= 1'b0;
-        stat_tx_bad_fcs <= 1'b0;
+        stat_tx_frame_error <= 1'b0;
         stat_tx_total_good_packets <= 1'b0;
         stat_tx_total_good_bytes <= 14'b0;
         tx_bytes = 7'd0;
@@ -347,7 +347,7 @@ module ethernet_flow_cmac_stub #(
                 tx_pending <= result != 1;
                 stat_tx_total_packets <= tx_axis_tlast;
                 stat_tx_total_good_packets <= tx_axis_tlast && !tx_axis_tuser;
-                stat_tx_bad_fcs <= tx_axis_tlast && tx_axis_tuser;
+                stat_tx_frame_error <= tx_axis_tlast && tx_axis_tuser;
                 stat_tx_total_good_bytes <= tx_bytes;
             end
             if (pause_changed[8]) global_due <= 1'b1;

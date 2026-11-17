@@ -138,7 +138,7 @@ struct Benchmark {
     }
   }
 
-  // Receivers start before any sender on every rank and port, every port runs its case at the same time.
+  // Receivers start before any sender on every rank and port unless delayed, every port runs its case at the same time.
   // The warmup runs at full receive speed without pause expectations, the measured cases use the configuration.
   std::vector<RankRecord> run_case(std::vector<PortCase> &cases, uint32_t size, uint32_t packets,
                                    uint32_t iterations, bool measured) {
@@ -166,24 +166,37 @@ struct Benchmark {
     const uint32_t ack_mode = measured ? config.ack_mode() : ethernet_flow_test::ACK_NONE;
     drain(cases, records);
     for (PortCase &c : cases) c.port->mac.reset_counters();
+    auto start_receivers = [&] {
+      for (size_t i = 0; i < cases.size(); i++) {
+        PortCase &c = cases[i];
+        if (c.recv)
+          c.port->recv.start(MacAddress::unicast(rank, c.port->index),
+                             c.member ? MacAddress::group(c.port->index) : MacAddress::other_group(c.port->index),
+                             config.ethertype, size, c.expected, config.capture_beats, cycles(config.idle_timeout_ms),
+                             PATTERN_SEED, records[i].read_interval, ack_mode);
+      }
+    };
+    auto start_senders = [&] {
+      for (PortCase &c : cases)
+        if (c.send)
+          c.port->send.start(c.dst, MacAddress::unicast(rank, c.port->index), config.ethertype, size, frames,
+                             uint32_t(rank), PATTERN_SEED, measured ? config.gap_frames : 0, config.gap_cycles,
+                             ack_mode, cycles(config.idle_timeout_ms));
+    };
+    // A delayed receiver starts after the senders, so the frames wait until flow control holds the senders.
+    const uint32_t rx_delay_ms = measured ? config.rx_delay_ms : 0;
     MPI_Barrier(MPI_COMM_WORLD);
-    for (size_t i = 0; i < cases.size(); i++) {
-      PortCase &c = cases[i];
-      if (c.recv)
-        c.port->recv.start(MacAddress::unicast(rank, c.port->index),
-                           c.member ? MacAddress::group(c.port->index) : MacAddress::other_group(c.port->index),
-                           config.ethertype, size, c.expected, config.capture_beats, cycles(config.idle_timeout_ms),
-                           PATTERN_SEED, records[i].read_interval, ack_mode);
+    if (rx_delay_ms == 0) {
+      start_receivers();
+      MPI_Barrier(MPI_COMM_WORLD);
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    MPI_Barrier(MPI_COMM_WORLD);
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-
     auto start = std::chrono::steady_clock::now();
-    for (PortCase &c : cases)
-      if (c.send)
-        c.port->send.start(c.dst, MacAddress::unicast(rank, c.port->index), config.ethertype, size, frames,
-                           uint32_t(rank), PATTERN_SEED, measured ? config.gap_frames : 0, config.gap_cycles,
-                           ack_mode, cycles(config.idle_timeout_ms));
+    start_senders();
+    if (rx_delay_ms != 0) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(rx_delay_ms));
+      start_receivers();
+    }
     for (size_t i = 0; i < cases.size(); i++) {
       PortCase &c = cases[i];
       RankRecord &record = records[i];

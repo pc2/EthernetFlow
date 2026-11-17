@@ -81,6 +81,7 @@ public:
   uint32_t max_frame = 0; // Longest transmitted frame, zero keeps the image default.
   std::string pause;  // off, global or a priority, empty keeps the image default.
   uint32_t rx_interval = 1;
+  uint32_t rx_delay_ms = 0;
   uint32_t gap_frames = 0;
   bool pma_loopback = false;
   uint32_t gap_cycles = 64;
@@ -135,6 +136,8 @@ public:
         ("gap-cycles", "Kernel cycles of every pause of a sender", cxxopts::value<uint32_t>()->default_value("64"))
         ("rx-interval", "The receiver reads at most one beat in this many cycles, above one it falls behind the link",
          cxxopts::value<uint32_t>()->default_value("1"))
+        ("rx-delay-ms", "The receivers of the measured cases start this many milliseconds after the senders, so the frames wait in the RX FIFO and the switch",
+         cxxopts::value<uint32_t>()->default_value("0"))
         ("expect-pause", "Rows fail without pause frames: receivers, senders or both, receivers must have sent them and senders must have been paused",
          cxxopts::value<std::string>()->default_value(""))
         ("rx-filter", "Receive address filter: on accepts the own address, broadcast and the joined group, off passes every frame",
@@ -187,6 +190,7 @@ public:
     static const std::set<std::string> pause_values = {"", "off", "global", "0", "1", "2", "3", "4", "5", "6", "7"};
     if (!pause_values.count(pause)) fail_configuration("pause must be off, global or a priority from 0 to 7");
     rx_interval = result["rx-interval"].as<uint32_t>();
+    rx_delay_ms = result["rx-delay-ms"].as<uint32_t>();
     gap_frames = result["gap-frames"].as<uint32_t>();
     pma_loopback = result["pma-loopback"].as<bool>();
     gap_cycles = result["gap-cycles"].as<uint32_t>();

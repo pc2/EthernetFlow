@@ -5,9 +5,10 @@ from pathlib import Path
 
 DIRECT_TESTS = {'check_direct', 'direct', 'pause', 'pfc', 'nopause'}
 PAIR_TESTS = {'check_pair', 'pair'}
-LOOP_TESTS = {'loop_pause', 'loop_pfc', 'loop_nopause', 'loop_latency'}
+LOOP_TESTS = {'loop_pause', 'loop_pfc', 'loop_nopause', 'loop_latency', 'loop_late_receiver'}
 TESTS = DIRECT_TESTS | PAIR_TESTS | LOOP_TESTS | {'check_link', 'unicast', 'bidir', 'incast', 'multicast', 'groups', 'sizes',
-                                     'depth', 'soak', 'pfc_switch', 'pfc_incast', 'dual', 'gaps', 'latency'}
+                                     'depth', 'soak', 'pfc_switch', 'pfc_incast', 'dual', 'gaps', 'latency',
+                                     'late_receiver'}
 PAUSE_VALUES = {'off', 'global'} | {str(priority) for priority in range(8)}
 MODES = {'unicast', 'bidir', 'multicast', 'incast', 'latency'}
 TARGETS = {'sw_emu', 'hw_emu'}

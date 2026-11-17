@@ -61,6 +61,7 @@ The ports warm up one after another, the measured cases run on both ports togeth
 
 `--pause` sets flow control on every rank before the warmup, `off`, `global`, or a priority from 0 to 7 for priority flow control, unset keeps the image default.
 `--rx-interval N` lets the receiver read at most one beat in N cycles, so with four it falls well below the line rate at every frame size and congests its link.
+`--rx-delay-ms N` starts the receivers of the measured cases N milliseconds after the senders, so flow control must hold every frame until the receivers read.
 `--expect-pause` fails a row of the measured cases unless the path congested, `receivers` must have sent pause frames, `senders` must have received pause frames and been paused, `both` asks for both.
 The warmup and the drain runs read at full speed without expectations.
 `--pma-loopback` loops every port back inside its transceiver, so one rank sends to itself and flow control runs without the link partner.
@@ -119,6 +120,7 @@ A failed link check skips the traffic cases of its topology.
 Results land in `work/<job>-hw/<test>/results.csv` and `link.csv`, `host.log` holds one summary line per rank and case.
 A row fails when its port received damaged or marked frames, `--tolerate-link-errors` passes such a port when it missed at most that many frames and nothing else failed.
 `--fec none|rs528|rs544` selects the FEC at link up, `--max-frame` the transmit limit of the kernels, a longer frame leaves cut and marked.
+A sending row fails when the transmit limit cut its frames, the summary line counts them as `oversize`.
 `--strict` makes the host exit with status 2 when any rank saw loss, errors, reordering or a timeout, the job exits with the status of the first failing case.
 `--check-link` writes the link CSV and exits.
 
@@ -131,7 +133,7 @@ A row fails when its port received damaged or marked frames, `--tolerate-link-er
 | `unicast`, `bidir` | 2, 3 | Lossless baseline, strict. |
 | `direct` | 2 | The same traffic over a point to point optical link without the switch, strict. |
 | `bidir` | 3, 6, 9 | Every port sending and receiving at once around the switch. |
-| `sizes` | 2 | Frame sizes from 64 to 9600 bytes to find the size limit of the MAC and the switch. |
+| `sizes` | 2 | Frame sizes from 64 to 9600 bytes, 9600 bytes exceed the transmit limit of 9216 bytes and leave cut and marked. |
 | `depth` | 2 | Bursts from one to a million frames into one receiver to find where loss starts. |
 | `incast` | 3, 5, 9 | Two to eight senders into one port. |
 | `multicast` | 3, 5, 9 | One sender replicated to two to eight ports. |
@@ -149,10 +151,12 @@ A row fails when its port received damaged or marked frames, `--tolerate-link-er
 | `loop_nopause` | 1 | The same without flow control, which must lose frames. |
 | `pfc_switch` | 2 | The slow receiver behind the switch with priority flow control, the receiver must send pause frames. |
 | `pfc_incast` | 3, 9 | Senders into one port behind the switch with priority flow control, the switch must pause the senders. |
+| `late_receiver` | 3 | The receiver starts two seconds after the sender behind the switch with priority flow control, which must hold every frame, strict. |
+| `loop_late_receiver` | 1 | The same on both ports of one card looped back inside the transceivers, strict. |
 | `latency` | 3 | One frame at a time from one port of every card to its other port through the switch, strict. |
 | `loop_latency` | 1 | The same frames looped back inside the transceivers of both ports of one card, strict. |
 
-The matrix in `ci/matrix/hw-run.txt` defines 17 jobs with `FIXED_LINKS=1`, so CI runs the switch cases on both ports of all three cards of n2fpga01 and the loopback cases on both ports of one card, `ci/check_matrix.py` validates it.
+The matrix in `ci/matrix/hw-run.txt` defines 19 jobs with `FIXED_LINKS=1`, so CI runs the switch cases on both ports of all three cards of n2fpga01 and the loopback cases on both ports of one card, `ci/check_matrix.py` validates it.
 The switch keeps the six ports of n2fpga01 in one VLAN with priority flow control on priority 3, so every case except `sizes` and `loop_nopause` runs strict.
 The direct, pair and multi node cases stay in the matrix as comments for nodes behind the optical switch.
 The CI pipeline and the evaluation book are described in the [library README](../README.md).

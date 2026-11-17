@@ -47,7 +47,7 @@ module ethernet_flow_hw_emu_tb();
     localparam integer WORD_RX_FILTERED = 65;
     localparam integer WORD_RX_CUT = 94;
     localparam integer WORD_RX_FIFO_MAX = 171;
-    localparam integer WORD_TX_BAD_FCS = 38;
+    localparam integer WORD_TX_FRAME_ERROR = 39;
     localparam integer WORD_RX_BAD_FCS = 79;
     localparam integer WORD_TX_OVERSIZE = 182;
     localparam integer WORD_RX_MARKED = 183;
@@ -446,7 +446,7 @@ module ethernet_flow_hw_emu_tb();
         repeat (500) @(posedge ap_clk);
         read_counter(WORD_TX_OVERSIZE, 32'd1, "frames cut at the length limit");
         read_counter(WORD_RX_MARKED, 32'd2, "received frames with the error mark");
-        read_counter(WORD_TX_BAD_FCS, 32'd2, "MAC transmitted bad FCS");
+        read_counter(WORD_TX_FRAME_ERROR, 32'd2, "MAC transmit frame errors");
         read_counter(WORD_RX_BAD_FCS, 32'd2, "MAC received bad FCS");
 
         $display("PASS: EthernetFlow hw_emu loopback through the pipe stub");

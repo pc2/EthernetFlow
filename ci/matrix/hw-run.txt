@@ -134,6 +134,26 @@ ITERATIONS=1
 STRICT=1
 FIXED_LINKS=1
 
+# The receivers start two seconds after the senders, priority flow control holds every frame through the switch.
+TEST=late_receiver
+RUN_RANKS=3
+PORTS=0+1
+SIZES=64+1500+9000
+PKTS=1000000
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
+# The same with both ports of one card looped back inside their transceivers.
+TEST=loop_late_receiver
+RUN_RANKS=1
+PORTS=0+1
+SIZES=64+1500+9000
+PKTS=1000000
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
 # The cases below need the optical switch and run without FIXED_LINKS.
 # Point to point links between two cards and both ports of one card connected to each other.
 # TEST=check_direct
