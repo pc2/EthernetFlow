@@ -7,7 +7,7 @@
 `include "ethernet_flow_define.v"
 
 // The build parameters as the host reads them.
-//   configuration bits 1:0 padding mode, 6:2 RX FIFO depth log2, 11:7 TX FIFO depth log2, 12 hardware emulation,
+//   configuration bits 1:0 reserved, 6:2 RX FIFO depth log2, 11:7 TX FIFO depth log2, 12 hardware emulation,
 //   16:13 pause class at reset, 23:17 receive filter group entries, 27:24 FEC mode at reset
 //   fifo thresholds bits 31:16 RX FIFO pause request threshold, 15:0 release threshold
 module ethernet_flow_configuration(
@@ -16,7 +16,6 @@ module ethernet_flow_configuration(
 );
 
 localparam
-    PADDING_MODE = 2'd`ETHERNET_FLOW_PADDING_MODE,
     RX_FIFO_DEPTH_LOG2 = 5'd`ETHERNET_FLOW_RX_FIFO_DEPTH_LOG2,
     TX_FIFO_DEPTH_LOG2 = 5'd`ETHERNET_FLOW_TX_FIFO_DEPTH_LOG2,
     FEC = `ETHERNET_FLOW_FEC,
@@ -38,7 +37,7 @@ assign configuration = {
     HW_EMU,
     TX_FIFO_DEPTH_LOG2,
     RX_FIFO_DEPTH_LOG2,
-    PADDING_MODE
+    2'b0
 };
 
 assign fifo_thresholds = {

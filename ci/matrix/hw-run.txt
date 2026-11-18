@@ -53,11 +53,11 @@ ITERATIONS=1
 STRICT=1
 FIXED_LINKS=1
 
-# Frame size limit of the CMAC and the switch, the switch drops the 9600 byte frames.
+# Frames below 60 bytes arrive padded, the switch drops the 9600 byte frames above the transmit limit.
 TEST=sizes
 RUN_RANKS=3
 PORTS=0+1
-SIZES=64+65+127+128+255+256+511+512+1023+1024+1500+1518+2047+2048+4095+4096+8191+8192+9000+9216+9600
+SIZES=32+33+59+60+61+63+64+65+127+128+255+256+511+512+1023+1024+1500+1518+2047+2048+4095+4096+8191+8192+9000+9216+9600
 PKTS=1000
 ITERATIONS=1
 STRICT=0

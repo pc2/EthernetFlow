@@ -125,6 +125,34 @@ void complete_burst_is_counted_without_errors() {
   }
 }
 
+// EthernetFlow pads a short frame with zero bytes to 60 bytes.
+Frame padded(Frame frame) {
+  axis_word_t &word = frame.front();
+  if (frame.size() != 1 || word.keep.bit(PADDED_FRAME_BYTES - 1)) return frame;
+  word.data &= byte_mask(word.keep);
+  word.keep = keep_for_bytes(PADDED_FRAME_BYTES);
+  return frame;
+}
+
+void short_frames_arrive_padded_to_60_bytes_without_errors() {
+  const char *test = __func__;
+  for (unsigned size : {32u, 33u, 59u, 60u, 63u}) {
+    std::vector<Frame> frames;
+    for (const Frame &frame : send(size, 50, 0)) frames.push_back(padded(frame));
+    auto rx = receive(frames, size, 50);
+    const unsigned bytes = size < PADDED_FRAME_BYTES ? PADDED_FRAME_BYTES : size;
+    check(rx[RX_FRAMES] == 50 && rx[RX_BEATS_LO] == 50 && rx[RX_BYTES_LO] == 50 * bytes, test, "frames and bytes");
+    check(rx[RX_LOST] == 0 && rx[RX_HEADER_ERRORS] == 0, test, "sequence");
+    check(rx[RX_PAYLOAD_ERRORS] == 0 && rx[RX_LENGTH_ERRORS] == 0, test, "payload and length");
+  }
+}
+
+void short_frames_without_padding_are_length_errors() {
+  const char *test = __func__;
+  auto rx = receive(send(40, 10, 0), 40, 10);
+  check(rx[RX_FRAMES] == 10 && rx[RX_LENGTH_ERRORS] == 10 && rx[RX_PAYLOAD_ERRORS] == 0, test, "ten length errors");
+}
+
 void gaps_send_the_same_frames() {
   const char *test = __func__;
   for (unsigned size : {64u, 65u, 448u, 449u}) {
@@ -296,6 +324,8 @@ void receiver_acknowledges_accepted_frames_on_the_selected_stream() {
 
 int main() {
   complete_burst_is_counted_without_errors();
+  short_frames_arrive_padded_to_60_bytes_without_errors();
+  short_frames_without_padding_are_length_errors();
   gaps_send_the_same_frames();
   read_interval_spaces_the_beats_without_errors();
   dropped_frames_are_counted_as_lost_with_the_first_sequence();

@@ -2,12 +2,13 @@
 
 | Test | Traffic | Frame sizes |
 | ---- | ------------ | ----------- |
-| `sizes` | Rank zero sends to rank one through the switch. | 64 to 9600 bytes around every power of two and the Ethernet limits. |
+| `sizes` | Rank zero sends to rank one through the switch. | 32 to 9600 bytes around every power of two and the Ethernet limits. |
 | `direct` | Rank zero sends to rank one over a point to point optical link without the switch. | 64, 1500 and 9000 bytes. |
 | `gaps` | Every rank sends to its neighbour and waits after every 16 frames. | Every length from two to seven beats, 64, 449 and 1500 bytes as controls. |
 
 Receiver throughput comes from the first and last beat seen by the receive kernel, so a lossless case sits on the line rate curve of its frame size.
 The plot shows the cases whose frames all arrived intact, the table lists every case.
+A frame below 60 bytes leaves the sender padded to 60 bytes, the receiver counts the padding in its throughput.
 A size above the transmit limit of 9216 bytes leaves the sender cut at the limit with the error mark and counts in `tx_oversize`.
 The switch drops these frames for their bad checksum, so none of them arrives.
 

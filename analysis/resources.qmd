@@ -11,6 +11,7 @@ include("results.jl")
 include("plots.jl")
 result = load_results(ENV["ETHERNET_FLOW_RESULTS_FILE"])
 resources = result.resources
+submodules = result.submodules
 ```
 
 ```{julia}
@@ -43,5 +44,25 @@ if nrow(resources) > 0
                  :kernels_percent => ByRow(round2) => :all_kernels_percent,
                  :ethernet_flow => ByRow(count_value) => :ethernet_flow_cores,
                  :ethernet_flow_percent => ByRow(round2) => :ethernet_flow_cores_percent), "Kernel region")
+end
+```
+
+## EthernetFlow submodules
+
+The implementation reports every EthernetFlow core down to its submodules, images built before this report have no rows.
+A row ending in `(own)` counts the logic of its level outside the submodules below it.
+The share relates a submodule to all of its core.
+
+```{julia}
+if nrow(submodules) == 0
+    println("No submodule utilization was collected.")
+else
+    shown = submodules[submodules.depth .<= 2, :]
+    totals = Dict((row.image, row.compute_unit) => row.LUT for row in eachrow(submodules) if row.depth == 0)
+    shown.lut_percent = [round1(share(row.LUT, totals[(row.image, row.compute_unit)])) for row in eachrow(shown)]
+    for resource in RESOURCE_TYPES
+        shown[!, resource] = count_value.(shown[!, resource])
+    end
+    table(select(shown, :image, :compute_unit, :submodule, :hdl_module, RESOURCE_TYPES..., :lut_percent), "Submodules")
 end
 ```

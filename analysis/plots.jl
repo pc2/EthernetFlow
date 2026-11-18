@@ -23,7 +23,7 @@ function figure(xlabel, ylabel; xscale=identity)
 end
 
 function size_ticks!(ax)
-    ax.xticks = ([64, 256, 1024, 4096, 16384], ["64", "256", "1024", "4096", "16384"])
+    ax.xticks = ([32, 64, 256, 1024, 4096, 16384], ["32", "64", "256", "1024", "4096", "16384"])
 end
 
 # Receiver throughput of every test over the frame size against the line rate of that size.

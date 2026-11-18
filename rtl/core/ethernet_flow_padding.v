@@ -5,11 +5,9 @@
 `default_nettype none
 `timescale 1ns/1ps
 
-// The MAC requires at least 60 bytes per frame before the frame check sequence.
-// A shorter frame is a single beat, it is extended with zero bytes to the configured length.
-module ethernet_flow_padding #(
-    parameter integer PADDING_MODE = 1  // 0 unchanged, 1 pad to 60 bytes, 2 pad to 64 bytes
-)(
+// Ethernet requires at least 60 bytes per frame before the frame check sequence and the MAC does not pad.
+// A shorter frame is a single beat, it is extended with zero bytes to 60 bytes.
+module ethernet_flow_padding (
     input wire          clk,
     input wire          rst_n,
     input wire  [511:0] s_axis_tdata,
@@ -24,7 +22,7 @@ module ethernet_flow_padding #(
     input wire          m_axis_tready
 );
 
-localparam integer PAD_BYTES = PADDING_MODE == 2 ? 64 : 60;
+localparam integer PAD_BYTES = 60;
 
 reg first_beat;
 integer i;
@@ -37,7 +35,7 @@ always @(posedge clk) begin
     end
 end
 
-wire short_frame = PADDING_MODE != 0 && first_beat && s_axis_tlast && !s_axis_tkeep[PAD_BYTES-1];
+wire short_frame = first_beat && s_axis_tlast && !s_axis_tkeep[PAD_BYTES-1];
 
 always @(*) begin
     m_axis_tdata = s_axis_tdata;

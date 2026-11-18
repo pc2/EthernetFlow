@@ -13,7 +13,7 @@ PAUSE_VALUES = {'off', 'global'} | {str(priority) for priority in range(8)}
 MODES = {'unicast', 'bidir', 'multicast', 'incast', 'latency'}
 TARGETS = {'sw_emu', 'hw_emu'}
 TOPOLOGIES = {'loopback', 'direct', 'switch', 'pair'}
-MIN_FRAME, MAX_FRAME, MAX_RANKS = 64, 16384, 10
+MIN_FRAME, MAX_FRAME, MAX_RANKS = 32, 16384, 10
 
 
 def groups(path):
@@ -129,13 +129,6 @@ def main(directory):
         if set(combination) != {'TARGET'} or combination['TARGET'] not in TARGETS:
             raise ValueError('unexpected emulation build combination {}'.format(sorted(combination.items())))
     print('emu-build: {} jobs'.format(len(builds)))
-    builds = list(groups(directory / 'hw-build.txt'))
-    for combination in builds:
-        if set(combination) != {'PADDING_MODE'}:
-            raise ValueError('unexpected build keys {}'.format(sorted(combination)))
-    if len(builds) != 1:
-        raise ValueError('hardware runs expect exactly one build combination')
-    print('hw-build: {} jobs'.format(len(builds)))
 
 
 if __name__ == '__main__':

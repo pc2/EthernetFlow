@@ -201,7 +201,6 @@ The build stops on values that cannot work, such as a pause threshold above the 
 | `RX_FIFO_SIZE` | `131072` | RX FIFO in bytes, a power of two, it holds what arrives after a pause request |
 | `TX_FIFO_SIZE` | `32768` | TX FIFO in bytes, a power of two from 32768, frames up to half its size pass whole |
 | `RX_FILTER_GROUPS` | `32` | Group entries of the receive filter, 1 to 64 |
-| `PADDING_MODE` | `1` | Short frames `0` unchanged, `1` padded to 60 bytes, `2` padded to 64 bytes |
 
 **Reset defaults**, the host changes these at run time
 
@@ -279,7 +278,7 @@ The board file sets `PART`, `CMAC_CORE_<n>`, `GT_GROUP_<n>`, `GT_REF_CLK` and `I
 | `0x00c` | layout | PCS lanes, FEC lanes, counter words |
 | `0x010` | reset | Bit 0 holds the core in reset, writing bit 1 returns every setting to its build default |
 | `0x014` | counter reset | Bit 0 clears every counter |
-| `0x018` | configuration | Padding mode, FIFO depths, hardware emulation, pause class, filter groups and FEC at reset |
+| `0x018` | configuration | FIFO depths, hardware emulation, pause class, filter groups and FEC at reset |
 | `0x01c` | fifo thresholds | RX FIFO request and release thresholds in beats |
 | `0x020` | link status | Receiver state, faults, reset done, GT power good, enables, pause state, RS-FEC state |
 | `0x024` | control | Loopback, honor received pause, request pause, priority, priority flow control |
@@ -362,4 +361,5 @@ One CMAC IP and one kernel are built per QSFP port, because the MAC site and the
 - The chapters in `analysis/*.qmd` load the collected results through `analysis/results.jl` and plot them through `analysis/plots.jl`.
 - They cover link state, throughput of the traffic patterns, latency of single frames, frame sizes with short frames after gaps, traffic patterns per rank count, incast with burst depth, flow control, the soak and the resources of the compute units.
 - `ci/collect-resources.py` reads the routed utilization of every compute unit from the system metadata of each collected xclbin with `xclbinutil` and `parse-vitis-report` into `kernel-resources.json`.
+- The hardware link runs `test/tcl/report_utilization.tcl` after routing, its hierarchical report of every EthernetFlow core adds the submodules to `kernel-resources.json`.
 - `ci/render-analysis.sh` collects the resources, runs `analysis/test_results.jl` and renders the book, `ETHERNET_FLOW_RESULTS_FILE` selects a collected `hpc-ci-results.json`, `ETHERNET_FLOW_JULIA_DEPOT` the Julia depot and `ETHERNET_FLOW_UV_CACHE` the uv cache of the report parser.

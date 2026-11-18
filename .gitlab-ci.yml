@@ -94,8 +94,7 @@ include:
       stage: "hw-build"
       failure_policy: "fail"
       command_files: "ci/hw-build.sh"
-      matrix_file: "ci/matrix/hw-build.txt"
-      source_paths: "Makefile boards cmake rtl tcl test/CMakeLists.txt test/cmake test/hls test/cfg/ethernet_flow_test_hw.cfg"
+      source_paths: "Makefile boards cmake rtl tcl test/CMakeLists.txt test/cmake test/hls test/tcl test/cfg/ethernet_flow_test_hw.cfg"
       env_file: "$PC2_VITIS_ENV"
       precheck_runner_tag: "$PC2_LOCAL_RUNNER_TAG"
       slurm_runner_tag: "$PC2_SLURM_RUNNER_TAG"
@@ -103,7 +102,7 @@ include:
         -A $PC2_ACCOUNT -p normal --qos=fpgasynthesis -t 08:00:00
         -n 1 --cpus-per-task=32 --mem=64G
       publish_paths: "ethernet_flow_test_hw.xclbin"
-      extract_paths: "_x_link/**/*timing_summary*.rpt _x_link/**/*utilization_placed.rpt"
+      extract_paths: "_x_link/**/*timing_summary*.rpt _x_link/**/*_util_routed.rpt"
       failure_paths: "*.log *.jou"
 
   - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/matrix-step@main

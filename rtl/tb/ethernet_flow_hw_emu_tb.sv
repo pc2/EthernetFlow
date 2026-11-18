@@ -16,8 +16,7 @@
 module ethernet_flow_hw_emu_tb();
     localparam real CLK_PERIOD_NS = 3.333;
     localparam integer TIMEOUT_CYCLES = 20000;
-    localparam integer PAD_BYTES = `ETHERNET_FLOW_PADDING_MODE == 2 ? 64 :
-                                   (`ETHERNET_FLOW_PADDING_MODE == 1 ? 60 : 0);
+    localparam integer PAD_BYTES = 60;
     localparam [11:0] LINK_STATUS_ADDRESS = 12'h020;
     localparam [11:0] COUNTERS_ADDRESS = 12'h400;
     localparam [11:0] DRP_COMMAND_ADDRESS = 12'h030;
@@ -151,7 +150,7 @@ module ethernet_flow_hw_emu_tb();
         end
     endfunction
 
-    // Frames shorter than the padding length grow to it, the MAC in loopback returns them unchanged.
+    // Frames shorter than 60 bytes grow to it, the MAC in loopback returns them unchanged.
     function automatic integer padded(input integer bytes);
         padded = bytes < PAD_BYTES ? PAD_BYTES : bytes;
     endfunction

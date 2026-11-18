@@ -36,12 +36,16 @@ const FCS_BYTES = 4
 const CMAC_CLOCK_HZ = 322_265_625
 # The in flight counter counts beats of the 512 bit receive stream.
 const STREAM_BYTES = 64
+const PADDED_FRAME_BYTES = 60
 const RESOURCE_TYPES = ["LUT", "REG", "BRAM", "URAM", "DSP"]
 
 read_json(path) = JSON3.read(read(path, String), Dict{String, Any})
 
-# The share of 100 Gbit/s that frames of one size can carry.
-line_rate(size) = 100 * size / (size + WIRE_OVERHEAD_BYTES)
+# The share of 100 Gbit/s that frames of one size can carry, a frame below 60 bytes travels and counts with its padding.
+function line_rate(size)
+    bytes = max(size, PADDED_FRAME_BYTES)
+    100 * bytes / (bytes + WIRE_OVERHEAD_BYTES)
+end
 
 receiver(role) = role in ("recv", "both")
 sender(role) = role in ("send", "both")
@@ -110,20 +114,35 @@ end
 
 matrix_text(matrix) = join(["$key=$(matrix_value(matrix, key))" for key in sort(collect(keys(matrix)))], " ")
 
+# A hardware image without build parameters goes by its content key.
+image_name(matrix, key) = isempty(matrix) ? key : matrix_text(matrix)
+
 # The kernel of a compute unit without the port number of the EthernetFlow cores.
 kernel_family(kernel) = replace(kernel, r"_[0-9]+$" => "")
 
 # Routed utilization of every compute unit of a hardware image and the resources the shell leaves to the kernels.
-function resource_rows(path, matrix)
+function resource_rows(path, image)
     data = read_json(path)
     get(data, "schema_version", 0) == 1 && get(data, "design_state", "") == "routed" ||
         error("Expected routed kernel utilization in $path.")
     available = data["available"]
     DataFrame([
-        (image=matrix_text(matrix), compute_unit=unit["name"], kernel=kernel_family(unit["kernel"]), slr=unit["slr"],
+        (image=image, compute_unit=unit["name"], kernel=kernel_family(unit["kernel"]), slr=unit["slr"],
          resource=resource, used=Float64(unit["resources"][resource]), available=Float64(available[resource]))
         for unit in data["compute_units"] for resource in RESOURCE_TYPES
     ])
+end
+
+# Submodules of the EthernetFlow cores in the order of the hierarchical utilization report of the implementation.
+# A row in parentheses counts the logic of its level outside the submodules below it.
+function submodule_rows(path, image)
+    rows = NamedTuple[]
+    for unit in read_json(path)["compute_units"], row in get(unit, "hierarchy", [])
+        name = row["depth"] == 0 ? "all" : row["own"] ? join(filter(!isempty, [row["path"], "(own)"]), "/") : row["path"]
+        push!(rows, merge((image=image, compute_unit=unit["name"], submodule=name, hdl_module=row["module"], depth=row["depth"]),
+                          (; (Symbol(resource) => Float64(row["resources"][resource]) for resource in RESOURCE_TYPES)...)))
+    end
+    DataFrame(rows)
 end
 
 # Hardware results become rank rows, link rows and resource rows, every indexed result becomes a source row.
@@ -134,6 +153,7 @@ function load_results(path)
     results = DataFrame()
     links = DataFrame()
     resources = DataFrame()
+    submodules = DataFrame()
     sources = NamedTuple[]
     for result in snapshot["results"]
         kind = string(get(result, "job_name", ""))
@@ -145,8 +165,11 @@ function load_results(path)
         if kind == "hw-build"
             resource_file = isnothing(directory) ? "" : joinpath(directory, "kernel-resources.json")
             has_resources = isfile(resource_file)
-            has_resources && append!(resources, resource_rows(resource_file, matrix), cols=:union)
-            push!(sources, (kind=kind, test=matrix_text(matrix), ranks="", sizes="", packets="", iterations="",
+            if has_resources
+                append!(resources, resource_rows(resource_file, image_name(matrix, key)), cols=:union)
+                append!(submodules, submodule_rows(resource_file, image_name(matrix, key)), cols=:union)
+            end
+            push!(sources, (kind=kind, test=image_name(matrix, key), ranks="", sizes="", packets="", iterations="",
                             strict="", state=result_state(result), results=has_resources, links=false, job_url=url))
             continue
         end
@@ -163,7 +186,7 @@ function load_results(path)
             strict=matrix_value(matrix, "STRICT"), state=result_state(result),
             results=has_results, links=has_links, job_url=url))
     end
-    (results=results, links=links, resources=resources, sources=DataFrame(sources))
+    (results=results, links=links, resources=resources, submodules=submodules, sources=DataFrame(sources))
 end
 
 # One row per case with the receiver totals, the worst sender stall and pause and the CMAC counters.

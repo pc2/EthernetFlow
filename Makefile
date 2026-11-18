@@ -27,12 +27,6 @@ CMAC_VERSION ?= 3.1
 BOARD ?= u280
 include $(ETHERNET_FLOW_DIR)/boards/$(BOARD)/board.mk
 
-# Short frames: 0 unchanged, 1 padded to 60 bytes, 2 padded to 64 bytes.
-PADDING_MODE ?= 1
-ifeq ($(filter $(PADDING_MODE),0 1 2),)
-  $(error PADDING_MODE must be 0, 1 or 2)
-endif
-
 # FEC mode at reset, none or rs528 for RS(528,514), the mode value is the register value of the host API.
 FEC ?= rs528
 ifeq ($(FEC),none)
@@ -149,7 +143,7 @@ $(BUILD_DIR)/rtl/hw_emu/ethernet_flow_1.v: $(ETHERNET_FLOW_DIR)/rtl/ethernet_flo
 	sed -i 's/@@@instance@@@/1/g' $@
 
 # The define file follows the variables on the command line, not only the Makefile.
-SETTINGS := $(PADDING_MODE):$(RX_FIFO_DEPTH):$(RX_FIFO_PROG_FULL):$(RX_FIFO_PROG_EMPTY):$(TX_FIFO_DEPTH):$(FEC_MODE):$(MAX_FRAME):$(PAUSE_QUANTA):$(PAUSE_REFRESH):$(PAUSE_CLASS):$(RX_FILTER):$(RX_FILTER_GROUPS)
+SETTINGS := $(RX_FIFO_DEPTH):$(RX_FIFO_PROG_FULL):$(RX_FIFO_PROG_EMPTY):$(TX_FIFO_DEPTH):$(FEC_MODE):$(MAX_FRAME):$(PAUSE_QUANTA):$(PAUSE_REFRESH):$(PAUSE_CLASS):$(RX_FILTER):$(RX_FILTER_GROUPS)
 SETTINGS_FILE := $(BUILD_DIR)/rtl/.settings
 
 .PHONY: FORCE
@@ -166,7 +160,6 @@ $(BUILD_DIR)/rtl/ethernet_flow_define.v: $(ETHERNET_FLOW_DIR)/Makefile $(SETTING
 	mkdir -p $(BUILD_DIR)/rtl
 	printf '%s\n' \
 		"\`undef ETHERNET_FLOW_HW_EMU" \
-		"\`undef ETHERNET_FLOW_PADDING_MODE" \
 		"\`undef ETHERNET_FLOW_RX_FIFO_DEPTH" \
 		"\`undef ETHERNET_FLOW_RX_FIFO_DEPTH_LOG2" \
 		"\`undef ETHERNET_FLOW_RX_FIFO_PROG_FULL" \
@@ -180,7 +173,6 @@ $(BUILD_DIR)/rtl/ethernet_flow_define.v: $(ETHERNET_FLOW_DIR)/Makefile $(SETTING
 		"\`undef ETHERNET_FLOW_PAUSE_CLASS" \
 		"\`undef ETHERNET_FLOW_RX_FILTER" \
 		"\`undef ETHERNET_FLOW_RX_FILTER_GROUPS" \
-		"\`define ETHERNET_FLOW_PADDING_MODE $(PADDING_MODE)" \
 		"\`define ETHERNET_FLOW_RX_FIFO_DEPTH $(RX_FIFO_DEPTH)" \
 		"\`define ETHERNET_FLOW_RX_FIFO_DEPTH_LOG2 $(RX_FIFO_DEPTH_LOG2)" \
 		"\`define ETHERNET_FLOW_RX_FIFO_PROG_FULL $(RX_FIFO_PROG_FULL)" \
@@ -293,12 +285,12 @@ ethernet_sw_emu: $(BUILD_DIR)/ethernet_flow_sw_emu.xo
 SW_EMU_LAYOUT_FILE := $(BUILD_DIR)/.ethernet_flow_sw_emu_layout
 
 $(SW_EMU_LAYOUT_FILE): FORCE | $(BUILD_DIR)
-	printf '%s:%s:%s:%s:%s:%s:%s\n' '$(PLATFORM)' '$(PADDING_MODE)' '$(FEC_MODE)' '$(MAX_FRAME)' '$(PAUSE_CLASS)' '$(RX_FILTER)' '$(RX_FILTER_GROUPS)' > $@.tmp
+	printf '%s:%s:%s:%s:%s:%s\n' '$(PLATFORM)' '$(FEC_MODE)' '$(MAX_FRAME)' '$(PAUSE_CLASS)' '$(RX_FILTER)' '$(RX_FILTER_GROUPS)' > $@.tmp
 	if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm -f $@.tmp; fi
 
 $(BUILD_DIR)/ethernet_flow_sw_emu.xo: $(ETHERNET_FLOW_DIR)/hls/ethernet_flow_sw_emu.cpp $(ETHERNET_FLOW_DIR)/include/ethernet_flow_pipe.h $(SW_EMU_LAYOUT_FILE) | $(BUILD_DIR)
 	v++ --compile --platform $(PLATFORM) --target sw_emu --save-temps --debug \
-	    -DPADDING_MODE=$(PADDING_MODE) -DFEC=$(FEC_MODE) -DMAX_FRAME=$(MAX_FRAME) -DPAUSE_CLASS=$(PAUSE_CLASS) -DRX_FILTER=$(RX_FILTER) \
+	    -DFEC=$(FEC_MODE) -DMAX_FRAME=$(MAX_FRAME) -DPAUSE_CLASS=$(PAUSE_CLASS) -DRX_FILTER=$(RX_FILTER) \
 	    -DRX_FILTER_GROUPS=$(RX_FILTER_GROUPS) -I$(ETHERNET_FLOW_DIR)/include \
 	    --temp_dir $(BUILD_DIR)/_x_ethernet_flow_sw_emu \
 	    --kernel ethernet_flow_sw_emu --output $@ $<

@@ -9,7 +9,9 @@ constexpr unsigned ETH_HEADER_BYTES = 14;
 // The benchmark header occupies lanes four to seven of the first beat, bytes 14 and 15 stay zero.
 constexpr unsigned BENCH_HEADER_OFFSET = 16;
 constexpr unsigned PAYLOAD_OFFSET = 32;
-constexpr unsigned MIN_FRAME_BYTES = 64;
+// A frame holds at least the benchmark header, EthernetFlow pads frames below 60 bytes with zero bytes.
+constexpr unsigned MIN_FRAME_BYTES = PAYLOAD_OFFSET;
+constexpr unsigned PADDED_FRAME_BYTES = 60;
 constexpr unsigned MAX_FRAME_BYTES = 16384;
 constexpr unsigned MAX_SOURCES = 16;
 constexpr unsigned CAPTURE_BEATS = 512;

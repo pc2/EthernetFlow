@@ -81,7 +81,7 @@ cmake --build work/build --target host xclbin
 
 The build packages the EthernetFlow kernels through `find_package(EthernetFlow)` into `work/build/ethernet-flow` and links the kernels of both ports with two HLS kernels each.
 `BUILD_TARGET=sw_emu` links the pipe kernel of the library instead, `BUILD_TARGET=hw_emu` the RTL kernel with its DPI stub, both builds add `emconfig.json` and the software switch.
-`ETHERNET_FLOW_PADDING_MODE` selects the padding of short frames, the test runs on QSFP port 0 unless `--ports` selects others.
+The test runs on QSFP port 0 unless `--ports` selects others.
 Synthesis runs on the compute partition, `sbatch -A <account> test/scripts/slurm/hw-build.sh` writes the image to `work/build-hw/ethernet_flow_test_hw.xclbin`.
 Both sbatch wrappers find the repository through the Slurm submit directory, so submit them from the repository root.
 
@@ -133,7 +133,7 @@ A sending row fails when the transmit limit cut its frames, the summary line cou
 | `unicast`, `bidir` | 2, 3 | Lossless baseline, strict. |
 | `direct` | 2 | The same traffic over a point to point optical link without the switch, strict. |
 | `bidir` | 3, 6, 9 | Every port sending and receiving at once around the switch. |
-| `sizes` | 2 | Frame sizes from 64 to 9600 bytes, 9600 bytes exceed the transmit limit of 9216 bytes and leave cut and marked. |
+| `sizes` | 2 | Frame sizes from 32 to 9600 bytes, frames below 60 bytes arrive padded, 9600 bytes exceed the transmit limit of 9216 bytes and leave cut and marked. |
 | `depth` | 2 | Bursts from one to a million frames into one receiver to find where loss starts. |
 | `incast` | 3, 5, 9 | Two to eight senders into one port. |
 | `multicast` | 3, 5, 9 | One sender replicated to two to eight ports. |

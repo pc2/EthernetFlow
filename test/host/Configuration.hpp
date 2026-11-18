@@ -218,7 +218,9 @@ public:
     if (!modes.count(mode)) fail_configuration("unknown mode " + mode);
     for (uint32_t size : sizes)
       if (size < ethernet_flow_test::MIN_FRAME_BYTES || size > ethernet_flow_test::MAX_FRAME_BYTES)
-        fail_configuration("frame size " + std::to_string(size) + " is outside 64 to 16384 bytes");
+        fail_configuration("frame size " + std::to_string(size) + " is outside " +
+                           std::to_string(ethernet_flow_test::MIN_FRAME_BYTES) + " to " +
+                           std::to_string(ethernet_flow_test::MAX_FRAME_BYTES) + " bytes");
     for (uint32_t count : packets)
       if (count == 0 || uint64_t(count) * iterations > 0xffffffffull)
         fail_configuration("frame count times iterations must fit 32 bits and be positive");

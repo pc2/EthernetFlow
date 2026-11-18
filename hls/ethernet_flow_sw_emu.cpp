@@ -21,10 +21,6 @@
 #include <thread>
 #endif
 
-#ifndef PADDING_MODE
-#define PADDING_MODE 1
-#endif
-
 #ifndef FEC
 #define FEC 1
 #endif
@@ -61,11 +57,11 @@
 using axis_packet = ap_axiu<512, 1, 0, 0>;
 
 #ifndef __SYNTHESIS__
-static const unsigned PAD_BYTES = PADDING_MODE == 2 ? 64 : 60;
+static const unsigned PAD_BYTES = 60;
 
 // A frame shorter than the minimum is a single beat without its upper keep bits.
 static void pad_frame(axis_packet &pkt, bool first) {
-    if (PADDING_MODE == 0 || !first || !pkt.last || pkt.keep.bit(PAD_BYTES - 1)) return;
+    if (!first || !pkt.last || pkt.keep.bit(PAD_BYTES - 1)) return;
     for (unsigned i = 0; i < 64; i++) {
         if (!pkt.keep.bit(i)) pkt.data.range(i * 8 + 7, i * 8) = 0;
         pkt.keep.bit(i) = i < PAD_BYTES;
@@ -136,7 +132,7 @@ void ethernet_flow_sw_emu(
 ) {
     filter[0] = RX_FILTER ? FILTER_ENABLE : 0;
     control[CONTROL_MAX_FRAME] = MAX_FRAME;
-    *configuration = CONFIGURATION_READY | PADDING_MODE | (PAUSE_CLASS << PAUSE_CLASS_SHIFT) |
+    *configuration = CONFIGURATION_READY | (PAUSE_CLASS << PAUSE_CLASS_SHIFT) |
                      (RX_FILTER_GROUPS << FILTER_GROUPS_SHIFT) | (FEC << FEC_SHIFT);
 
 #ifdef __SYNTHESIS__

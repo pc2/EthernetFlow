@@ -4,11 +4,15 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
 
 RESOURCES = ("LUT", "REG", "BRAM", "DSP", "URAM")
+# Columns of the hierarchical utilization report, a BRAM counts as one RAMB36 or two RAMB18.
+HIERARCHY_COLUMNS = {"LUT": "Total LUTs", "REG": "FFs", "URAM": "URAM"}
+HIERARCHY_REPORT = re.compile(r"^(ethernet_flow_[0-9]+)_hierarchy_util_routed\.rpt$")
 # The report parser of the AuroraFlow analysis at a fixed commit.
 REPORT_PARSER = os.environ.get(
     "ETHERNET_FLOW_VITIS_REPORT_SPEC",
@@ -26,7 +30,45 @@ def available_resources(metadata):
             for key in RESOURCES}
 
 
-def kernel_resources(report, metadata):
+def hierarchy(text):
+    """Rows of a hierarchical utilization report, the depth counts the levels below the reported cell."""
+    lines = text.splitlines()
+    start = next((index for index, line in enumerate(lines)
+                  if line.startswith("|") and line.split("|")[1].strip() == "Instance"), None)
+    if start is None:
+        raise ValueError("expected a utilization by hierarchy table")
+    header = [cell.strip() for cell in lines[start].split("|")[1:-1]]
+    dsp = next((name for name in ("DSP Blocks", "DSP48 Blocks") if name in header), None)
+    missing = [name for name in ("Instance", "Module", "RAMB36", "RAMB18", *HIERARCHY_COLUMNS.values()) if name not in header]
+    if dsp is None or missing:
+        raise ValueError("unexpected hierarchy columns " + ", ".join(header))
+    rows, path, margin = [], [], None
+    for line in lines[start + 1:]:
+        if line.startswith("+"):
+            continue
+        if not line.startswith("|"):
+            break
+        cells = line.split("|")[1:-1]
+        instance = cells[0].rstrip()
+        indent = len(instance) - len(instance.lstrip())
+        margin = indent if margin is None else margin
+        depth = (indent - margin) // 2
+        name = instance.strip()
+        # The report names the logic of a cell outside its children in parentheses.
+        own = depth > 0 and name.startswith("(") and name.endswith(")")
+        path = path[:depth] + [name]
+        value = {column: float(cells[header.index(column)]) for column in ("RAMB36", "RAMB18", dsp, *HIERARCHY_COLUMNS.values())}
+        resources = {key: value[column] for key, column in HIERARCHY_COLUMNS.items()}
+        resources["BRAM"] = value["RAMB36"] + value["RAMB18"] / 2
+        resources["DSP"] = value[dsp]
+        rows.append({"path": "/".join(path[1:depth] if own else path[1:]), "module": cells[header.index("Module")].strip(),
+                     "depth": depth, "own": own, "resources": resources})
+    if not rows or rows[0]["depth"] != 0:
+        raise ValueError("expected the reported cell in the first row")
+    return rows
+
+
+def kernel_resources(report, metadata, hierarchies=None):
     if set(report) != {"0"}:
         raise ValueError("expected one parsed report")
     report = report["0"]
@@ -49,8 +91,22 @@ def kernel_resources(report, metadata):
             "kernel": unit["kernel"],
             "slr": "+".join(sorted(slrs.get(unit["compute_unit"], ()))),
             "resources": {key: float(unit[key] or 0) for key in RESOURCES},
+            **({"hierarchy": hierarchies[unit["compute_unit"]]} if unit["compute_unit"] in (hierarchies or {}) else {}),
         } for unit in sorted(units, key=lambda unit: unit["compute_unit"])],
     }
+
+
+def hierarchy_reports(directory):
+    """Hierarchical utilization of every EthernetFlow compute unit that the implementation reported."""
+    reports = {}
+    for path in sorted(directory.glob("_x_link/**/*_hierarchy_util_routed.rpt")):
+        match = HIERARCHY_REPORT.match(path.name)
+        if not match:
+            continue
+        if match.group(1) in reports:
+            raise ValueError("expected one hierarchical utilization of " + match.group(1))
+        reports[match.group(1)] = hierarchy(path.read_text())
+    return reports
 
 
 def collect_resources(results_file):
@@ -74,7 +130,8 @@ def collect_resources(results_file):
             subprocess.run(["uv", "tool", "run", "--python", "3.12", "--from", REPORT_PARSER,
                             "parse-vitis-report", str(metadata), "-o", str(report)],
                            check=True, stdout=subprocess.DEVNULL)
-            summary = kernel_resources(json.loads(report.read_text()), json.loads(metadata.read_text()))
+            summary = kernel_resources(json.loads(report.read_text()), json.loads(metadata.read_text()),
+                                       hierarchy_reports(directory))
         (directory / "kernel-resources.json").write_text(json.dumps(summary, indent=2) + "\n")
         print("Collected routed kernel resources for " + result["combination_id"])
 

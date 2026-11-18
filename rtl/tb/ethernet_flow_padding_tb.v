@@ -5,7 +5,7 @@
 `timescale 1ns/1ps
 `default_nettype none
 
-// Verifies that short single beat frames are padded to the configured length and nothing else changes.
+// Verifies that short single beat frames are padded to 60 bytes and nothing else changes.
 module ethernet_flow_padding_tb();
     localparam real CLK_PERIOD_NS = 3.333;
 
@@ -15,36 +15,31 @@ module ethernet_flow_padding_tb();
     reg [63:0] tkeep = 64'b0;
     reg tlast = 1'b0;
     reg tvalid = 1'b0;
-    wire [2:0] tready;
-    wire [511:0] out_tdata [0:2];
-    wire [63:0] out_tkeep [0:2];
-    wire [2:0] out_tlast;
-    wire [2:0] out_tvalid;
+    wire tready;
+    wire [511:0] out_tdata;
+    wire [63:0] out_tkeep;
+    wire out_tlast;
+    wire out_tvalid;
 
     reg [511:0] pattern;
     integer i;
 
     always #(CLK_PERIOD_NS / 2.0) clk = ~clk;
 
-    genvar mode;
-    generate
-        for (mode = 0; mode < 3; mode = mode + 1) begin : duts
-            ethernet_flow_padding #(.PADDING_MODE(mode)) dut (
-                .clk(clk),
-                .rst_n(rst_n),
-                .s_axis_tdata(tdata),
-                .s_axis_tkeep(tkeep),
-                .s_axis_tlast(tlast),
-                .s_axis_tvalid(tvalid),
-                .s_axis_tready(tready[mode]),
-                .m_axis_tdata(out_tdata[mode]),
-                .m_axis_tkeep(out_tkeep[mode]),
-                .m_axis_tlast(out_tlast[mode]),
-                .m_axis_tvalid(out_tvalid[mode]),
-                .m_axis_tready(1'b1)
-            );
-        end
-    endgenerate
+    ethernet_flow_padding dut (
+        .clk(clk),
+        .rst_n(rst_n),
+        .s_axis_tdata(tdata),
+        .s_axis_tkeep(tkeep),
+        .s_axis_tlast(tlast),
+        .s_axis_tvalid(tvalid),
+        .s_axis_tready(tready),
+        .m_axis_tdata(out_tdata),
+        .m_axis_tkeep(out_tkeep),
+        .m_axis_tlast(out_tlast),
+        .m_axis_tvalid(out_tvalid),
+        .m_axis_tready(1'b1)
+    );
 
     function [511:0] padded;
         input [511:0] data;
@@ -60,9 +55,7 @@ module ethernet_flow_padding_tb();
     task automatic beat;
         input [63:0] keep;
         input last;
-        input [63:0] expected_keep_0;
-        input [63:0] expected_keep_1;
-        input [63:0] expected_keep_2;
+        input [63:0] expected_keep;
         begin
             @(negedge clk);
             tdata = pattern;
@@ -70,14 +63,11 @@ module ethernet_flow_padding_tb();
             tlast = last;
             tvalid = 1'b1;
             #0.001;
-            if (tready !== 3'b111 || out_tvalid !== 3'b111 || out_tlast !== {3{last}})
+            if (tready !== 1'b1 || out_tvalid !== 1'b1 || out_tlast !== last)
                 $fatal(1, "handshake signals were not passed through");
-            if (out_tkeep[0] !== expected_keep_0 || out_tkeep[1] !== expected_keep_1 || out_tkeep[2] !== expected_keep_2)
-                $fatal(1, "keep mismatch for keep 0x%016h: %016h %016h %016h",
-                       keep, out_tkeep[0], out_tkeep[1], out_tkeep[2]);
-            if (out_tdata[0] !== (expected_keep_0 == keep ? pattern : padded(pattern, keep)) ||
-                out_tdata[1] !== (expected_keep_1 == keep ? pattern : padded(pattern, keep)) ||
-                out_tdata[2] !== (expected_keep_2 == keep ? pattern : padded(pattern, keep)))
+            if (out_tkeep !== expected_keep)
+                $fatal(1, "keep mismatch for keep 0x%016h: %016h", keep, out_tkeep);
+            if (out_tdata !== (expected_keep == keep ? pattern : padded(pattern, keep)))
                 $fatal(1, "data mismatch for keep 0x%016h", keep);
             @(posedge clk);
             #0.001;
@@ -94,17 +84,18 @@ module ethernet_flow_padding_tb();
         rst_n = 1'b1;
         @(posedge clk);
 
-        // A 20 byte frame is padded to 60 or 64 bytes.
-        beat(64'h00000000000fffff, 1'b1, 64'h00000000000fffff, 64'h0fffffffffffffff, 64'hffffffffffffffff);
+        // A 20 byte frame is padded to 60 bytes.
+        beat(64'h00000000000fffff, 1'b1, 64'h0fffffffffffffff);
+        // A 59 byte frame is padded to 60 bytes.
+        beat(64'h07ffffffffffffff, 1'b1, 64'h0fffffffffffffff);
         // A two beat frame keeps its short last beat.
-        beat(64'hffffffffffffffff, 1'b0, 64'hffffffffffffffff, 64'hffffffffffffffff, 64'hffffffffffffffff);
-        beat(64'h000000000000000f, 1'b1, 64'h000000000000000f, 64'h000000000000000f, 64'h000000000000000f);
-        // A 62 byte frame is long enough for 60 bytes and padded to 64.
-        beat(64'h3fffffffffffffff, 1'b1, 64'h3fffffffffffffff, 64'h3fffffffffffffff, 64'hffffffffffffffff);
-        // A 60 byte frame is padded only to 64.
-        beat(64'h0fffffffffffffff, 1'b1, 64'h0fffffffffffffff, 64'h0fffffffffffffff, 64'hffffffffffffffff);
+        beat(64'hffffffffffffffff, 1'b0, 64'hffffffffffffffff);
+        beat(64'h000000000000000f, 1'b1, 64'h000000000000000f);
+        // Frames of 60 and 62 bytes are unchanged.
+        beat(64'h0fffffffffffffff, 1'b1, 64'h0fffffffffffffff);
+        beat(64'h3fffffffffffffff, 1'b1, 64'h3fffffffffffffff);
         // A full beat is unchanged.
-        beat(64'hffffffffffffffff, 1'b1, 64'hffffffffffffffff, 64'hffffffffffffffff, 64'hffffffffffffffff);
+        beat(64'hffffffffffffffff, 1'b1, 64'hffffffffffffffff);
 
         $display("PASS: EthernetFlow padding of short frames");
         $finish;

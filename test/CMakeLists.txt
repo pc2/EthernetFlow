@@ -21,14 +21,10 @@ list(APPEND CMAKE_MODULE_PATH "${ETHERNET_FLOW_DIR}/cmake" "${CMAKE_CURRENT_SOUR
 find_package(EthernetFlow REQUIRED)
 include(FetchCxxopts)
 
-if(NOT DEFINED ETHERNET_FLOW_PADDING_MODE)
-    set(ETHERNET_FLOW_PADDING_MODE "library default")
-endif()
 message(STATUS "EthernetFlow test configuration:")
-message(STATUS "  BUILD_TARGET:               ${BUILD_TARGET}")
-message(STATUS "  FPGA_PLATFORM:              ${FPGA_PLATFORM}")
-message(STATUS "  ETHERNET_FLOW_DIR:          ${ETHERNET_FLOW_DIR}")
-message(STATUS "  ETHERNET_FLOW_PADDING_MODE: ${ETHERNET_FLOW_PADDING_MODE}")
+message(STATUS "  BUILD_TARGET:      ${BUILD_TARGET}")
+message(STATUS "  FPGA_PLATFORM:     ${FPGA_PLATFORM}")
+message(STATUS "  ETHERNET_FLOW_DIR: ${ETHERNET_FLOW_DIR}")
 
 find_package(MPI REQUIRED)
 
@@ -81,11 +77,13 @@ if(BUILD_TARGET STREQUAL "hw")
     ethernet_flow_build_hw()
     set(MAC_XO ${ETHERNET_FLOW_XOS_HW})
     set(MAC_KERNELS ethernet_flow_hw_kernels)
-    # The link configuration connects the kernels and the QSFP pins of both ports.
+    # The link configuration sets the implementation strategy and reports the submodules of the EthernetFlow cores after routing.
     set(LINK_CONFIG_FILE "${CMAKE_BINARY_DIR}/link.cfg")
+    set(LINK_HOOKS ${CMAKE_CURRENT_SOURCE_DIR}/tcl/report_utilization.tcl)
     file(WRITE ${LINK_CONFIG_FILE}
 "[vivado]
 prop=run.impl_1.strategy=Performance_NetDelay_low
+prop=run.impl_1.STEPS.ROUTE_DESIGN.TCL.POST=${LINK_HOOKS}
 ")
     set(LINK_OPTIONS --optimize 3 --config ${CMAKE_CURRENT_SOURCE_DIR}/cfg/ethernet_flow_test_hw.cfg --config ${LINK_CONFIG_FILE})
 elseif(BUILD_TARGET STREQUAL "hw_emu")
@@ -117,7 +115,7 @@ add_custom_command(
             ${LINK_OPTIONS}
             --output ${XCLBIN}
             ${MAC_XO} ${ETH_SEND_XO} ${ETH_RECV_XO}
-    DEPENDS ${MAC_XO} ${ETH_SEND_XO} ${ETH_RECV_XO}
+    DEPENDS ${MAC_XO} ${ETH_SEND_XO} ${ETH_RECV_XO} ${LINK_HOOKS}
             ${CMAKE_CURRENT_SOURCE_DIR}/cfg/ethernet_flow_test_${BUILD_TARGET}.cfg
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
     COMMENT "Linking ethernet_flow_test_${BUILD_TARGET}.xclbin"

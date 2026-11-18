@@ -71,7 +71,7 @@ endif()
 # Forward ETHERNET_FLOW_<VAR> into <VAR>=value on the Makefile invocation.
 set(_ETHERNET_FLOW_MAKE_ARGS BUILD_DIR=${ETHERNET_FLOW_BUILD_DIR})
 # The board file sets the part, the MAC sites, the transceivers and the clocks, so they are no application parameters.
-foreach(var BOARD PLATFORM PADDING_MODE FEC MAX_FRAME PAUSE_PRIORITY RX_FILTER RX_FILTER_GROUPS
+foreach(var BOARD PLATFORM FEC MAX_FRAME PAUSE_PRIORITY RX_FILTER RX_FILTER_GROUPS
             RX_FIFO_SIZE TX_FIFO_SIZE PAUSE_QUANTA PAUSE_REFRESH RX_FIFO_PROG_FULL RX_FIFO_PROG_EMPTY)
     if(DEFINED ETHERNET_FLOW_${var})
         list(APPEND _ETHERNET_FLOW_MAKE_ARGS "${var}=${ETHERNET_FLOW_${var}}")

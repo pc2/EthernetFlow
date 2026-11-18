@@ -90,15 +90,17 @@ void eth_recv(hls::stream<axis_word_t> &rx_axis, data_t *capture_mem, unsigned *
 #pragma HLS INTERFACE axis port = pair_ack
 #pragma HLS INTERFACE s_axilite port = return
 
-  const unsigned beats_per_frame = (packet_size + DATA_WIDTH_BYTES - 1) / DATA_WIDTH_BYTES;
-  const unsigned last_bytes = packet_size - (beats_per_frame - 1) * DATA_WIDTH_BYTES;
+  // A frame below 60 bytes arrives padded to 60 bytes.
+  const unsigned frame_bytes = packet_size < PADDED_FRAME_BYTES ? PADDED_FRAME_BYTES : packet_size;
+  const unsigned beats_per_frame = (frame_bytes + DATA_WIDTH_BYTES - 1) / DATA_WIDTH_BYTES;
+  const unsigned last_bytes = frame_bytes - (beats_per_frame - 1) * DATA_WIDTH_BYTES;
   const keep_t full_keep = ~keep_t(0);
   const keep_t last_keep = keep_for_bytes(last_bytes);
   const ap_uint<48> local_mac = mac_address(local_mac_hi, local_mac_lo);
   const ap_uint<48> group_mac = mac_address(group_mac_hi, group_mac_lo);
   const ap_uint<48> broadcast_mac = ~ap_uint<48>(0);
-  // The first beat carries the Ethernet and benchmark headers in front of the pattern.
-  const data_t first_beat_mask = ~byte_mask(keep_for_bytes(PAYLOAD_OFFSET));
+  // The first beat carries the Ethernet and benchmark headers in front of the pattern, the padding of a short frame is no pattern.
+  const data_t first_beat_mask = ~byte_mask(keep_for_bytes(PAYLOAD_OFFSET)) & byte_mask(keep_for_bytes(packet_size));
   const unsigned capture_limit = capture_beats < CAPTURE_BEATS ? capture_beats : CAPTURE_BEATS;
 
   Accounting acc;

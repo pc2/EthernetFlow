@@ -68,7 +68,7 @@ end
         @test result.links.test == ["incast", "incast"] && result.links.ranks == [3, 3]
         @test result.links.rx_remote_fault == [0, 1] && result.links.port == [0, 0]
         @test result.sources.kind == ["hw-run", "hw-run", "emu-run", "hw-build"]
-        @test result.sources.test == ["incast", "soak", "bidir", ""]
+        @test result.sources.test == ["incast", "soak", "bidir", "d"]
         @test result.sources.state == ["success", "unavailable", "success", "unavailable"]
         @test result.sources.results == [true, false, false, false]
         @test nrow(result.resources) == 0
@@ -144,26 +144,37 @@ end
     @test line_rate(1500) ≈ 98.425 atol=0.001
 end
 
-@testset "A hardware image becomes one resource row per compute unit and resource with the kernel region totals" begin
+@testset "A frame below 60 bytes carries the line rate of its padded length" begin
+    @test line_rate(32) == line_rate(60)
+    @test line_rate(61) > line_rate(60)
+end
+
+@testset "A hardware image becomes resource rows per compute unit with the kernel region totals and the core submodules" begin
     mktempdir() do directory
-        build = joinpath(directory, "hw-build", "padding-1")
+        build = joinpath(directory, "hw-build", "default")
         mkpath(build)
         units = [Dict("name" => name, "kernel" => kernel, "slr" => "SLR2",
                       "resources" => Dict("LUT" => lut, "REG" => 2 * lut, "BRAM" => 1.5, "DSP" => 0, "URAM" => 0))
                  for (name, kernel, lut) in [("ethernet_flow_0", "ethernet_flow_0", 100), ("ethernet_flow_1", "ethernet_flow_1", 300),
                                              ("eth_send_0", "eth_send", 50)]]
+        cell(path, depth, own, lut) = Dict("path" => path, "module" => "m", "depth" => depth, "own" => own,
+                                           "resources" => Dict("LUT" => lut, "REG" => 0, "BRAM" => 0, "DSP" => 0, "URAM" => 0))
+        units[1]["hierarchy"] = [cell("", 0, false, 100), cell("", 1, true, 10), cell("io", 1, false, 90),
+                                 cell("io", 2, true, 30), cell("io/rx_fifo", 2, false, 60)]
         write(joinpath(build, "kernel-resources.json"), JSON3.write(Dict("schema_version" => 1, "design_state" => "routed",
             "available" => Dict("LUT" => 1000, "REG" => 2000, "BRAM" => 10, "DSP" => 0, "URAM" => 960),
             "compute_units" => units)))
         snapshot = Dict("schema" => "hpc-ci/result-set", "results" => [
-            Dict("job_name" => "hw-build", "content_key" => "e", "matrix" => Dict("PADDING_MODE" => "1"),
-                 "local" => Dict("kind" => "success", "result_path" => "hw-build/padding-1"))])
+            Dict("job_name" => "hw-build", "content_key" => "e", "matrix" => Dict{String, Any}(),
+                 "local" => Dict("kind" => "success", "result_path" => "hw-build/default"))])
         path = joinpath(directory, "hpc-ci-results.json")
         write(path, JSON3.write(snapshot))
         result = load_results(path)
         @test nrow(result.resources) == 3 * length(RESOURCE_TYPES)
         @test sort(unique(result.resources.kernel)) == ["eth_send", "ethernet_flow"]
-        @test result.sources.test == ["PADDING_MODE=1"] && result.sources.results == [true]
+        @test result.sources.test == ["e"] && result.sources.results == [true]
+        @test result.submodules.submodule == ["all", "(own)", "io", "io/(own)", "io/rx_fifo"]
+        @test result.submodules.compute_unit == fill("ethernet_flow_0", 5) && result.submodules.LUT[end] == 60
         lut = resource_summary(result.resources)[1, :]
         @test lut.resource == "LUT" && lut.kernels == 450 && lut.ethernet_flow == 400
         @test lut.ethernet_flow_percent == 40.0

@@ -409,9 +409,7 @@ generate
     end
 endgenerate
 
-ethernet_flow_padding #(
-    .PADDING_MODE   (`ETHERNET_FLOW_PADDING_MODE)
-) ethernet_flow_padding_0 (
+ethernet_flow_padding ethernet_flow_padding_0 (
     .clk            (ap_clk),
     .rst_n          (ap_rst_n_core),
     .s_axis_tdata   (tx_axis_tdata),

@@ -10,7 +10,7 @@ g++ -std=c++17 -O1 -Wall -Wno-unused-label -I"$XILINX_HLS/include" -I"$CI_PROJEC
 make -C "$CI_PROJECT_DIR" ethernet_switch BUILD_DIR="$PWD/ethernet-flow" 2>&1 | tee switch.log
 ./ethernet-flow/ethernet_switch --help > /dev/null
 g++ -std=c++17 -fsyntax-only -Wall -Wno-unused-label -Wno-unknown-pragmas -I"$XILINX_HLS/include" \
-  -I"$CI_PROJECT_DIR/include" -DPADDING_MODE=1 "$CI_PROJECT_DIR/hls/ethernet_flow_sw_emu.cpp" 2>&1 | tee sw-emu-kernel.log
+  -I"$CI_PROJECT_DIR/include" "$CI_PROJECT_DIR/hls/ethernet_flow_sw_emu.cpp" 2>&1 | tee sw-emu-kernel.log
 # The dry runs check the library Makefile and its Make fragment without Vivado.
 # Make runs recursive make lines even in a dry run, MAKE=true keeps the fragment from entering the library.
 make -C "$CI_PROJECT_DIR" -n ethernet_hw ethernet_hw_emu ethernet_sw_emu BUILD_DIR="$PWD/ethernet-flow" 2>&1 | tee library.log

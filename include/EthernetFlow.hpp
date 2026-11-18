@@ -243,7 +243,6 @@ inline constexpr int PAUSE_GLOBAL = -1;
 inline constexpr uint32_t PAUSE_CLASS_PFC = 0x8;
 
 // Masks of the configuration bits.
-inline constexpr uint32_t PADDING_MODE        = 0x00000003;
 inline constexpr uint32_t RX_FIFO_DEPTH_LOG2  = 0x0000007c;
 inline constexpr uint32_t TX_FIFO_DEPTH_LOG2  = 0x00000f80;
 inline constexpr uint32_t HW_EMU              = 0x00001000;
@@ -333,7 +332,6 @@ struct MacInfo {
 
 // The build parameters of the kernel and the reset defaults of its settings.
 struct BuildConfiguration {
-    uint32_t padding_mode = 0;
     uint32_t rx_fifo_depth = 0;
     uint32_t tx_fifo_depth = 0;
     uint32_t rx_fifo_pause_threshold = 0;
@@ -345,8 +343,7 @@ struct BuildConfiguration {
 
     BuildConfiguration() = default;
     BuildConfiguration(uint32_t configuration, uint32_t thresholds)
-        : padding_mode(configuration & PADDING_MODE),
-          rx_fifo_depth(depth((configuration & RX_FIFO_DEPTH_LOG2) >> 2)),
+        : rx_fifo_depth(depth((configuration & RX_FIFO_DEPTH_LOG2) >> 2)),
           tx_fifo_depth(depth((configuration & TX_FIFO_DEPTH_LOG2) >> 7)),
           rx_fifo_pause_threshold(thresholds >> 16), rx_fifo_release_threshold(thresholds & 0xffff),
           filter_groups((configuration & FILTER_GROUPS) >> FILTER_GROUPS_SHIFT),
@@ -1232,7 +1229,7 @@ public:
     {
         out << "EthernetFlow port " << port_ << ", " << mac_.name() << " at " << mac_.line_rate_gbps << " Gbit/s, "
             << 8 * mac_.stream_bytes << " bit streams" << (build_.hw_emu ? ", hardware emulation" : "") << std::endl;
-        out << "padding mode " << build_.padding_mode << ", RX FIFO " << build_.rx_fifo_depth << " beats with pause at "
+        out << "RX FIFO " << build_.rx_fifo_depth << " beats with pause at "
             << build_.rx_fifo_pause_threshold << " and release at " << build_.rx_fifo_release_threshold << ", TX FIFO "
             << build_.tx_fifo_depth << " beats, " << build_.filter_groups << " filter groups" << std::endl;
         out << "defaults: FEC " << fec_name(build_.fec_default) << ", pause " << pause_name(build_.pause_priority_default) << std::endl;
