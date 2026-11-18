@@ -1,0 +1,68 @@
+# Flow control
+
+The flow control cases let the receivers fall behind the senders, so a sender only stays lossless while pause frames hold it.
+
+| Test | Path | Receiver | Flow control | Expected |
+| ----- | ----- | ---- | --- | --------- |
+| `loop_pause` | Transceiver loopback | Slow | Global pause | Lossless, every port pauses its own sender. |
+| `loop_pfc` | Transceiver loopback | Slow | Priority 3 | Lossless, every port pauses its own sender. |
+| `loop_nopause` | Transceiver loopback | Slow | Off | Frames lost in the RX FIFO. |
+| `pause` | Point to point link | Slow | Global pause | Lossless, the receiver pauses the sender. |
+| `pfc` | Point to point link | Slow | Priority 3 | Lossless, the receiver pauses the sender. |
+| `nopause` | Point to point link | Slow | Off | Frames lost in the RX FIFO. |
+| `pfc_switch` | Switch | Slow | Priority 3 | Lossless, the receiver pauses the switch and the switch pauses the sender. |
+| `pfc_incast` | Switch, two senders into one port | Full speed | Priority 3 | Lossless, the switch pauses both senders. |
+| `late_receiver` | Switch | Starts two seconds late | Priority 3 | Lossless, the switch holds the sender until the receiver reads. |
+| `loop_late_receiver` | Transceiver loopback | Starts two seconds late | Priority 3 | Lossless, every port holds its own sender. |
+
+A slow receiver reads one beat in four cycles, which keeps it well below the line rate.
+A late receiver starts two seconds after its sender, so the RX FIFO and the switch fill up before it reads.
+The cases without flow control show that the others congest the path.
+The point to point cases need the optical switch, the current matrix leaves them out.
+The first table shows how the pause held the senders, the second what arrived.
+The host throughput of a late receiver includes its delay, the device throughput only counts the time the receiver read.
+
+```{julia}
+#| output: false
+include("results.jl")
+include("plots.jl")
+result = load_results(ENV["ETHERNET_FLOW_RESULTS_FILE"])
+summary = case_summary(result.results)
+flow = nrow(summary) == 0 ? summary : summary[in.(summary.label, Ref(FLOW_TESTS)), :]
+if nrow(flow) > 0
+    test_order = Dict(test => index for (index, test) in enumerate(FLOW_TESTS))
+    flow = flow[sortperm(collect(zip([test_order[test] for test in flow.label], flow.ranks, flow.size))), :]
+end
+```
+
+```{julia}
+if nrow(flow) == 0
+    println("No flow control case was collected.")
+else
+    println("$(nrow(flow)) cases, $(count(.!flow.ok)) failed.")
+end
+```
+
+```{julia}
+#| fig-alt: "Longest share of its active time a sender was paused per flow control test with pause and frame size."
+if nrow(flow) > 0
+    plot_paused_share(flow)
+end
+```
+
+```{julia}
+if nrow(flow) > 0
+    table(select(flow, :label, :ranks, :size, :pause_mode => :pause, :rx_interval, :pause_sent, :pause_received,
+                 :pause_requests, :inflight_kb => ByRow(round1) => :inflight_kb,
+                 :paused_s => ByRow(round3) => :paused_s, :paused_percent => ByRow(round1) => :paused_percent,
+                 :stall_percent => ByRow(round1) => :stall_percent), "Pause")
+end
+```
+
+```{julia}
+if nrow(flow) > 0
+    table(select(flow, :label, :ranks, :size, :expected, :received, :not_received, :dropped, :marked, :errors,
+                 :bad_beats, :device_gbps_min => ByRow(round3) => :device_gbps,
+                 :host_gbps_min => ByRow(round3) => :host_gbps, :ok), "Delivery")
+end
+```

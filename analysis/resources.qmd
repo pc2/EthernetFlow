@@ -1,0 +1,47 @@
+# Resources
+
+Every hardware image records the routed utilization of its compute units, the eval job reads it from the system metadata of the xclbin.
+`ethernet_flow_0` and `ethernet_flow_1` are the EthernetFlow cores of both QSFP ports, `eth_send` and `eth_recv` are the test kernels.
+The shares relate the use to the resources the shell leaves to the kernels.
+The CMAC and the transceivers are hard blocks, only the logic around them counts.
+
+```{julia}
+#| output: false
+include("results.jl")
+include("plots.jl")
+result = load_results(ENV["ETHERNET_FLOW_RESULTS_FILE"])
+resources = result.resources
+```
+
+```{julia}
+nrow(resources) == 0 && println("No resource usage was collected.")
+```
+
+```{julia}
+#| fig-alt: "Use of one compute unit of every kernel per resource as share of the kernel region."
+if nrow(resources) > 0
+    for image in groupby(resources, :image, sort=true)
+        display(plot_resources(image, title=first(image.image)))
+    end
+end
+```
+
+```{julia}
+if nrow(resources) > 0
+    units = unstack(resources, [:image, :compute_unit, :kernel, :slr], :resource, :used)
+    for resource in RESOURCE_TYPES
+        units[!, resource] = count_value.(units[!, resource])
+    end
+    table(select(units, :image, :compute_unit, :slr, RESOURCE_TYPES...), "Compute units")
+end
+```
+
+```{julia}
+if nrow(resources) > 0
+    table(select(resource_summary(resources), :image, :resource, :available => ByRow(count_value) => :available,
+                 :kernels => ByRow(count_value) => :all_kernels,
+                 :kernels_percent => ByRow(round2) => :all_kernels_percent,
+                 :ethernet_flow => ByRow(count_value) => :ethernet_flow_cores,
+                 :ethernet_flow_percent => ByRow(round2) => :ethernet_flow_cores_percent), "Kernel region")
+end
+```

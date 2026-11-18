@@ -1,8 +1,13 @@
 # Latency
 
 The latency cases send one frame at a time and wait for the acknowledgement of the receive kernel before the next frame.
+
+| Test | Path of a frame |
+| ---- | ------------------ |
+| `latency` | From one port of a card through its cable, the switch and the other cable to the other port of the same card. |
+| `loop_latency` | Back into the same port inside its transceiver. |
+
 The sender counts kernel cycles from the first beat of a frame to its acknowledgement, which covers the serialization of the frame, both MACs, the transceivers, the cables, the switch and the on chip stream back to the sender.
-Through the switch a frame goes from one port of a card to the other port of the same card, the loopback case returns every frame inside the transceiver of its own port.
 The difference of both cases is the path through the cables and the switch.
 Every port of every card measures at the same time, the mean weights the ports by their frames, minimum and maximum are the extremes of all frames.
 
@@ -34,7 +39,7 @@ if nrow(latency) > 0
     loopback = Dict(row.size => row.mean_us for row in eachrow(rows) if row.label == "loop_latency")
     rows.switch_us = [row.label == "latency" && haskey(loopback, row.size) ? round(row.mean_us - loopback[row.size], digits=3) : NaN
                       for row in eachrow(rows)]
-    table(rows)
+    table(rows, "Latency per frame size")
 end
 ```
 

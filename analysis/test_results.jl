@@ -66,11 +66,12 @@ end
         @test result.results.job_url == fill("job-a", 3)
         @test nrow(result.links) == 2
         @test result.links.test == ["incast", "incast"] && result.links.ranks == [3, 3]
-        @test result.links.rx_remote_fault == [0, 1]
-        @test result.sources.kind == ["hw-run", "hw-run", "emu-run"]
-        @test result.sources.test == ["incast", "soak", "bidir"]
-        @test result.sources.state == ["success", "unavailable", "success"]
-        @test result.sources.results == [true, false, false]
+        @test result.links.rx_remote_fault == [0, 1] && result.links.port == [0, 0]
+        @test result.sources.kind == ["hw-run", "hw-run", "emu-run", "hw-build"]
+        @test result.sources.test == ["incast", "soak", "bidir", ""]
+        @test result.sources.state == ["success", "unavailable", "success", "unavailable"]
+        @test result.sources.results == [true, false, false, false]
+        @test nrow(result.resources) == 0
     end
 end
 
@@ -112,7 +113,7 @@ end
         row = summary[1, :]
         @test row.senders == 2 && row.receivers == 1
         @test row.expected == 2000 && row.received == 1500 && row.lost == 500 && row.not_received == 500
-        @test row.stale == 21 && row.errors == 0 && row.foreign == 0
+        @test row.stale == 21 && row.errors == 0 && row.bad_beats == 0 && row.marked == 0 && row.foreign == 0
         @test row.device_gbps_min == 98.4 && row.device_gbps_total == 98.4 && row.stall_percent == 50.0
         @test row.strict && row.ok
         @test lost_percent(summary) == [25.0]
@@ -120,10 +121,54 @@ end
     end
 end
 
+@testset "The case summary splits the pause frames by direction and keeps the longest sender pause and paused share" begin
+    mktempdir() do directory
+        results = load_results(write_collection(directory)).results
+        results.pause = fill(3, 3)
+        results.clock_hz .= 300_000_000
+        results.send_active_cycles = [0, 300_000_000, 125_000_000]
+        results.cmac_tx_paused_cycles = [0, CMAC_CLOCK_HZ ÷ 2, CMAC_CLOCK_HZ ÷ 4]
+        results.cmac_tx_user_pause = [5, 0, 0]
+        results.cmac_rx_user_pause = [0, 4, 3]
+        row = case_summary(results)[1, :]
+        @test row.pause_mode == "priority 3"
+        @test row.pause_sent == 5 && row.pause_received == 7
+        @test row.paused_s ≈ 0.5 atol=1e-6
+        @test row.paused_percent ≈ 60.0 atol=1e-3
+    end
+end
+
 @testset "A lossless case reports no absorbed bytes and an empty table summarizes to nothing" begin
     @test isnan(absorbed_bytes(DataFrame(senders=[2], packets=[10], iterations=[1], size=[64], not_received=[0]))[1])
     @test nrow(case_summary(DataFrame())) == 0
     @test line_rate(1500) ≈ 98.425 atol=0.001
+end
+
+@testset "A hardware image becomes one resource row per compute unit and resource with the kernel region totals" begin
+    mktempdir() do directory
+        build = joinpath(directory, "hw-build", "padding-1")
+        mkpath(build)
+        units = [Dict("name" => name, "kernel" => kernel, "slr" => "SLR2",
+                      "resources" => Dict("LUT" => lut, "REG" => 2 * lut, "BRAM" => 1.5, "DSP" => 0, "URAM" => 0))
+                 for (name, kernel, lut) in [("ethernet_flow_0", "ethernet_flow_0", 100), ("ethernet_flow_1", "ethernet_flow_1", 300),
+                                             ("eth_send_0", "eth_send", 50)]]
+        write(joinpath(build, "kernel-resources.json"), JSON3.write(Dict("schema_version" => 1, "design_state" => "routed",
+            "available" => Dict("LUT" => 1000, "REG" => 2000, "BRAM" => 10, "DSP" => 0, "URAM" => 960),
+            "compute_units" => units)))
+        snapshot = Dict("schema" => "hpc-ci/result-set", "results" => [
+            Dict("job_name" => "hw-build", "content_key" => "e", "matrix" => Dict("PADDING_MODE" => "1"),
+                 "local" => Dict("kind" => "success", "result_path" => "hw-build/padding-1"))])
+        path = joinpath(directory, "hpc-ci-results.json")
+        write(path, JSON3.write(snapshot))
+        result = load_results(path)
+        @test nrow(result.resources) == 3 * length(RESOURCE_TYPES)
+        @test sort(unique(result.resources.kernel)) == ["eth_send", "ethernet_flow"]
+        @test result.sources.test == ["PADDING_MODE=1"] && result.sources.results == [true]
+        lut = resource_summary(result.resources)[1, :]
+        @test lut.resource == "LUT" && lut.kernels == 450 && lut.ethernet_flow == 400
+        @test lut.ethernet_flow_percent == 40.0
+        @test isnan(resource_summary(result.resources)[end, :].kernels_percent)
+    end
 end
 
 @testset "A result path outside the collection is rejected" begin

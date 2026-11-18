@@ -1,6 +1,12 @@
 # Traffic patterns
 
-Unicast sends rank zero to rank one, bidir lets every rank send to its neighbour around the switch, multicast sends rank zero to the group address of all others.
+| Test | Senders | Receivers | Pass condition |
+| ---- | --------- | ------- | --------- |
+| `unicast` | Rank zero sends to rank one. | Rank one. | Every frame arrives once, in order and intact. |
+| `bidir` | Every rank sends to its neighbour around the switch. | Every rank. | The same on every port. |
+| `multicast` | Rank zero sends to the group address. | Every other rank. | Every receiver gets every frame. |
+| `groups` | Rank zero sends to a group that only some ranks join. | The members of the group. | The members get every frame, the other ranks get none. |
+
 These cases run strict, so a frame lost, reordered, corrupted or received out of its case fails the rank.
 Foreign frames are frames for another address that the switch flooded to a port, stale frames arrived after the previous kernel exited and were drained before the case.
 
@@ -10,7 +16,7 @@ include("results.jl")
 include("plots.jl")
 result = load_results(ENV["ETHERNET_FLOW_RESULTS_FILE"])
 summary = case_summary(result.results)
-patterns = nrow(summary) == 0 ? summary : summary[in.(summary.label, Ref(["unicast", "bidir", "multicast"])), :]
+patterns = nrow(summary) == 0 ? summary : summary[in.(summary.label, Ref(["unicast", "bidir", "multicast", "groups"])), :]
 ```
 
 ```{julia}
@@ -23,7 +29,7 @@ end
 ```
 
 ```{julia}
-#| fig-alt: "Lowest receiver throughput of unicast, bidir and multicast per rank count."
+#| fig-alt: "Lowest receiver throughput of unicast, bidir, multicast and groups per rank count."
 if nrow(patterns) > 0
     plot_pattern_throughput(patterns)
 end
@@ -32,9 +38,9 @@ end
 ```{julia}
 if nrow(patterns) > 0
     table(sort(select(patterns, :label, :ranks, :size, :packets, :iterations, :expected, :received,
-                      :not_received, :reordered, :errors, :foreign, :stale, :pause, :bad_fcs,
-                      :device_gbps_min => ByRow(round3) => :device_gbps_min,
+                      :not_received, :reordered, :errors, :bad_beats, :foreign, :stale, :pause_sent,
+                      :pause_received, :bad_fcs, :device_gbps_min => ByRow(round3) => :device_gbps_min,
                       :device_gbps_max => ByRow(round3) => :device_gbps_max,
-                      :stall_percent => ByRow(round1) => :stall_percent, :ok), [:label, :ranks, :size]))
+                      :stall_percent => ByRow(round1) => :stall_percent, :ok), [:label, :ranks, :size]), "Cases")
 end
 ```

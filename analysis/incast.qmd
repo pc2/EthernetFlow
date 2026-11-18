@@ -1,9 +1,13 @@
 # Incast and burst depth
 
-Incast lets every other rank burst at line rate into rank zero, so the receiving switch port is offered more than it can forward.
-The switch absorbs the excess in its buffers until they fill, the absorbed column estimates that buffer from the frames of a case that never arrived as the offered excess minus the missing bytes.
-The depth case sends bursts of growing length from one rank to another and shows the burst that first loses frames.
-Pause frames count the flow control the switch sent to the FPGAs.
+| Test | Traffic | Shows |
+| ---- | ----------- | ----------- |
+| `incast` | Every other rank bursts at line rate into rank zero. | Whether the switch pauses the senders or drops and how much it buffers. |
+| `depth` | Rank zero sends bursts of one to a million frames to rank one. | The burst that first loses frames. |
+
+The receiving switch port of incast is offered more than it can forward.
+With flow control the switch pauses the senders instead of dropping, `pause_received` counts the pause frames the senders got from the switch.
+Without it the switch absorbs the excess in its buffers until they fill, the absorbed column estimates that buffer from the frames of a case that never arrived as the offered excess minus the missing bytes.
 
 ```{julia}
 #| output: false
@@ -31,11 +35,11 @@ end
 ```{julia}
 if nrow(incast) > 0
     ordered = sort(incast, [:ranks, :size])
-    rows = select(ordered, :ranks, :size, :packets, :expected, :received, :not_received, :pause,
-                  :device_gbps_min => ByRow(round3) => :device_gbps)
+    rows = select(ordered, :ranks, :size, :packets, :expected, :received, :not_received, :pause_sent, :pause_received,
+                  :paused_percent => ByRow(round1) => :paused_percent, :device_gbps_min => ByRow(round3) => :device_gbps)
     rows.not_received_percent = round1.(lost_percent(ordered))
     rows.absorbed_mb = round1.(absorbed_bytes(ordered) ./ 1e6)
-    table(rows)
+    table(rows, "Incast")
 end
 ```
 
@@ -55,9 +59,9 @@ end
 ```{julia}
 if nrow(depth) > 0
     ordered = sort(depth, [:size, :packets])
-    rows = select(ordered, :ranks, :size, :packets, :iterations, :expected, :received, :not_received, :pause,
-                  :device_gbps_min => ByRow(round3) => :device_gbps)
+    rows = select(ordered, :ranks, :size, :packets, :iterations, :expected, :received, :not_received, :pause_sent,
+                  :pause_received, :device_gbps_min => ByRow(round3) => :device_gbps)
     rows.not_received_percent = round1.(lost_percent(ordered))
-    table(rows)
+    table(rows, "Burst depth")
 end
 ```

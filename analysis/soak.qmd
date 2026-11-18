@@ -1,6 +1,10 @@
 # Soak
 
-The soak case keeps two ranks sending to each other for minutes and shows whether the path stays lossless under sustained load.
+| Test | Traffic | Expected |
+| ---- | -------------- | -------- |
+| `soak` | Every port sends a thousand bursts of a million frames of 1500 bytes to the same port of its neighbour. | No frame lost or damaged at the line rate. |
+
+The soak runs for minutes and shows whether the path stays lossless under sustained load.
 
 ```{julia}
 #| output: false
@@ -20,10 +24,11 @@ end
 
 ```{julia}
 if nrow(soak) > 0
-    table(sort(select(soak, :ranks, :rank, :role, :size, :packets, :iterations, :expected_frames, :recv_frames,
+    table(sort(select(soak, :ranks, :rank, :port, :role, :size, :packets, :iterations, :expected_frames, :recv_frames,
                       :lost, :reordered, :header_errors, :payload_errors, :length_errors, :foreign_frames,
                       :stale_frames, :cmac_rx_bad_fcs, :cmac_rx_pause, :cmac_tx_pause, :cmac_rx_user_pause, :cmac_tx_user_pause,
                       :host_elapsed_s => ByRow(round1) => :elapsed_s,
-                      :device_gbps => ByRow(round3) => :device_gbps, :ok), [:ranks, :rank]))
+                      :device_gbps => ByRow(round3) => :device_gbps,
+                      :host_gbps => ByRow(round3) => :host_gbps, :ok), [:ranks, :rank, :port]), "Ports")
 end
 ```

@@ -21,6 +21,12 @@ export JULIA_NUM_THREADS=2
 export JULIA_NUM_PRECOMPILE_TASKS=2
 export QUARTO_JULIA_PROJECT="$PWD/analysis"
 export ETHERNET_FLOW_RESULTS_FILE="${ETHERNET_FLOW_RESULTS_FILE:-${HPC_CI_RESULTS_FILE:-$PWD/collected/hpc-ci-results.json}}"
+# The uv cache keeps the report parser and its Python between pipelines.
+export UV_CACHE_DIR="${ETHERNET_FLOW_UV_CACHE:-$HPC_CI_STORAGE_DIR/$HPC_CI_PACKAGE_NAME/$HPC_CI_PACKAGE_VERSION/uv-cache}"
+export UV_PYTHON_INSTALL_DIR="$UV_CACHE_DIR/python"
+
+# Every collected hardware image gets the routed utilization of its compute units, XRT stays out of the Julia environment.
+(ml fpga xilinx/xrt/2.16 && python3 ci/collect-resources.py "$ETHERNET_FLOW_RESULTS_FILE")
 
 julia --startup-file=no --project=analysis -e 'using Pkg; Pkg.instantiate()'
 julia --startup-file=no --project=analysis analysis/test_results.jl

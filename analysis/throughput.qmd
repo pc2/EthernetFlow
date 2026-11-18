@@ -1,10 +1,16 @@
 # Throughput comparison
 
 Every traffic pattern runs on both ports of all three cards at the same time, so each port carries its own copy of the pattern.
-Unicast sends rank zero to rank one, bidir lets every rank send to its neighbour, incast sends two ranks into rank zero and multicast sends rank zero to the group of the two others.
+
+| Test | Senders | Receivers | Expected throughput |
+| ---- | --------- | --------- | ----------- |
+| `unicast` | Rank zero sends to rank one. | Rank one. | The line rate of the frame size. |
+| `bidir` | Every rank sends to its neighbour. | Every rank. | The line rate on every port. |
+| `incast` | Both other ranks send to rank zero. | Rank zero, which is offered twice the line rate. | The line rate, the switch pauses the senders. |
+| `multicast` | Rank zero sends to the group address. | Both other ranks. | About half the line rate, the group frames of both ports reach every port. |
+
 The first plot compares the slowest receiving port of every pattern with the line rate of the frame size, the second adds up all receiving ports of the node.
-Incast offers twice the line rate to the receiving port, so its senders are paused and the receiver stays at the line rate.
-Multicast frames of both ports reach every port of the VLAN, so each receiving port carries two group streams and runs at about half the line rate.
+Both use the device throughput between the first and the last beat at the receiver, the host column of the table also counts the kernel start.
 
 ```{julia}
 #| output: false
@@ -36,11 +42,12 @@ end
 ```{julia}
 if nrow(patterns) > 0
     rows = sort(select(patterns, :label, :ranks, :size, :packets, :iterations, :receivers, :expected, :received,
-                       :not_received, :pause,
+                       :not_received, :pause_sent, :pause_received,
                        :device_gbps_min => ByRow(round3) => :slowest_port_gbps,
                        :device_gbps_max => ByRow(round3) => :fastest_port_gbps,
-                       :device_gbps_total => ByRow(round3) => :all_ports_gbps, :ok), [:label, :size])
+                       :device_gbps_total => ByRow(round3) => :all_ports_gbps,
+                       :host_gbps_min => ByRow(round3) => :slowest_port_host_gbps, :ok), [:label, :size])
     rows.line_rate = round3.(line_rate.(rows.size))
-    table(rows)
+    table(rows, "Cases")
 end
 ```

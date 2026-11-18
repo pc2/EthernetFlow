@@ -29,3 +29,4 @@ for script in "$CI_PROJECT_DIR"/ci/*.sh "$CI_PROJECT_DIR"/tools/topomux "$CI_PRO
   bash -n "$script"
 done
 python3 "$CI_PROJECT_DIR/ci/check_matrix.py" "$CI_PROJECT_DIR/ci/matrix" 2>&1 | tee matrix.log
+python3 "$CI_PROJECT_DIR/ci/test_collect_resources.py" 2>&1 | tee resources.log

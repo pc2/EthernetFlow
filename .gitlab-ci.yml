@@ -128,8 +128,8 @@ include:
   - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/collect@main
     inputs:
       base_job_name: ".ethernet-flow-results"
-      index_glob: "hw-run-index.json emu-run-index.json"
-      mode: "extracts"
+      index_glob: "hw-build-index.json hw-run-index.json emu-run-index.json"
+      mode: "both"
       staging_dir: "collected"
       include_failed: true
 
@@ -213,6 +213,7 @@ eval:
   stage: eval
   tags: [$PC2_LOCAL_RUNNER_TAG]
   dependencies:
+    - hw-build-precheck
     - emu-run-precheck
     - hw-run-precheck
   timeout: 2h
@@ -224,6 +225,8 @@ eval:
     paths:
       - public
       - collected/**/*
+    exclude:
+      - collected/**/*.xclbin
     when: on_success
     expire_in: 1 month
 

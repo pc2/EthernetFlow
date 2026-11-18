@@ -2,7 +2,7 @@
 
 A ready to link 100G Ethernet kernel for Xilinx Alveo cards with flow control, a receive address filter, monitoring and full software and hardware emulation.
 It works as a library in any Vitis project through Make or CMake and is validated by the layer 2 microbenchmarks in [`test/`](./test).
-The [CI evaluation](analysis/) renders the frame loss, throughput, latency and link state of every validation run into a book.
+The [CI evaluation](analysis/) renders the frame loss, throughput, latency, flow control, link state and resource usage of every validation run into a book.
 
 Tested on the Alveo U280 with XRT 2.16.
 
@@ -352,13 +352,14 @@ One CMAC IP and one kernel are built per QSFP port, because the MAC site and the
 | `run_hw_emu_tb` | hw_emu kernel top through the pipe stub in loopback, with aborted and cut frames |
 
 **CI** uses the PC2 `hpc-ci-component`, every step is content addressed and a cached result skips its Slurm job.
-- `check:host` builds the validation host, runs the kernel C simulation and the testbenches, compiles the switch and the sw_emu kernel and validates the scripts and matrices.
+- `check:host` builds the validation host, runs the kernel C simulation and the testbenches, compiles the switch and the sw_emu kernel and validates the scripts, matrices and the resource collector.
 - `emu-build` and `emu-run` build and run the emulation images, `hw-build` synthesizes the validation image and `hw-run` runs the hardware matrix.
 - Cases with `FIXED_LINKS=1` run on the node in `PC2_FIXED_LINKS_NODES` inside the reservation `PC2_FIXED_LINKS_RESERVATION`, one at a time.
 - `eval` renders the evaluation book into `public`, which `pages` publishes.
 - `SKIP_HW=true` or `[skip hw]` skips the hardware stages, `SKIP_HW_RUN=true` or `[skip hw-run]` skips only the runs and the evaluation.
 
 **Evaluation** renders the collected results with Quarto and Julia.
-- The chapters in `analysis/*.qmd` load the CSV extracts through `analysis/results.jl` and plot them through `analysis/plots.jl`.
-- They cover link state, throughput of the traffic patterns, latency of single frames, frame sizes, traffic patterns per rank count, incast with burst depth and the soak.
-- `ci/render-analysis.sh` runs `analysis/test_results.jl` and renders the book, `ETHERNET_FLOW_RESULTS_FILE` selects a collected `hpc-ci-results.json` and `ETHERNET_FLOW_JULIA_DEPOT` the Julia depot.
+- The chapters in `analysis/*.qmd` load the collected results through `analysis/results.jl` and plot them through `analysis/plots.jl`.
+- They cover link state, throughput of the traffic patterns, latency of single frames, frame sizes with short frames after gaps, traffic patterns per rank count, incast with burst depth, flow control, the soak and the resources of the compute units.
+- `ci/collect-resources.py` reads the routed utilization of every compute unit from the system metadata of each collected xclbin with `xclbinutil` and `parse-vitis-report` into `kernel-resources.json`.
+- `ci/render-analysis.sh` collects the resources, runs `analysis/test_results.jl` and renders the book, `ETHERNET_FLOW_RESULTS_FILE` selects a collected `hpc-ci-results.json`, `ETHERNET_FLOW_JULIA_DEPOT` the Julia depot and `ETHERNET_FLOW_UV_CACHE` the uv cache of the report parser.

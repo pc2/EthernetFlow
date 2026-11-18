@@ -15,15 +15,28 @@ const LINK_COLUMNS = [
     :rank, :rs_fec, :rx_status, :rx_aligned, :rx_misaligned, :rx_aligned_err, :rx_hi_ber,
     :rx_remote_fault, :rx_local_fault, :rx_got_signal_os, :tx_local_fault,
 ]
-# Results before the latency mode lack these columns, the loader fills them.
-const LATENCY_COLUMNS = [:latency_min_ns, :latency_mean_ns, :latency_max_ns]
+# Older result CSVs lack these columns, the loader fills them with these values.
+const OPTIONAL_COLUMNS = [
+    :stale_frames => 0, :port => 0, :acks => 0, :ack_timeout => 0,
+    :latency_min_ns => NaN, :latency_mean_ns => NaN, :latency_max_ns => NaN,
+    :clock_hz => NaN, :pause => "", :rx_interval => 1, :recv_marked => 0, :cmac_tx_oversize => 0,
+    :cmac_rx_dropped => 0, :cmac_tx_paused_cycles => 0, :cmac_pause_requests => 0, :cmac_pause_inflight_max => 0,
+]
 # One case is one burst configuration of one test.
 const CASE = [:label, :ranks, :size, :packets, :iterations]
 # The tests that time single acknowledged frames, through the switch and through the transceiver loopback.
 const LATENCY_TESTS = ["latency", "loop_latency"]
+# The flow control tests in the order of their chapter, slow or late receivers with and without pause.
+const FLOW_TESTS = ["loop_pause", "loop_pfc", "loop_nopause", "pause", "pfc", "nopause", "pfc_switch", "pfc_incast",
+                    "late_receiver", "loop_late_receiver"]
 # Preamble, start of frame, frame check sequence and the inter frame gap.
 const WIRE_OVERHEAD_BYTES = 24
 const FCS_BYTES = 4
+# The pause logic counts paused cycles on the transmit clock of the 100G CMAC.
+const CMAC_CLOCK_HZ = 322_265_625
+# The in flight counter counts beats of the 512 bit receive stream.
+const STREAM_BYTES = 64
+const RESOURCE_TYPES = ["LUT", "REG", "BRAM", "URAM", "DSP"]
 
 read_json(path) = JSON3.read(read(path, String), Dict{String, Any})
 
@@ -32,6 +45,12 @@ line_rate(size) = 100 * size / (size + WIRE_OVERHEAD_BYTES)
 
 receiver(role) = role in ("recv", "both")
 sender(role) = role in ("send", "both")
+
+# The pause setting of a rank is off, global or the priority of priority flow control.
+function pause_name(value)
+    text = string(value)
+    text in ("", "off", "global") ? text : "priority $text"
+end
 
 # A result directory must stay inside the collection.
 function result_directory(root, result)
@@ -68,13 +87,8 @@ function case_rows(path, matrix, url, key)
     nrow(data) > 0 || error("Empty result CSV $path.")
     absent = setdiff(RESULT_COLUMNS, propertynames(data))
     isempty(absent) || error("Result CSV $path lacks $(join(absent, ", ")).")
-    hasproperty(data, :stale_frames) || (data.stale_frames = zeros(Int, nrow(data)))
-    hasproperty(data, :port) || (data.port = zeros(Int, nrow(data)))
-    for column in (:acks, :ack_timeout)
-        hasproperty(data, column) || (data[!, column] = zeros(Int, nrow(data)))
-    end
-    for column in LATENCY_COLUMNS
-        hasproperty(data, column) || (data[!, column] = fill(NaN, nrow(data)))
+    for (column, value) in OPTIONAL_COLUMNS
+        hasproperty(data, column) || (data[!, column] = fill(value, nrow(data)))
     end
     data.strict .= matrix_value(matrix, "STRICT", "0") == "1"
     data.job_url .= url
@@ -86,6 +100,7 @@ function link_rows(path, matrix, url, key)
     data = CSV.read(path, DataFrame)
     absent = setdiff(LINK_COLUMNS, propertynames(data))
     isempty(absent) || error("Link CSV $path lacks $(join(absent, ", ")).")
+    hasproperty(data, :port) || (data.port = zeros(Int, nrow(data)))
     data.test .= matrix_value(matrix, "TEST")
     data.ranks .= parse(Int, matrix_value(matrix, "RUN_RANKS", "0"))
     data.job_url .= url
@@ -93,21 +108,48 @@ function link_rows(path, matrix, url, key)
     data
 end
 
-# Hardware results become rank rows and link rows, every indexed result becomes a source row.
+matrix_text(matrix) = join(["$key=$(matrix_value(matrix, key))" for key in sort(collect(keys(matrix)))], " ")
+
+# The kernel of a compute unit without the port number of the EthernetFlow cores.
+kernel_family(kernel) = replace(kernel, r"_[0-9]+$" => "")
+
+# Routed utilization of every compute unit of a hardware image and the resources the shell leaves to the kernels.
+function resource_rows(path, matrix)
+    data = read_json(path)
+    get(data, "schema_version", 0) == 1 && get(data, "design_state", "") == "routed" ||
+        error("Expected routed kernel utilization in $path.")
+    available = data["available"]
+    DataFrame([
+        (image=matrix_text(matrix), compute_unit=unit["name"], kernel=kernel_family(unit["kernel"]), slr=unit["slr"],
+         resource=resource, used=Float64(unit["resources"][resource]), available=Float64(available[resource]))
+        for unit in data["compute_units"] for resource in RESOURCE_TYPES
+    ])
+end
+
+# Hardware results become rank rows, link rows and resource rows, every indexed result becomes a source row.
 function load_results(path)
     root = dirname(abspath(path))
     snapshot = read_json(path)
     get(snapshot, "schema", "") == "hpc-ci/result-set" || error("Expected a collected HPC result set.")
     results = DataFrame()
     links = DataFrame()
+    resources = DataFrame()
     sources = NamedTuple[]
     for result in snapshot["results"]
         kind = string(get(result, "job_name", ""))
-        kind in ("hw-run", "emu-run") || continue
+        kind in ("hw-build", "hw-run", "emu-run") || continue
         matrix = get(result, "matrix", Dict{String, Any}())
         key = string(get(result, "content_key", ""))
         url = job_url(result)
-        directory = kind == "hw-run" ? result_directory(root, result) : nothing
+        directory = kind == "emu-run" ? nothing : result_directory(root, result)
+        if kind == "hw-build"
+            resource_file = isnothing(directory) ? "" : joinpath(directory, "kernel-resources.json")
+            has_resources = isfile(resource_file)
+            has_resources && append!(resources, resource_rows(resource_file, matrix), cols=:union)
+            push!(sources, (kind=kind, test=matrix_text(matrix), ranks="", sizes="", packets="", iterations="",
+                            strict="", state=result_state(result), results=has_resources, links=false, job_url=url))
+            continue
+        end
         result_file = isnothing(directory) ? "" : joinpath(directory, "results.csv")
         link_file = isnothing(directory) ? "" : joinpath(directory, "link.csv")
         has_results = isfile(result_file)
@@ -121,31 +163,43 @@ function load_results(path)
             strict=matrix_value(matrix, "STRICT"), state=result_state(result),
             results=has_results, links=has_links, job_url=url))
     end
-    (results=results, links=links, sources=DataFrame(sources))
+    (results=results, links=links, resources=resources, sources=DataFrame(sources))
 end
 
-# One row per case with the receiver totals, the sender stall share and the CMAC error counters.
+# One row per case with the receiver totals, the worst sender stall and pause and the CMAC counters.
+# Header and length errors count frames, payload errors count beats whose data differs from the pattern.
+# The paused share compares the paused time of the MAC with the active time of the send kernel.
+# Without a pause request the RX FIFO can stay above its threshold, so the in flight data only counts with requests.
 function case_summary(results)
     nrow(results) == 0 && return DataFrame()
     combine(groupby(results, CASE)) do rows
         rx = rows[receiver.(rows.role), :]
         active = rx[rx.recv_frames .> 0, :]
         tx = rows[sender.(rows.role) .& (rows.send_active_cycles .> 0), :]
+        paused_s = tx.cmac_tx_paused_cycles ./ CMAC_CLOCK_HZ
+        active_s = tx.send_active_cycles ./ tx.clock_hz
         (
             senders=count(sender.(rows.role)), receivers=nrow(rx),
             expected=sum(rx.expected_frames), received=sum(rx.recv_frames),
             not_received=sum(rx.expected_frames) - sum(rx.recv_frames), lost=sum(rx.lost),
-            reordered=sum(rx.reordered),
-            errors=sum(rx.header_errors) + sum(rx.payload_errors) + sum(rx.length_errors),
+            reordered=sum(rx.reordered), errors=sum(rx.header_errors) + sum(rx.length_errors),
+            bad_beats=sum(rx.payload_errors), marked=sum(rx.recv_marked),
             foreign=sum(rx.foreign_frames), stale=sum(rows.stale_frames),
             timeouts=sum(rows.send_timeout) + sum(rows.recv_timeout),
             device_gbps_min=nrow(active) == 0 ? NaN : minimum(active.device_gbps),
             device_gbps_max=nrow(active) == 0 ? NaN : maximum(active.device_gbps),
             device_gbps_total=nrow(active) == 0 ? NaN : sum(active.device_gbps),
-            host_gbps_max=nrow(active) == 0 ? NaN : maximum(active.host_gbps),
+            host_gbps_min=nrow(active) == 0 ? NaN : minimum(active.host_gbps),
             stall_percent=nrow(tx) == 0 ? NaN : maximum(100 .* tx.send_stall_cycles ./ tx.send_active_cycles),
-            bad_fcs=sum(rows.cmac_rx_bad_fcs), pause=sum(rows.cmac_rx_pause) + sum(rows.cmac_tx_pause) + sum(rows.cmac_rx_user_pause) + sum(rows.cmac_tx_user_pause),
-            oversize=sum(rows.cmac_rx_oversize) + sum(rows.cmac_rx_toolong),
+            pause_mode=join(unique(pause_name.(rows.pause)), "+"), rx_interval=maximum(rows.rx_interval),
+            pause_sent=sum(rows.cmac_tx_pause) + sum(rows.cmac_tx_user_pause),
+            pause_received=sum(rows.cmac_rx_pause) + sum(rows.cmac_rx_user_pause),
+            pause_requests=sum(rows.cmac_pause_requests),
+            inflight_kb=sum(rows.cmac_pause_requests) == 0 ? NaN : maximum(rows.cmac_pause_inflight_max) * STREAM_BYTES / 1000,
+            paused_s=nrow(tx) == 0 ? NaN : maximum(paused_s),
+            paused_percent=nrow(tx) == 0 ? NaN : maximum(100 .* paused_s ./ active_s),
+            dropped=sum(rows.cmac_rx_dropped), bad_fcs=sum(rows.cmac_rx_bad_fcs),
+            oversize=sum(rows.cmac_rx_oversize) + sum(rows.cmac_rx_toolong), tx_oversize=sum(rows.cmac_tx_oversize),
             strict=any(rows.strict), ok=all(rows.ok .== 1), job_url=first(rows.job_url),
         )
     end
@@ -179,12 +233,30 @@ function absorbed_bytes(summary)
     [n > 0 ? Float64(max(e - m, 0)) : NaN for (n, e, m) in zip(summary.not_received, excess, missing_bytes)]
 end
 
+# Use of all compute units and of the EthernetFlow cores per image and resource against the resources left to the kernels.
+function resource_summary(resources)
+    nrow(resources) == 0 && return DataFrame()
+    combine(groupby(resources, [:image, :resource], sort=false)) do rows
+        available = first(rows.available)
+        cores = sum(rows.used[rows.kernel .== "ethernet_flow"]; init=0.0)
+        (available=available, kernels=sum(rows.used), kernels_percent=share(sum(rows.used), available),
+         ethernet_flow=cores, ethernet_flow_percent=share(cores, available))
+    end
+end
+
+share(used, available) = available > 0 ? 100 * used / available : NaN
+# Resource counts are whole numbers except half block RAMs.
+count_value(x) = isinteger(x) ? Int(x) : x
+round2(x) = isnan(x) ? NaN : round(x, digits=2)
 round3(x) = isnan(x) ? NaN : round(x, digits=3)
 round1(x) = isnan(x) ? NaN : round(x, digits=1)
 
-# Tables render every row and cell without the DataFrame summary and type rows.
-function table(df)
+# Tables render every row and cell without the DataFrame summary and type rows, folded below a title line.
+function table(df, title; open=false)
     io = IOBuffer()
+    print(io, open ? "<details open>" : "<details>", "<summary>", title, " (", nrow(df), " rows)</summary>")
+    print(io, "<div style=\"overflow-x: auto\">")
     show(IOContext(io, :limit => false), MIME("text/html"), df; summary=false, eltypes=false)
+    print(io, "</div></details>")
     HTML(String(take!(io)))
 end

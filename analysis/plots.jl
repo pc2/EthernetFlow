@@ -5,8 +5,9 @@ const SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300"
 const INK = "#52514e"
 const MUTED = "#898781"
 const GRID = "#e1e0d9"
+# Only the tests that a plot colors by test take a slot.
 const TEST_SLOT = Dict("unicast" => 1, "bidir" => 2, "multicast" => 3, "incast" => 4, "direct" => 5,
-                       "sizes" => 6, "depth" => 7, "soak" => 8)
+                       "sizes" => 6, "groups" => 7)
 const RANK_SLOT = Dict(2 => 1, 3 => 2, 5 => 3, 6 => 4, 9 => 5)
 
 test_color(test) = SERIES[get(TEST_SLOT, test, length(SERIES))]
@@ -33,7 +34,7 @@ function plot_throughput_over_size(summary)
     sizes = sort(unique(summary.size))
     lines!(ax, sizes, line_rate.(sizes), color=MUTED, linewidth=1, label="line rate")
     for test in sort(unique(summary.label))
-        clean = (summary.label .== test) .& (summary.received .> 0) .& (summary.errors .== 0)
+        clean = (summary.label .== test) .& (summary.received .> 0) .& (summary.errors .== 0) .& (summary.bad_beats .== 0)
         data = sort(summary[clean, :], :size)
         nrow(data) == 0 && continue
         scatterlines!(ax, data.size, data.device_gbps_min, color=test_color(test), linewidth=2,
@@ -138,5 +139,47 @@ function plot_latency_over_size(latency)
     end
     ylims!(ax, 0, nothing)
     Legend(fig[1, 2], ax, framevisible=false)
+    fig
+end
+
+# Longest paused share of a sender per flow control test as bars grouped by test with one bar per frame size.
+# Cases without flow control never pause, the tables list them.
+function plot_paused_share(flow)
+    data = flow[isfinite.(flow.paused_percent) .& (flow.pause_mode .!= "off"), :]
+    fig, ax = figure("Test", "Sender paused [% of its active time]")
+    tests = [test for test in FLOW_TESTS if test in data.label]
+    sizes = sort(unique(data.size))
+    size_color(size) = SERIES[min(findfirst(==(size), sizes), length(SERIES))]
+    barplot!(ax, [findfirst(==(t), tests) for t in data.label], data.paused_percent,
+             dodge=[findfirst(==(s), sizes) for s in data.size], n_dodge=length(sizes),
+             color=[size_color(s) for s in data.size], gap=0.25, dodge_gap=0.05,
+             strokecolor=:white, strokewidth=1)
+    ax.xticks = (1:length(tests), tests)
+    ax.xticklabelrotation = pi / 6
+    ylims!(ax, 0, 105)
+    Legend(fig[1, 2], [PolyElement(color=size_color(s)) for s in sizes], ["$s bytes" for s in sizes],
+           framevisible=false)
+    fig
+end
+
+# The kernels in a fixed order, the EthernetFlow cores first.
+const KERNEL_ORDER = ["ethernet_flow", "eth_recv", "eth_send"]
+kernel_color(kernel) = SERIES[something(findfirst(==(kernel), KERNEL_ORDER), length(SERIES))]
+
+# Mean use of one compute unit of every kernel per resource against the resources the shell leaves to the kernels.
+function plot_resources(resources; title="")
+    data = combine(groupby(resources, [:kernel, :resource]),
+                   [:used, :available] => ((used, available) -> share(sum(used) / length(used), first(available))) => :percent)
+    data = data[isfinite.(data.percent), :]
+    kernels = vcat([k for k in KERNEL_ORDER if k in data.kernel], sort(setdiff(unique(data.kernel), KERNEL_ORDER)))
+    fig, ax = figure("Resource", "One compute unit [% of the kernel region]")
+    ax.title = title
+    barplot!(ax, [findfirst(==(r), RESOURCE_TYPES) for r in data.resource], data.percent,
+             dodge=[findfirst(==(k), kernels) for k in data.kernel], n_dodge=length(kernels),
+             color=[kernel_color(k) for k in data.kernel], gap=0.25, dodge_gap=0.05,
+             strokecolor=:white, strokewidth=1)
+    ax.xticks = (1:length(RESOURCE_TYPES), RESOURCE_TYPES)
+    ylims!(ax, 0, nothing)
+    Legend(fig[1, 2], [PolyElement(color=kernel_color(k)) for k in kernels], kernels, framevisible=false)
     fig
 end

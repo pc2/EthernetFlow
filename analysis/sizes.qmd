@@ -1,9 +1,15 @@
 # Frame sizes
 
-The size sweep sends one rank to another through the switch at every frame size, the direct case pairs two cards through the optical switch without it.
+| Test | Traffic | Frame sizes |
+| ---- | ------------ | ----------- |
+| `sizes` | Rank zero sends to rank one through the switch. | 64 to 9600 bytes around every power of two and the Ethernet limits. |
+| `direct` | Rank zero sends to rank one over a point to point optical link without the switch. | 64, 1500 and 9000 bytes. |
+| `gaps` | Every rank sends to its neighbour and waits after every 16 frames. | Every length from two to seven beats, 64, 449 and 1500 bytes as controls. |
+
 Receiver throughput comes from the first and last beat seen by the receive kernel, so a lossless case sits on the line rate curve of its frame size.
 The plot shows the cases whose frames all arrived intact, the table lists every case.
-A size that the switch does not forward shows no received frames and no CMAC packets, a size above the CMAC limit arrives truncated, counts as oversize and fails the length check.
+A size above the transmit limit of 9216 bytes leaves the sender cut at the limit with the error mark and counts in `tx_oversize`.
+The switch drops these frames for their bad checksum, so none of them arrives.
 
 ```{julia}
 #| output: false
@@ -12,6 +18,7 @@ include("plots.jl")
 result = load_results(ENV["ETHERNET_FLOW_RESULTS_FILE"])
 summary = case_summary(result.results)
 sweep = nrow(summary) == 0 ? summary : summary[in.(summary.label, Ref(["sizes", "direct"])), :]
+gaps = nrow(summary) == 0 ? summary : summary[summary.label .== "gaps", :]
 ```
 
 ```{julia}
@@ -27,10 +34,29 @@ end
 
 ```{julia}
 if nrow(sweep) > 0
-    rows = sort(select(sweep, :label, :ranks, :size, :expected, :received, :not_received, :errors, :oversize,
-                       :device_gbps_min => ByRow(round3) => :device_gbps,
+    rows = sort(select(sweep, :label, :ranks, :size, :expected, :received, :not_received, :errors, :bad_beats,
+                       :marked, :oversize, :tx_oversize, :device_gbps_min => ByRow(round3) => :device_gbps,
                        :stall_percent => ByRow(round1) => :stall_percent, :ok), [:label, :size])
     rows.line_rate = round3.(line_rate.(rows.size))
-    table(rows)
+    table(rows, "Size sweep")
+end
+```
+
+## Gaps between bursts
+
+Every sender of the gaps case waits 64 kernel cycles after every 16 frames, so the next frame starts into an empty TX FIFO.
+Frames of two to seven beats are shorter than the eight beats the TX FIFO packet mode needs across clocks without its short packet option, 64, 449 and 1500 bytes are the controls.
+A frame that runs the TX FIFO dry inside the MAC leaves damaged and does not arrive intact.
+
+```{julia}
+nrow(gaps) == 0 && println("No gaps case was collected.")
+```
+
+```{julia}
+if nrow(gaps) > 0
+    rows = sort(select(gaps, :ranks, :size, :expected, :received, :not_received, :errors, :bad_beats, :marked,
+                       :device_gbps_min => ByRow(round3) => :device_gbps, :ok), :size)
+    rows.line_rate = round3.(line_rate.(rows.size))
+    table(rows, "Gaps")
 end
 ```

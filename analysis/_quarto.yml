@@ -5,7 +5,7 @@ project:
     - data/
 
 book:
-  title: Layer 2 microbenchmarks
+  title: EthernetFlow validation
   chapters:
     - index.qmd
     - links.qmd
@@ -14,7 +14,9 @@ book:
     - sizes.qmd
     - patterns.qmd
     - incast.qmd
+    - flow.qmd
     - soak.qmd
+    - resources.qmd
 
 engines: [julia]
 

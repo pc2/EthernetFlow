@@ -5,7 +5,21 @@ The send kernels on both QSFP ports of all three cards of one node send pattern 
 The latency cases send one frame at a time and time it until the receive kernel on the same card acknowledges it.
 Every chapter loads the same CSV extracts collected from the pipeline and answers one question.
 
-[Pipeline {{< env CI_PIPELINE_ID history >}}]({{< env CI_PIPELINE_URL https://git.uni-paderborn.de/pc2/fpga/serial-channels/layer2-microbenchmarks/-/pipelines >}})
+[Pipeline {{< env CI_PIPELINE_ID history >}}]({{< env CI_PIPELINE_URL https://git.uni-paderborn.de/pc2-ci/fpga/ethernetflow/-/pipelines >}})
+
+## Chapters
+
+| Chapter | Tests | Question |
+| ----- | --------- | -------- |
+| [Links](links.qmd) | Every hardware job | Do all links come up aligned and without faults? |
+| [Throughput comparison](throughput.qmd) | `unicast`, `bidir`, `incast`, `multicast` | How fast does every traffic pattern run? |
+| [Latency](latency.qmd) | `latency`, `loop_latency` | How long does a single frame take? |
+| [Frame sizes](sizes.qmd) | `sizes`, `direct`, `gaps` | Does every frame size arrive at its line rate? |
+| [Traffic patterns](patterns.qmd) | `unicast`, `bidir`, `multicast`, `groups` | Does every frame arrive once, in order and intact? |
+| [Incast and burst depth](incast.qmd) | `incast`, `depth` | How do pause and the switch buffers handle overload? |
+| [Flow control](flow.qmd) | `loop_pause`, `loop_pfc`, `loop_nopause`, `pause`, `pfc`, `nopause`, `pfc_switch`, `pfc_incast`, `late_receiver`, `loop_late_receiver` | Do pause frames hold the senders without loss? |
+| [Soak](soak.qmd) | `soak` | Does the path stay lossless for minutes? |
+| [Resources](resources.qmd) | Every hardware image | What does every compute unit use? |
 
 ```{julia}
 #| output: false
@@ -16,6 +30,7 @@ mkpath("data")
 CSV.write("data/results.csv", result.results)
 CSV.write("data/cases.csv", summary)
 CSV.write("data/links.csv", result.links)
+CSV.write("data/resources.csv", result.resources)
 CSV.write("data/sources.csv", result.sources)
 ```
 
@@ -34,9 +49,10 @@ end
 ```{julia}
 if nrow(summary) > 0
     glance = combine(groupby(summary, [:label, :ranks]), nrow => :cases, :not_received => sum => :not_received,
-                     :errors => sum => :errors, :foreign => sum => :foreign, :stale => sum => :stale,
-                     :pause => sum => :pause, :ok => (ok -> count(.!ok)) => :failed)
-    table(sort(glance, [:label, :ranks]))
+                     :errors => sum => :errors, :bad_beats => sum => :bad_beats, :foreign => sum => :foreign,
+                     :stale => sum => :stale, :pause_sent => sum => :pause_sent,
+                     :pause_received => sum => :pause_received, :ok => (ok -> count(.!ok)) => :failed)
+    table(sort(glance, [:label, :ranks]), "Tests", open=true)
 end
 ```
 
@@ -48,8 +64,29 @@ The state tells whether the collect step staged a result, the job column leads t
 ```{julia}
 if nrow(result.sources) > 0
     table(sort(select(result.sources, :kind, :test, :ranks, :sizes, :packets, :iterations, :strict, :state,
-                      :results, :links, :job_url), [:kind, :test, :ranks]))
+                      :results, :links, :job_url), [:kind, :test, :ranks]), "Sources")
 end
 ```
 
-[Results CSV](data/results.csv) · [Cases CSV](data/cases.csv) · [Links CSV](data/links.csv) · [Sources CSV](data/sources.csv)
+## Columns
+
+The chapters summarize every case over all its ranks and ports with these columns.
+
+- `expected` counts the frames the receivers of a case should get, `received` the frames that reached them for their address.
+- `not_received` is the difference of both and also covers frames missing at the end of a burst.
+- `lost` adds up the gaps in the sequence numbers of every sender, a gap only counts once a later frame of that sender arrives.
+- `reordered` counts frames older than the next expected frame of their sender.
+- `errors` counts frames with a wrong benchmark header or a wrong length, `bad_beats` counts beats whose payload differs from the pattern.
+- `marked` counts frames that reached the receive kernel with the error mark of the MAC.
+- `foreign` counts frames for another address or EtherType, `stale` counts frames left from the previous case.
+- `device_gbps` divides the received bytes by the time from the first to the last beat at the receive kernel.
+- `host_gbps` divides the received bytes by the host time from the start of the senders until all kernels finished, which includes the kernel start and any receiver delay.
+- `stall_percent` is the largest share of cycles in which a sender had a beat that the MAC did not take.
+- `pause_sent` counts the pause frames the ports sent, `pause_received` those they received, both over global pause and priority flow control.
+- `paused_s` is the longest time the MAC of a sender was paused, `paused_percent` relates it to the active time of that sender.
+- `pause_requests` counts how often an RX FIFO crossed its threshold, `inflight_kb` is the most data that still arrived above the threshold.
+- `dropped` counts frames the RX FIFO had no room for.
+- `bad_fcs` counts received frames with a bad checksum, `oversize` received frames above the MAC limit, `tx_oversize` frames the transmit guard cut at the limit.
+- `line_rate` is the share of 100 Gbit/s that frames of one size carry after preamble, frame gap and checksum.
+
+[Results CSV](data/results.csv) · [Cases CSV](data/cases.csv) · [Links CSV](data/links.csv) · [Resources CSV](data/resources.csv) · [Sources CSV](data/sources.csv)
