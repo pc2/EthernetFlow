@@ -20,8 +20,8 @@ constexpr uint32_t MAGIC = 0x45465454u;
 // 32 bit little endian lanes of the first beat.
 enum BenchHeader : unsigned { HDR_MAGIC = 4, HDR_SEQUENCE = 5, HDR_SIZE = 6, HDR_SOURCE = 7 };
 
-// The receive kernel acknowledges every accepted frame to the send kernel of the same port or of the other port of its card.
-// The sender then times each frame from its first beat to the acknowledgement on one clock.
+// The receive kernel acknowledges the last frame of every message to the send kernel of the same port or of the other port of its card.
+// The sender then times each message from the first beat of its first frame to the acknowledgement on one clock.
 enum AckMode : unsigned { ACK_NONE = 0, ACK_LOOPBACK = 1, ACK_PAIR = 2 };
 
 enum SendStatus : unsigned {

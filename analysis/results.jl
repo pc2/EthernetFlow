@@ -15,17 +15,18 @@ const LINK_COLUMNS = [
     :rank, :rs_fec, :rx_status, :rx_aligned, :rx_misaligned, :rx_aligned_err, :rx_hi_ber,
     :rx_remote_fault, :rx_local_fault, :rx_got_signal_os, :tx_local_fault,
 ]
-# Older result CSVs lack these columns, the loader fills them with these values.
+# Older result CSVs lack these columns, the loader fills them with these values and a message with the payload of one frame.
 const OPTIONAL_COLUMNS = [
-    :stale_frames => 0, :port => 0, :acks => 0, :ack_timeout => 0,
+    :stale_frames => 0, :port => 0, :acks => 0, :ack_timeout => 0, :message_frames => 1,
     :latency_min_ns => NaN, :latency_mean_ns => NaN, :latency_max_ns => NaN,
     :clock_hz => NaN, :pause => "", :rx_interval => 1, :recv_marked => 0, :cmac_tx_oversize => 0,
     :cmac_rx_dropped => 0, :cmac_tx_paused_cycles => 0, :cmac_pause_requests => 0, :cmac_pause_inflight_max => 0,
 ]
 # One case is one burst configuration of one test.
-const CASE = [:label, :ranks, :size, :packets, :iterations]
-# The tests that time single acknowledged frames, through the switch and through the transceiver loopback.
+const CASE = [:label, :ranks, :size, :message_bytes, :packets, :iterations]
+# The tests that time acknowledged single frames and messages, through the switch and through the transceiver loopback.
 const LATENCY_TESTS = ["latency", "loop_latency"]
+const MESSAGE_TESTS = ["messages", "loop_messages"]
 # The flow control tests in the order of their chapter, slow or late receivers with and without pause.
 const FLOW_TESTS = ["loop_pause", "loop_pfc", "loop_nopause", "pause", "pfc", "nopause", "pfc_switch", "pfc_incast",
                     "late_receiver", "loop_late_receiver"]
@@ -37,6 +38,8 @@ const CMAC_CLOCK_HZ = 322_265_625
 # The in flight counter counts beats of the 512 bit receive stream.
 const STREAM_BYTES = 64
 const PADDED_FRAME_BYTES = 60
+# The Ethernet and benchmark headers in front of the payload of every frame.
+const HEADER_BYTES = 32
 const RESOURCE_TYPES = ["LUT", "REG", "BRAM", "URAM", "DSP"]
 
 read_json(path) = JSON3.read(read(path, String), Dict{String, Any})
@@ -94,6 +97,7 @@ function case_rows(path, matrix, url, key)
     for (column, value) in OPTIONAL_COLUMNS
         hasproperty(data, column) || (data[!, column] = fill(value, nrow(data)))
     end
+    hasproperty(data, :message_bytes) || (data.message_bytes = data.size .- HEADER_BYTES)
     data.strict .= matrix_value(matrix, "STRICT", "0") == "1"
     data.job_url .= url
     data.content_key .= key
@@ -169,8 +173,9 @@ function load_results(path)
                 append!(resources, resource_rows(resource_file, image_name(matrix, key)), cols=:union)
                 append!(submodules, submodule_rows(resource_file, image_name(matrix, key)), cols=:union)
             end
-            push!(sources, (kind=kind, test=image_name(matrix, key), ranks="", sizes="", packets="", iterations="",
-                            strict="", state=result_state(result), results=has_resources, links=false, job_url=url))
+            push!(sources, (kind=kind, test=image_name(matrix, key), ranks="", sizes="", messages="", packets="",
+                            iterations="", strict="", state=result_state(result), results=has_resources, links=false,
+                            job_url=url))
             continue
         end
         result_file = isnothing(directory) ? "" : joinpath(directory, "results.csv")
@@ -182,7 +187,7 @@ function load_results(path)
         push!(sources, (
             kind=kind, test=matrix_value(matrix, kind == "hw-run" ? "TEST" : "MODE"),
             ranks=matrix_value(matrix, "RUN_RANKS"), sizes=matrix_value(matrix, "SIZES"),
-            packets=matrix_value(matrix, "PKTS"), iterations=matrix_value(matrix, "ITERATIONS"),
+            messages=matrix_value(matrix, "MESSAGES"), packets=matrix_value(matrix, "PKTS"), iterations=matrix_value(matrix, "ITERATIONS"),
             strict=matrix_value(matrix, "STRICT"), state=result_state(result),
             results=has_results, links=has_links, job_url=url))
     end
@@ -228,20 +233,36 @@ function case_summary(results)
     end
 end
 
-# One row per latency test and frame size over the senders of all ports, the mean weights every port by its acknowledged frames.
+# The acknowledged frames or messages of some tests per sending port.
+acknowledged_rows(results, tests) = results[in.(results.label, Ref(tests)) .& sender.(results.role) .& (results.acks .> 0), :]
+
+# Latency over the senders of all ports, the mean weights every port by its acknowledged messages.
+function latency_statistics(group)
+    (
+        ports=nrow(group), messages=sum(group.acks),
+        min_ns=minimum(group.latency_min_ns),
+        mean_ns=sum(group.latency_mean_ns .* group.acks) / sum(group.acks),
+        max_ns=maximum(group.latency_max_ns),
+        timeouts=sum(group.ack_timeout), ok=all(group.ok .== 1),
+    )
+end
+
+# One row per single frame latency test and frame size.
 function latency_summary(results)
     nrow(results) == 0 && return DataFrame()
-    rows = results[in.(results.label, Ref(LATENCY_TESTS)) .& sender.(results.role) .& (results.acks .> 0), :]
+    rows = acknowledged_rows(results, LATENCY_TESTS)
     nrow(rows) == 0 && return DataFrame()
-    combine(groupby(rows, [:label, :ranks, :size])) do group
-        (
-            ports=nrow(group), frames=sum(group.acks),
-            min_ns=minimum(group.latency_min_ns),
-            mean_ns=sum(group.latency_mean_ns .* group.acks) / sum(group.acks),
-            max_ns=maximum(group.latency_max_ns),
-            timeouts=sum(group.ack_timeout), ok=all(group.ok .== 1),
-        )
-    end
+    rename!(combine(latency_statistics, groupby(rows, [:label, :ranks, :size])), :messages => :frames)
+end
+
+# One row per message test, frame size and message payload, the throughput carries the payload bits in the mean latency.
+function message_summary(results)
+    nrow(results) == 0 && return DataFrame()
+    rows = acknowledged_rows(results, MESSAGE_TESTS)
+    nrow(rows) == 0 && return DataFrame()
+    summary = combine(latency_statistics, groupby(rows, [:label, :ranks, :size, :message_bytes, :message_frames]))
+    summary.gbps = summary.message_bytes .* 8 ./ summary.mean_ns
+    summary
 end
 
 # The kernel counts a lost frame only when a later frame arrives, so the share uses the frames that never arrived.

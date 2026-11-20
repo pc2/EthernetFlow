@@ -1,15 +1,15 @@
 # Latency
 
-The latency cases send one frame at a time and wait for the acknowledgement of the receive kernel before the next frame.
+The latency cases send one frame or message at a time and wait until the receive kernel acknowledges its last frame before the next one.
 
-| Test | Path of a frame |
+| Test | Path of a frame or message |
 | ---- | ------------------ |
-| `latency` | From one port of a card through its cable, the switch and the other cable to the other port of the same card. |
-| `loop_latency` | Back into the same port inside its transceiver. |
+| `latency`, `messages` | From one port of a card through its cable, the switch and the other cable to the other port of the same card. |
+| `loop_latency`, `loop_messages` | Back into the same port inside its transceiver. |
 
-The sender counts kernel cycles from the first beat of a frame to its acknowledgement, which covers the serialization of the frame, both MACs, the transceivers, the cables, the switch and the on chip stream back to the sender.
-The difference of both cases is the path through the cables and the switch.
-Every port of every card measures at the same time, the mean weights the ports by their frames, minimum and maximum are the extremes of all frames.
+The sender counts kernel cycles from the first beat of a frame or message to the acknowledgement of its last frame, which covers the serialization of all its frames, both MACs, the transceivers, the cables, the switch and the on chip stream back to the sender.
+The difference of the switch and the loopback cases is the path through the cables and the switch.
+Every port of every card measures at the same time, the mean weights the ports by their frames or messages, minimum and maximum are the extremes of all of them.
 
 ```{julia}
 #| output: false
@@ -17,10 +17,54 @@ include("results.jl")
 include("plots.jl")
 result = load_results(ENV["ETHERNET_FLOW_RESULTS_FILE"])
 latency = latency_summary(result.results)
+messages = message_summary(result.results)
+```
+
+## Messages
+
+The size of a message is its payload.
+Every frame carries the 14 byte Ethernet header and the 18 byte benchmark header in front of its share of the payload, so a frame of 1500 bytes carries 1468 payload bytes.
+A message takes as many frames of the frame size as its payload needs, the last frame carries the rest.
+A message that fits one frame is a single frame of its payload and the headers, so the series of the larger frame sizes coincide for small messages.
+Every series is one frame size, the throughput divides the payload bits of a message by its mean latency.
+
+```{julia}
+nrow(messages) == 0 && println("No message case was collected.")
 ```
 
 ```{julia}
-nrow(latency) == 0 && println("No latency case was collected.")
+#| fig-alt: "Mean latency of acknowledged messages over the message payload with one series per frame size, through the switch and through the transceiver loopback."
+if nrow(messages) > 0
+    for test in MESSAGE_TESTS
+        test in messages.label && display(plot_message_latency(messages, test))
+    end
+end
+```
+
+```{julia}
+#| fig-alt: "Payload throughput of acknowledged messages over the message payload with one series per frame size, through the switch and through the transceiver loopback."
+if nrow(messages) > 0
+    for test in MESSAGE_TESTS
+        test in messages.label && display(plot_message_throughput(messages, test))
+    end
+end
+```
+
+```{julia}
+if nrow(messages) > 0
+    rows = sort(select(messages, :label, :ranks, :size, :message_bytes, :message_frames, :ports, :messages,
+                       :min_ns => ByRow(x -> round(x / 1000, digits=3)) => :min_us,
+                       :mean_ns => ByRow(x -> round(x / 1000, digits=3)) => :mean_us,
+                       :max_ns => ByRow(x -> round(x / 1000, digits=3)) => :max_us,
+                       :gbps => ByRow(round2) => :gbps, :timeouts, :ok), [:label, :size, :message_bytes])
+    table(rows, "Latency per frame size and message payload")
+end
+```
+
+## Single frames
+
+```{julia}
+nrow(latency) == 0 && println("No single frame case was collected.")
 ```
 
 ```{julia}

@@ -40,10 +40,10 @@ case "$TEST" in
   loop_pause) mode=unicast; host_args+=(--pma-loopback --pause global "${slow_receiver[@]}" --expect-pause both) ;;
   loop_pfc) mode=unicast; host_args+=(--pma-loopback --pause "$pfc_priority" "${slow_receiver[@]}" --expect-pause both) ;;
   loop_nopause) mode=unicast; host_args+=(--pma-loopback --pause off "${slow_receiver[@]}") ;;
-  # One frame at a time from port p to port 1 - p of the own card, the receive kernel acknowledges every frame to the sender.
-  latency) mode=latency; port_list=0+1; host_args+=(--cross-ports) ;;
+  # One frame or message at a time from port p to port 1 - p of the own card, the receive kernel acknowledges the last frame to the sender.
+  latency|messages) mode=latency; port_list=0+1; host_args+=(--cross-ports) ;;
   # The same with every port looped back inside its transceiver, so the difference to latency is the path through the switch.
-  loop_latency) mode=latency; host_args+=(--pma-loopback) ;;
+  loop_latency|loop_messages) mode=latency; host_args+=(--pma-loopback) ;;
   pfc_switch) mode=unicast; host_args+=(--pause "$pfc_priority" "${slow_receiver[@]}" --expect-pause receivers) ;;
   pfc_incast) mode=incast; host_args+=(--pause "$pfc_priority" --expect-pause senders) ;;
   # The receivers start seconds after the senders, so the switch must hold the senders until the receivers read.
@@ -53,6 +53,7 @@ case "$TEST" in
   *) echo "unknown TEST: $TEST" >&2; exit 1 ;;
 esac
 host_args+=(--ports "${port_list//+/,}")
+if [[ -n "${MESSAGES:-}" ]]; then host_args+=(--messages "${MESSAGES//+/,}"); fi
 ports=1
 if [[ "$port_list" == *1* ]]; then ports=2; fi
 if [[ "${STRICT:-0}" == 1 ]]; then host_args+=(--strict); fi

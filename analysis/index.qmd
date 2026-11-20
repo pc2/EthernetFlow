@@ -2,7 +2,7 @@
 
 The EthernetFlow validation measures the raw Ethernet path of Alveo U280 cards through the PC2 Ethernet switch.
 The send kernels on both QSFP ports of all three cards of one node send pattern frames with sequence numbers and the receive kernels check every frame, so each case reports loss, reordering, corruption and the throughput seen on the device.
-The latency cases send one frame at a time and time it until the receive kernel on the same card acknowledges it.
+The latency cases send one frame or message at a time and time it until the receive kernel on the same card acknowledges its last frame.
 Every chapter loads the same CSV extracts collected from the pipeline and answers one question.
 
 [Pipeline {{< env CI_PIPELINE_ID history >}}]({{< env CI_PIPELINE_URL https://git.uni-paderborn.de/pc2-ci/fpga/ethernetflow/-/pipelines >}})
@@ -13,7 +13,7 @@ Every chapter loads the same CSV extracts collected from the pipeline and answer
 | ----- | --------- | -------- |
 | [Links](links.qmd) | Every hardware job | Do all links come up aligned and without faults? |
 | [Throughput comparison](throughput.qmd) | `unicast`, `bidir`, `incast`, `multicast` | How fast does every traffic pattern run? |
-| [Latency](latency.qmd) | `latency`, `loop_latency` | How long does a single frame take? |
+| [Latency](latency.qmd) | `latency`, `loop_latency`, `messages`, `loop_messages` | How long does a frame or a message take? |
 | [Frame sizes](sizes.qmd) | `sizes`, `direct`, `gaps` | Does every frame size arrive at its line rate? |
 | [Traffic patterns](patterns.qmd) | `unicast`, `bidir`, `multicast`, `groups` | Does every frame arrive once, in order and intact? |
 | [Incast and burst depth](incast.qmd) | `incast`, `depth` | How do pause and the switch buffers handle overload? |
@@ -63,7 +63,7 @@ The state tells whether the collect step staged a result, the job column leads t
 
 ```{julia}
 if nrow(result.sources) > 0
-    table(sort(select(result.sources, :kind, :test, :ranks, :sizes, :packets, :iterations, :strict, :state,
+    table(sort(select(result.sources, :kind, :test, :ranks, :sizes, :messages, :packets, :iterations, :strict, :state,
                       :results, :links, :job_url), [:kind, :test, :ranks]), "Sources")
 end
 ```

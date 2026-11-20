@@ -37,6 +37,24 @@ struct MacAddress {
 
 enum ExpectPauseBits : uint32_t { EXPECT_PAUSE_RECEIVERS = 1, EXPECT_PAUSE_SENDERS = 2 };
 
+// A message counts its payload bytes, every frame carries the Ethernet and benchmark headers in front of its share.
+// A message spans as many frames of the frame size as it needs, the last frame carries the rest of the payload.
+// A message that fits one frame is a single frame of its payload and the headers.
+struct Message {
+  uint32_t bytes = 0;
+  uint32_t frame_bytes = 0;
+  uint32_t frames = 1;
+  uint32_t last_bytes = 0;
+
+  static Message single(uint32_t size) { return {size - ethernet_flow_test::PAYLOAD_OFFSET, size, 1, size}; }
+  static Message split(uint32_t bytes, uint32_t frame_size) {
+    const uint32_t payload = frame_size - ethernet_flow_test::PAYLOAD_OFFSET;
+    if (bytes <= payload) return single(bytes + ethernet_flow_test::PAYLOAD_OFFSET);
+    const uint32_t frames = uint32_t((uint64_t(bytes) + payload - 1) / payload);
+    return {bytes, frame_size, frames, bytes - (frames - 1) * payload + ethernet_flow_test::PAYLOAD_OFFSET};
+  }
+};
+
 inline void fail_configuration(const std::string &message) {
   std::cerr << "host_ethernet_flow_test: " << message << std::endl;
   std::exit(EXIT_FAILURE);
@@ -66,6 +84,7 @@ public:
   std::string csv_path = "results.csv";
   std::string link_csv_path = "link.csv";
   std::vector<uint32_t> sizes{1500};
+  std::vector<uint32_t> messages; // Payload bytes of the messages of the latency mode, empty sends single frames.
   std::vector<uint32_t> packets{1000};
   uint32_t iterations = 1;
   uint32_t ethertype = 0x88B5;
@@ -98,16 +117,26 @@ public:
     return cross_ports ? ethernet_flow_test::ACK_PAIR : ethernet_flow_test::ACK_LOOPBACK;
   }
 
+  std::vector<Message> messages_for(uint32_t size) const {
+    if (messages.empty()) return {Message::single(size)};
+    std::vector<Message> result;
+    for (uint32_t bytes : messages) result.push_back(Message::split(bytes, size));
+    return result;
+  }
+
   Configuration(int argc, char **argv) {
     cxxopts::Options options("host_ethernet_flow_test", "EthernetFlow validation");
     options.add_options()
         ("p,xclbin", "Path to the xclbin", cxxopts::value<std::string>())
         ("d,device", "XRT device index or PCI address", cxxopts::value<std::string>()->default_value(""))
-        ("m,mode", "Traffic pattern: unicast, bidir, multicast, incast or latency, latency sends one frame at a time to the own card, from port p to port 1 - p with cross-ports and otherwise back to port p, which needs looped ports",
+        ("m,mode", "Traffic pattern: unicast, bidir, multicast, incast or latency, latency sends one message at a time to the own card, from port p to port 1 - p with cross-ports and otherwise back to port p, which needs looped ports",
          cxxopts::value<std::string>()->default_value("unicast"))
         ("s,sizes", "Comma separated frame sizes in bytes including the Ethernet header",
          cxxopts::value<std::string>()->default_value("1500"))
-        ("n,packets", "Comma separated frame counts per burst", cxxopts::value<std::string>()->default_value("1000"))
+        ("messages", "Comma separated message payloads in bytes for the latency mode, a message spans as many frames of every frame size as its payload needs and the receiver acknowledges its last frame, unset sends single frames",
+         cxxopts::value<std::string>()->default_value(""))
+        ("n,packets", "Comma separated frame counts per burst, message counts in the latency mode",
+         cxxopts::value<std::string>()->default_value("1000"))
         ("i,iterations", "Bursts per case", cxxopts::value<uint32_t>()->default_value("1"))
         ("l,label", "Case label written to the CSV", cxxopts::value<std::string>()->default_value("run"))
         ("ethertype", "Ethertype in hexadecimal", cxxopts::value<std::string>()->default_value("0x88B5"))
@@ -168,6 +197,8 @@ public:
     csv_path = result["csv"].as<std::string>();
     link_csv_path = result["link-csv"].as<std::string>();
     sizes = parse_list(result["sizes"].as<std::string>(), "frame size");
+    const std::string message_text = result["messages"].as<std::string>();
+    if (!message_text.empty()) messages = parse_list(message_text, "message size");
     packets = parse_list(result["packets"].as<std::string>(), "frame count");
     iterations = result["iterations"].as<uint32_t>();
     ethertype = uint32_t(std::stoul(result["ethertype"].as<std::string>(), nullptr, 0));
@@ -221,9 +252,20 @@ public:
         fail_configuration("frame size " + std::to_string(size) + " is outside " +
                            std::to_string(ethernet_flow_test::MIN_FRAME_BYTES) + " to " +
                            std::to_string(ethernet_flow_test::MAX_FRAME_BYTES) + " bytes");
+    if (!messages.empty() && mode != "latency") fail_configuration("messages need the latency mode");
+    for (uint32_t bytes : messages)
+      if (bytes == 0) fail_configuration("messages need a payload");
+    for (uint32_t size : sizes)
+      if (!messages.empty() && size <= ethernet_flow_test::PAYLOAD_OFFSET)
+        fail_configuration("messages need frames above " + std::to_string(ethernet_flow_test::PAYLOAD_OFFSET) +
+                           " bytes, which carry payload behind the headers");
+    uint32_t message_frames = 1;
+    for (uint32_t size : sizes)
+      for (const Message &message : messages_for(size))
+        if (message.frames > message_frames) message_frames = message.frames;
     for (uint32_t count : packets)
-      if (count == 0 || uint64_t(count) * iterations > 0xffffffffull)
-        fail_configuration("frame count times iterations must fit 32 bits and be positive");
+      if (count == 0 || uint64_t(count) * iterations * message_frames > 0xffffffffull)
+        fail_configuration("frame count times iterations and frames per message must fit 32 bits and be positive");
     if (iterations == 0 || idle_timeout_ms == 0 || drain_idle_ms == 0 || timeout_ms == 0)
       fail_configuration("iterations, timeouts and the drain idle time must be positive");
     if (ethertype > 0xffffu || ethertype < 0x0600u) fail_configuration("ethertype must be a 16 bit type value");

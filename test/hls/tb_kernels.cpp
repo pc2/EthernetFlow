@@ -10,12 +10,13 @@ extern "C" {
 void eth_send(hls::stream<axis_word_t> &tx_axis, unsigned *status, unsigned dst_mac_hi, unsigned dst_mac_lo,
               unsigned src_mac_hi, unsigned src_mac_lo, unsigned ethertype, unsigned packet_size, unsigned frames,
               unsigned source_id, unsigned pattern_seed, unsigned gap_frames, unsigned gap_cycles, unsigned ack_mode,
-              unsigned ack_timeout_cycles, hls::stream<ack_word_t> &loopback_ack, hls::stream<ack_word_t> &pair_ack);
+              unsigned ack_timeout_cycles, unsigned message_frames, unsigned last_frame_bytes,
+              hls::stream<ack_word_t> &loopback_ack, hls::stream<ack_word_t> &pair_ack);
 void eth_recv(hls::stream<axis_word_t> &rx_axis, data_t *capture_mem, unsigned *status, unsigned local_mac_hi,
               unsigned local_mac_lo, unsigned group_mac_hi, unsigned group_mac_lo, unsigned ethertype,
               unsigned packet_size, unsigned expected_frames, unsigned capture_beats, unsigned idle_timeout_cycles,
-              unsigned pattern_seed, unsigned read_interval, unsigned ack_mode, hls::stream<ack_word_t> &loopback_ack,
-              hls::stream<ack_word_t> &pair_ack);
+              unsigned pattern_seed, unsigned read_interval, unsigned ack_mode, unsigned message_frames,
+              unsigned last_frame_bytes, hls::stream<ack_word_t> &loopback_ack, hls::stream<ack_word_t> &pair_ack);
 }
 
 using namespace ethernet_flow_test;
@@ -48,13 +49,15 @@ std::vector<Frame> frames_on(hls::stream<axis_word_t> &stream) {
   return result;
 }
 
+// Every message_frames frames form a message whose last frame carries last_bytes, zero keeps it at size.
 std::vector<Frame> send(unsigned size, unsigned frames, unsigned source, unsigned dst_hi = LOCAL_HI,
-                        unsigned dst_lo = LOCAL_LO, unsigned gap_frames = 0, unsigned gap_cycles = 0) {
+                        unsigned dst_lo = LOCAL_LO, unsigned gap_frames = 0, unsigned gap_cycles = 0,
+                        unsigned message_frames = 1, unsigned last_bytes = 0) {
   hls::stream<axis_word_t> stream;
   hls::stream<ack_word_t> loopback_ack, pair_ack;
   unsigned status[TX_WORDS] = {};
   eth_send(stream, status, dst_hi, dst_lo, 0x0200, source + 1, ETHERTYPE, size, frames, source, SEED, gap_frames,
-           gap_cycles, ACK_NONE, 0, loopback_ack, pair_ack);
+           gap_cycles, ACK_NONE, 0, message_frames, last_bytes ? last_bytes : size, loopback_ack, pair_ack);
   check(status[TX_FRAMES] == frames && status[TX_STALL_CYCLES_LO] == 0, "send", "frame count or stalls");
   check(status[TX_ACKS] == 0 && status[TX_ACK_TIMEOUT] == 0, "send", "acknowledgements without acknowledged mode");
   std::vector<Frame> result = frames_on(stream);
@@ -62,9 +65,10 @@ std::vector<Frame> send(unsigned size, unsigned frames, unsigned source, unsigne
   return result;
 }
 
-// The acknowledgements arrive before the sender starts, so every frame is acknowledged right after its last beat.
+// The acknowledgements arrive before the sender starts, so every message is acknowledged right after its last beat.
 std::array<unsigned, TX_WORDS> send_acknowledged(unsigned size, unsigned frames, unsigned acks, unsigned ack_mode,
-                                                 unsigned timeout, std::vector<Frame> &sent) {
+                                                 unsigned timeout, std::vector<Frame> &sent,
+                                                 unsigned message_frames = 1, unsigned last_bytes = 0) {
   hls::stream<axis_word_t> stream;
   hls::stream<ack_word_t> loopback_ack, pair_ack;
   for (unsigned i = 0; i < acks; i++) {
@@ -75,7 +79,7 @@ std::array<unsigned, TX_WORDS> send_acknowledged(unsigned size, unsigned frames,
   }
   std::array<unsigned, TX_WORDS> status{};
   eth_send(stream, status.data(), LOCAL_HI, LOCAL_LO, 0x0200, 1, ETHERTYPE, size, frames, 0, SEED, 0, 0, ack_mode,
-           timeout, loopback_ack, pair_ack);
+           timeout, message_frames, last_bytes ? last_bytes : size, loopback_ack, pair_ack);
   sent = frames_on(stream);
   check(loopback_ack.empty() && pair_ack.empty(), "send_acknowledged", "unused acknowledgements");
   return status;
@@ -88,7 +92,8 @@ struct Received {
 };
 
 Received receive_acknowledging(const std::vector<Frame> &frames, unsigned size, unsigned expected,
-                               unsigned read_interval, unsigned ack_mode) {
+                               unsigned read_interval, unsigned ack_mode, unsigned message_frames = 1,
+                               unsigned last_bytes = 0) {
   hls::stream<axis_word_t> stream;
   hls::stream<ack_word_t> loopback_ack, pair_ack;
   for (const Frame &frame : frames)
@@ -96,7 +101,8 @@ Received receive_acknowledging(const std::vector<Frame> &frames, unsigned size, 
   static data_t capture[CAPTURE_BEATS];
   Received received;
   eth_recv(stream, capture, received.status.data(), LOCAL_HI, LOCAL_LO, GROUP_HI, GROUP_LO, ETHERTYPE, size,
-           expected, 8, IDLE, SEED, read_interval, ack_mode, loopback_ack, pair_ack);
+           expected, 8, IDLE, SEED, read_interval, ack_mode, message_frames, last_bytes ? last_bytes : size,
+           loopback_ack, pair_ack);
   for (; !loopback_ack.empty(); loopback_ack.read()) received.loopback_acks++;
   for (; !pair_ack.empty(); pair_ack.read()) received.pair_acks++;
   return received;
@@ -300,6 +306,38 @@ void acknowledged_frames_are_timed_from_the_first_beat_to_the_acknowledgement() 
   }
 }
 
+void acknowledged_messages_are_timed_from_their_first_beat_to_the_acknowledgement() {
+  const char *test = __func__;
+  std::vector<Frame> sent;
+  auto tx = send_acknowledged(1500, 12, 4, ACK_PAIR, 1000, sent, 3, 548);
+  const unsigned beats = 2 * 24 + 9;
+  check(tx[TX_FRAMES] == 12 && sent.size() == 12, test, "frames");
+  check(tx[TX_ACKS] == 4 && tx[TX_ACK_TIMEOUT] == 0, test, "one acknowledgement per message");
+  check(tx[TX_LATENCY_MIN] == beats && tx[TX_LATENCY_MAX] == beats, test, "all beats of a message to its acknowledgement");
+  check(tx[TX_LATENCY_SUM_LO] == 4 * beats && tx[TX_LATENCY_SUM_HI] == 0, test, "latency sum");
+}
+
+void messages_end_with_their_last_frame_and_are_acknowledged_once() {
+  const char *test = __func__;
+  for (unsigned last : {548u, 40u, 1500u}) {
+    auto frames = send(1500, 12, 0, LOCAL_HI, LOCAL_LO, 0, 0, 3, last);
+    bool shapes = frames.size() == 12;
+    for (size_t f = 0; shapes && f < frames.size(); f++) {
+      const unsigned bytes = f % 3 == 2 ? last : 1500;
+      const unsigned beats = (bytes + 63) / 64;
+      shapes = frames[f].size() == beats && count_keep(frames[f].back().keep) == bytes - (beats - 1) * 64 &&
+               get_lane(frames[f].front().data, HDR_SIZE) == bytes;
+    }
+    check(shapes, test, "two body frames and the last frame per message");
+    std::vector<Frame> arrived;
+    for (const Frame &frame : frames) arrived.push_back(padded(frame));
+    auto rx = receive_acknowledging(arrived, 1500, 12, 1, ACK_PAIR, 3, last);
+    check(rx.status[RX_FRAMES] == 12 && rx.status[RX_LOST] == 0 && rx.status[RX_HEADER_ERRORS] == 0, test, "frames");
+    check(rx.status[RX_PAYLOAD_ERRORS] == 0 && rx.status[RX_LENGTH_ERRORS] == 0, test, "payload and length");
+    check(rx.pair_acks == 4 && rx.loopback_acks == 0, test, "one acknowledgement per message");
+  }
+}
+
 void missing_acknowledgement_ends_the_sender_after_the_timeout() {
   const char *test = __func__;
   std::vector<Frame> sent;
@@ -341,6 +379,8 @@ int main() {
   acknowledged_frames_are_timed_from_the_first_beat_to_the_acknowledgement();
   missing_acknowledgement_ends_the_sender_after_the_timeout();
   receiver_acknowledges_accepted_frames_on_the_selected_stream();
+  acknowledged_messages_are_timed_from_their_first_beat_to_the_acknowledgement();
+  messages_end_with_their_last_frame_and_are_acknowledged_once();
   if (failures) {
     std::printf("%d failing checks\n", failures);
     return EXIT_FAILURE;

@@ -359,7 +359,7 @@ One CMAC IP and one kernel are built per QSFP port, because the MAC site and the
 
 **Evaluation** renders the collected results with Quarto and Julia.
 - The chapters in `analysis/*.qmd` load the collected results through `analysis/results.jl` and plot them through `analysis/plots.jl`.
-- They cover link state, throughput of the traffic patterns, latency of single frames, frame sizes with short frames after gaps, traffic patterns per rank count, incast with burst depth, flow control, the soak and the resources of the compute units.
+- They cover link state, throughput of the traffic patterns, latency of single frames and messages, frame sizes with short frames after gaps, traffic patterns per rank count, incast with burst depth, flow control, the soak and the resources of the compute units.
 - `ci/collect-resources.py` reads the routed utilization of every compute unit from the system metadata of each collected xclbin with `xclbinutil` and `parse-vitis-report` into `kernel-resources.json`.
 - The hardware link runs `test/tcl/report_utilization.tcl` after routing, its hierarchical report of every EthernetFlow core adds the submodules to `kernel-resources.json`.
 - `ci/render-analysis.sh` collects the resources, runs `analysis/test_results.jl` and renders the book, `ETHERNET_FLOW_RESULTS_FILE` selects a collected `hpc-ci-results.json`, `ETHERNET_FLOW_JULIA_DEPOT` the Julia depot and `ETHERNET_FLOW_UV_CACHE` the uv cache of the report parser.

@@ -48,12 +48,14 @@ ITERATIONS=1
 PORTS=0+1
 CROSS_PORTS=1
 
-# One frame at a time, the receive kernel acknowledges it to the sender of the same port or of the other port.
+# One message at a time, the receive kernel acknowledges its last frame to the sender of the same port or of the other port.
+# A message of 9000 payload bytes in 64 byte frames ends with a 40 byte frame, which arrives padded.
 TARGET=sw_emu
 TOPOLOGY=loopback
 RUN_RANKS=1
 MODE=latency
 SIZES=64+1500
+MESSAGES=64+4096+9000
 PKTS=10
 ITERATIONS=1
 
@@ -62,6 +64,7 @@ TOPOLOGY=pair
 RUN_RANKS=1
 MODE=latency
 SIZES=64+1500
+MESSAGES=64+4096+9000
 PKTS=10
 ITERATIONS=1
 PORTS=0+1

@@ -14,6 +14,7 @@ if [[ -n "${PAUSE:-}" ]]; then flow_args+=(--pause "$PAUSE"); fi
 if [[ -n "${RX_INTERVAL:-}" ]]; then flow_args+=(--rx-interval "$RX_INTERVAL"); fi
 if [[ -n "${EXPECT_PAUSE:-}" ]]; then flow_args+=(--expect-pause "$EXPECT_PAUSE"); fi
 if [[ -n "${GROUP_MEMBERS:-}" ]]; then flow_args+=(--group-members "$GROUP_MEMBERS"); fi
+if [[ -n "${MESSAGES:-}" ]]; then flow_args+=(--messages "${MESSAGES//+/,}"); fi
 # Every listed port needs its link in the topology, pair always connects port 0 with port 1.
 links_per_fpga=1
 if [[ -n "${PORTS:-}" ]]; then

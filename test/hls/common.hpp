@@ -12,7 +12,7 @@ constexpr int LANES = DATA_WIDTH / 32;
 
 // The user bit carries the error mark of EthernetFlow at the last beat of a frame.
 using axis_word_t = ap_axiu<DATA_WIDTH, 1, 0, 0>;
-// One acknowledgement per frame, the data carries nothing.
+// One acknowledgement per message, the data carries nothing.
 using ack_word_t = ap_axiu<8, 0, 0, 0>;
 using data_t = ap_uint<DATA_WIDTH>;
 using keep_t = ap_uint<DATA_WIDTH_BYTES>;

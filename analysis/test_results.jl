@@ -82,28 +82,43 @@ end
     end
 end
 
-@testset "A result CSV without latency columns loads without acknowledgements" begin
+@testset "A result CSV without latency columns loads without acknowledgements and with the payload of one frame per message" begin
     mktempdir() do directory
         result = load_results(write_collection(directory))
         @test result.results.acks == [0, 0, 0] && result.results.port == [0, 0, 0]
         @test all(isnan, result.results.latency_mean_ns)
-        @test nrow(latency_summary(result.results)) == 0
+        @test result.results.message_bytes == result.results.size .- 32 && result.results.message_frames == [1, 1, 1]
+        @test nrow(latency_summary(result.results)) == 0 && nrow(message_summary(result.results)) == 0
     end
 end
 
 @testset "The latency summary weights the ports by their acknowledged frames" begin
-    results = DataFrame(label=["latency", "latency", "latency", "loop_latency", "bidir"], ranks=[3, 3, 3, 1, 3],
-                        size=fill(64, 5), role=["both", "both", "recv", "both", "both"],
-                        acks=[100, 300, 0, 50, 0], ack_timeout=zeros(Int, 5),
-                        latency_min_ns=[900.0, 950.0, NaN, 400.0, NaN],
-                        latency_mean_ns=[1000.0, 1200.0, NaN, 500.0, NaN],
-                        latency_max_ns=[2000.0, 1500.0, NaN, 600.0, NaN], ok=ones(Int, 5))
+    results = DataFrame(label=["latency", "latency", "latency", "loop_latency", "bidir", "messages"], ranks=[3, 3, 3, 1, 3, 3],
+                        size=fill(64, 6), role=["both", "both", "recv", "both", "both", "both"],
+                        acks=[100, 300, 0, 50, 0, 10], ack_timeout=zeros(Int, 6),
+                        latency_min_ns=[900.0, 950.0, NaN, 400.0, NaN, 900.0],
+                        latency_mean_ns=[1000.0, 1200.0, NaN, 500.0, NaN, 1000.0],
+                        latency_max_ns=[2000.0, 1500.0, NaN, 600.0, NaN, 1100.0], ok=ones(Int, 6))
     summary = sort(latency_summary(results), :label)
     @test summary.label == ["latency", "loop_latency"]
     @test summary.ports == [2, 1] && summary.frames == [400, 50]
     @test summary.min_ns == [900.0, 400.0] && summary.max_ns == [2000.0, 600.0]
     @test summary.mean_ns[1] ≈ (100 * 1000 + 300 * 1200) / 400
     @test all(summary.ok) && summary.timeouts == [0, 0]
+end
+
+@testset "The message summary keeps every frame size and payload with the payload bits over the mean latency" begin
+    results = DataFrame(label=["messages", "messages", "messages", "loop_messages", "latency"], ranks=[3, 3, 3, 1, 3],
+                        size=[64, 64, 1500, 64, 64], message_bytes=[4096, 4096, 4096, 4096, 32],
+                        message_frames=[128, 128, 3, 128, 1], role=fill("both", 5), acks=[10, 30, 40, 5, 100],
+                        ack_timeout=zeros(Int, 5), latency_min_ns=[40000.0, 41000.0, 4000.0, 39000.0, 900.0],
+                        latency_mean_ns=[40960.0, 40960.0, 4096.0, 40000.0, 1000.0],
+                        latency_max_ns=[42000.0, 50000.0, 5000.0, 41000.0, 1100.0], ok=ones(Int, 5))
+    summary = sort(message_summary(results), [:label, :size])
+    @test summary.label == ["loop_messages", "messages", "messages"] && summary.size == [64, 64, 1500]
+    @test summary.message_frames == [128, 128, 3] && summary.messages == [5, 40, 40] && summary.ports == [1, 2, 1]
+    @test summary.max_ns == [41000.0, 50000.0, 5000.0]
+    @test summary.gbps ≈ [4096 * 8 / 40000, 4096 * 8 / 40960, 4096 * 8 / 4096]
 end
 
 @testset "The case summary totals the receivers and keeps the worst sender stall" begin

@@ -37,6 +37,8 @@ struct RankRecord {
   uint32_t non_member = 0;
   uint32_t tolerate_link_errors = 0;
   uint32_t acknowledged = 0;
+  uint32_t message_bytes = 0;
+  uint32_t message_frames = 1;
   uint32_t tx[ethernet_flow_test::TX_WORDS] = {};
   uint32_t rx[ethernet_flow_test::RX_WORDS] = {};
   Counters mac;
@@ -46,7 +48,8 @@ struct RankRecord {
   static uint64_t pair(const uint32_t *words, unsigned lo) {
     return uint64_t(words[lo]) | (uint64_t(words[lo + 1]) << 32);
   }
-  uint32_t frames() const { return packets * iterations; }
+  uint32_t messages() const { return packets * iterations; }
+  uint32_t frames() const { return messages() * message_frames; }
   uint64_t recv_bytes() const { return pair(rx, ethernet_flow_test::RX_BYTES_LO); }
   uint64_t recv_beats() const { return pair(rx, ethernet_flow_test::RX_BEATS_LO); }
   uint64_t sent_beats() const { return pair(tx, ethernet_flow_test::TX_BEATS_LO); }
@@ -61,7 +64,7 @@ struct RankRecord {
     return cycles && clock_hz ? recv_bytes() * 8.0 / (double(cycles) / clock_hz) / 1e9 : 0.0;
   }
   double host_gbps() const { return host_elapsed_s > 0.0 ? recv_bytes() * 8.0 / host_elapsed_s / 1e9 : 0.0; }
-  // A frame's latency runs from its first beat in the sender to the acknowledgement of the receiver on the same card.
+  // A message's latency runs from the first beat of its first frame in the sender to the acknowledgement of its last frame by the receiver on the same card.
   double latency_ns(uint64_t cycles) const { return clock_hz ? cycles * 1e9 / clock_hz : 0.0; }
   double latency_mean_ns() const {
     const uint32_t acks = tx[ethernet_flow_test::TX_ACKS];
@@ -88,7 +91,7 @@ struct RankRecord {
     // A frame above the transmit limit leaves cut and marked, so it never arrives intact.
     if ((role & ROLE_SEND) && mac_present && mac.tx_oversize_frames != 0) return false;
     if (acknowledged && (role & ROLE_SEND) &&
-        (tx[ethernet_flow_test::TX_ACKS] != frames() || tx[ethernet_flow_test::TX_ACK_TIMEOUT] != 0))
+        (tx[ethernet_flow_test::TX_ACKS] != messages() || tx[ethernet_flow_test::TX_ACK_TIMEOUT] != 0))
       return false;
     if (link_errors()) {
       // One damaged header can disturb the loss, order and error counts, but each damaged frame removes at most itself.
@@ -179,7 +182,7 @@ inline void print_csv_header(std::ostream &out) {
          "link_rx_status,link_rx_aligned,link_rx_misaligned,link_rx_aligned_err,link_rx_hi_ber,"
          "link_rx_remote_fault,link_rx_local_fault,link_rx_got_signal_os,link_tx_local_fault,"
          "pause,rx_interval,cmac_rx_filtered,non_member,port,acks,ack_timeout,latency_min_ns,latency_mean_ns,"
-         "latency_max_ns,recv_marked,cmac_tx_oversize,cmac_rx_marked,";
+         "latency_max_ns,recv_marked,cmac_tx_oversize,cmac_rx_marked,message_bytes,message_frames,";
   print_counter_header(out);
   out << '\n';
 }
@@ -213,14 +216,16 @@ inline void print_csv_row(std::ostream &out, const std::string &label, const std
       << ',' << r.non_member << ',' << r.port << ',' << r.tx[TX_ACKS] << ',' << r.tx[TX_ACK_TIMEOUT] << ','
       << std::setprecision(1) << r.latency_ns(r.tx[TX_LATENCY_MIN]) << ',' << r.latency_mean_ns() << ','
       << r.latency_ns(r.tx[TX_LATENCY_MAX]) << ',' << r.rx[RX_MARKED] << ',' << r.mac.tx_oversize_frames << ','
-      << r.mac.rx_marked_frames << ',';
+      << r.mac.rx_marked_frames << ',' << r.message_bytes << ',' << r.message_frames << ',';
   print_counter_values(out, r.mac);
   out << '\n';
 }
 
 inline void print_summary(std::ostream &out, const std::string &label, const RankRecord &r) {
   using namespace ethernet_flow_test;
-  out << "[rank " << r.rank << " port " << r.port << "] " << label << " size=" << r.size << " packets=" << r.packets
+  out << "[rank " << r.rank << " port " << r.port << "] " << label << " size=" << r.size;
+  if (r.acknowledged) out << " message=" << r.message_bytes << " bytes in " << r.message_frames << " frames";
+  out << " packets=" << r.packets
       << " iterations=" << r.iterations << " role=" << role_name(r.role) << " sent=" << r.tx[TX_FRAMES]
       << " stalls=" << RankRecord::pair(r.tx, TX_STALL_CYCLES_LO) << " recv=" << r.rx[RX_FRAMES] << "/"
       << r.expected_frames << " lost=" << r.rx[RX_LOST] << " reordered=" << r.rx[RX_REORDERED]

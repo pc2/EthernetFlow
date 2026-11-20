@@ -64,13 +64,14 @@ extern "C" {
 // Receives frames until the expected count arrives or the stream stays idle, checking
 // addresses, headers, lengths, per source sequence numbers and the payload pattern.
 // A read interval above one reads at most one beat in that many cycles, so the receiver falls behind the link.
-// ack_mode loopback or pair acknowledges every accepted frame to the send kernel of the same or the other port.
+// Every message_frames accepted frames form a message whose last frame carries last_frame_bytes, the others packet_size bytes.
+// ack_mode loopback or pair acknowledges the last frame of every message to the send kernel of the same or the other port.
 // Accepted frames with the error mark of EthernetFlow at their last beat count as marked.
 void eth_recv(hls::stream<axis_word_t> &rx_axis, data_t *capture_mem, unsigned *status, unsigned local_mac_hi,
               unsigned local_mac_lo, unsigned group_mac_hi, unsigned group_mac_lo, unsigned ethertype,
               unsigned packet_size, unsigned expected_frames, unsigned capture_beats, unsigned idle_timeout_cycles,
-              unsigned pattern_seed, unsigned read_interval, unsigned ack_mode, hls::stream<ack_word_t> &loopback_ack,
-              hls::stream<ack_word_t> &pair_ack) {
+              unsigned pattern_seed, unsigned read_interval, unsigned ack_mode, unsigned message_frames,
+              unsigned last_frame_bytes, hls::stream<ack_word_t> &loopback_ack, hls::stream<ack_word_t> &pair_ack) {
 #pragma HLS INTERFACE axis port = rx_axis
 #pragma HLS INTERFACE m_axi port = capture_mem offset = slave bundle = gmem0
 #pragma HLS INTERFACE m_axi port = status offset = slave bundle = gmem1
@@ -86,21 +87,28 @@ void eth_recv(hls::stream<axis_word_t> &rx_axis, data_t *capture_mem, unsigned *
 #pragma HLS INTERFACE s_axilite port = pattern_seed
 #pragma HLS INTERFACE s_axilite port = read_interval
 #pragma HLS INTERFACE s_axilite port = ack_mode
+#pragma HLS INTERFACE s_axilite port = message_frames
+#pragma HLS INTERFACE s_axilite port = last_frame_bytes
 #pragma HLS INTERFACE axis port = loopback_ack
 #pragma HLS INTERFACE axis port = pair_ack
 #pragma HLS INTERFACE s_axilite port = return
 
   // A frame below 60 bytes arrives padded to 60 bytes.
-  const unsigned frame_bytes = packet_size < PADDED_FRAME_BYTES ? PADDED_FRAME_BYTES : packet_size;
-  const unsigned beats_per_frame = (frame_bytes + DATA_WIDTH_BYTES - 1) / DATA_WIDTH_BYTES;
-  const unsigned last_bytes = frame_bytes - (beats_per_frame - 1) * DATA_WIDTH_BYTES;
+  const unsigned message_length = message_frames > 1 ? message_frames : 1;
+  const unsigned body_bytes = packet_size < PADDED_FRAME_BYTES ? PADDED_FRAME_BYTES : packet_size;
+  const unsigned body_beats = (body_bytes + DATA_WIDTH_BYTES - 1) / DATA_WIDTH_BYTES;
+  const keep_t body_last_keep = keep_for_bytes(body_bytes - (body_beats - 1) * DATA_WIDTH_BYTES);
+  const unsigned tail_bytes = last_frame_bytes < PADDED_FRAME_BYTES ? PADDED_FRAME_BYTES : last_frame_bytes;
+  const unsigned tail_beats = (tail_bytes + DATA_WIDTH_BYTES - 1) / DATA_WIDTH_BYTES;
+  const keep_t tail_last_keep = keep_for_bytes(tail_bytes - (tail_beats - 1) * DATA_WIDTH_BYTES);
   const keep_t full_keep = ~keep_t(0);
-  const keep_t last_keep = keep_for_bytes(last_bytes);
   const ap_uint<48> local_mac = mac_address(local_mac_hi, local_mac_lo);
   const ap_uint<48> group_mac = mac_address(group_mac_hi, group_mac_lo);
   const ap_uint<48> broadcast_mac = ~ap_uint<48>(0);
   // The first beat carries the Ethernet and benchmark headers in front of the pattern, the padding of a short frame is no pattern.
-  const data_t first_beat_mask = ~byte_mask(keep_for_bytes(PAYLOAD_OFFSET)) & byte_mask(keep_for_bytes(packet_size));
+  // One mask serves both frame sizes of a message, so it ends at the shorter one.
+  const unsigned pattern_bytes = packet_size < last_frame_bytes ? packet_size : last_frame_bytes;
+  const data_t first_beat_mask = ~byte_mask(keep_for_bytes(PAYLOAD_OFFSET)) & byte_mask(keep_for_bytes(pattern_bytes));
   const unsigned capture_limit = capture_beats < CAPTURE_BEATS ? capture_beats : CAPTURE_BEATS;
 
   Accounting acc;
@@ -116,6 +124,13 @@ void eth_recv(hls::stream<axis_word_t> &rx_axis, data_t *capture_mem, unsigned *
   ap_uint<64> beats = 0, bytes = 0, cycle = 0, first_cycle = 0, last_cycle = 0;
   unsigned beat_in_frame = 0, frame_sequence = 0, frame_source = 0;
   bool frame_accepted = false, frame_valid = false, frame_length_error = false;
+  // The shape of the next accepted frame changes at the end of an accepted frame, so the beat checks only read registers.
+  // The tail flag marks the last frame of a message, remaining counts the frames left in the message including the current one.
+  unsigned remaining = message_length;
+  bool tail = message_length == 1;
+  unsigned expected_size = tail ? last_frame_bytes : packet_size;
+  unsigned expected_beats = tail ? tail_beats : body_beats;
+  keep_t expected_last_keep = tail ? tail_last_keep : body_last_keep;
   FrameEnd end;
   Deferred deferred;
   unsigned frames_before = 0, idle_before = 0;
@@ -156,7 +171,7 @@ recv_loop:
           sequence = get_lane(word.data, HDR_SEQUENCE);
           source = get_lane(word.data, HDR_SOURCE);
           valid = accepted && get_lane(word.data, HDR_MAGIC) == MAGIC &&
-                  get_lane(word.data, HDR_SIZE) == packet_size && source < MAX_SOURCES &&
+                  get_lane(word.data, HDR_SIZE) == expected_size && source < MAX_SOURCES &&
                   keep.bit(PAYLOAD_OFFSET - 1);
           length_error = false;
         }
@@ -168,8 +183,8 @@ recv_loop:
             capture[captured] = word.data;
             captured++;
           }
-          if (word.last ? (beat_in_frame + 1 != beats_per_frame || keep != last_keep)
-                        : (beat_in_frame + 1 >= beats_per_frame))
+          if (word.last ? (beat_in_frame + 1 != expected_beats || keep != expected_last_keep)
+                        : (beat_in_frame + 1 >= expected_beats))
             length_error = true;
         }
         if (word.last) {
@@ -182,8 +197,14 @@ recv_loop:
             ack.keep = 1;
             ack.strb = 1;
             ack.last = 1;
-            if (ack_mode == ACK_LOOPBACK) loopback_ack.write_nb(ack);
-            if (ack_mode == ACK_PAIR) pair_ack.write_nb(ack);
+            if (tail && ack_mode == ACK_LOOPBACK) loopback_ack.write_nb(ack);
+            if (tail && ack_mode == ACK_PAIR) pair_ack.write_nb(ack);
+            const bool next_tail = tail ? message_length == 1 : remaining == 2;
+            remaining = tail ? message_length : remaining - 1;
+            tail = next_tail;
+            expected_size = next_tail ? last_frame_bytes : packet_size;
+            expected_beats = next_tail ? tail_beats : body_beats;
+            expected_last_keep = next_tail ? tail_last_keep : body_last_keep;
           } else {
             foreign++;
           }

@@ -53,6 +53,28 @@ ITERATIONS=1
 STRICT=1
 FIXED_LINKS=1
 
+# One message at a time on the same path, MESSAGES lists the payloads and every message takes as many frames of every frame size as it needs.
+TEST=messages
+RUN_RANKS=3
+PORTS=0+1
+SIZES=64+256+1024+1500+4096+9000
+MESSAGES=64+128+256+512+1024+2048+4096+8192+16384+32768+65536+131072+262144+524288+1048576
+PKTS=10000
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
+# The same messages looped back inside the transceivers, without the switch.
+TEST=loop_messages
+RUN_RANKS=1
+PORTS=0+1
+SIZES=64+256+1024+1500+4096+9000
+MESSAGES=64+128+256+512+1024+2048+4096+8192+16384+32768+65536+131072+262144+524288+1048576
+PKTS=10000
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
 # Frames below 60 bytes arrive padded, the switch drops the 9600 byte frames above the transmit limit.
 TEST=sizes
 RUN_RANKS=3

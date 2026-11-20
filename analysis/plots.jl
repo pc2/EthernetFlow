@@ -94,7 +94,8 @@ end
 
 # The patterns of the throughput comparison, the latency series and the names their legends show.
 const PATTERNS = ["unicast", "bidir", "incast", "multicast"]
-const LATENCY_NAMES = Dict("latency" => "through the switch", "loop_latency" => "transceiver loopback")
+const LATENCY_NAMES = Dict("latency" => "through the switch", "loop_latency" => "transceiver loopback",
+                           "messages" => "through the switch", "loop_messages" => "transceiver loopback")
 
 # Lowest or summed receiver throughput of every pattern per frame size as grouped bars.
 # With line rate marks a short line over each group marks the line rate of one port.
@@ -141,6 +142,33 @@ function plot_latency_over_size(latency)
     Legend(fig[1, 2], ax, framevisible=false)
     fig
 end
+
+const MESSAGE_TICKS = [64, 256, 1024, 4096, 16384, 65536, 262144, 1048576]
+const MESSAGE_LABELS = ["64 B", "256 B", "1 KiB", "4 KiB", "16 KiB", "64 KiB", "256 KiB", "1 MiB"]
+
+# Mean latency or throughput of the acknowledged messages of one test over the message size with one series per frame size.
+# Every frame size keeps its color across the tests of the summary.
+# A message that fits one frame is a single frame, so the series of the larger frame sizes coincide there.
+function plot_messages(messages, test, metric)
+    latency = metric == :latency
+    fig, ax = figure("Message payload", latency ? "Mean latency [µs]" : "Payload throughput [Gbit/s]", xscale=log2)
+    latency && (ax.yscale = log10)
+    ax.title = LATENCY_NAMES[test]
+    ax.xticks = (MESSAGE_TICKS, MESSAGE_LABELS)
+    data = messages[messages.label .== test, :]
+    for (index, size) in enumerate(sort(unique(messages.size)))
+        series = sort(data[data.size .== size, :], :message_bytes)
+        nrow(series) == 0 && continue
+        scatterlines!(ax, series.message_bytes, latency ? series.mean_ns ./ 1000 : series.gbps,
+                      color=SERIES[min(index, length(SERIES))], linewidth=2, markersize=8, label="$size bytes")
+    end
+    latency || ylims!(ax, 0, 105)
+    Legend(fig[1, 2], ax, "Frame size", framevisible=false)
+    fig
+end
+
+plot_message_latency(messages, test) = plot_messages(messages, test, :latency)
+plot_message_throughput(messages, test) = plot_messages(messages, test, :throughput)
 
 # Longest paused share of a sender per flow control test as bars grouped by test with one bar per frame size.
 # Cases without flow control never pause, the tables list them.

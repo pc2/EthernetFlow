@@ -5,15 +5,17 @@ from pathlib import Path
 
 DIRECT_TESTS = {'check_direct', 'direct', 'pause', 'pfc', 'nopause'}
 PAIR_TESTS = {'check_pair', 'pair'}
-LOOP_TESTS = {'loop_pause', 'loop_pfc', 'loop_nopause', 'loop_latency', 'loop_late_receiver'}
+LOOP_TESTS = {'loop_pause', 'loop_pfc', 'loop_nopause', 'loop_latency', 'loop_messages', 'loop_late_receiver'}
+MESSAGE_TESTS = {'messages', 'loop_messages'}
 TESTS = DIRECT_TESTS | PAIR_TESTS | LOOP_TESTS | {'check_link', 'unicast', 'bidir', 'incast', 'multicast', 'groups', 'sizes',
                                      'depth', 'soak', 'pfc_switch', 'pfc_incast', 'dual', 'gaps', 'latency',
-                                     'late_receiver'}
+                                     'messages', 'late_receiver'}
 PAUSE_VALUES = {'off', 'global'} | {str(priority) for priority in range(8)}
 MODES = {'unicast', 'bidir', 'multicast', 'incast', 'latency'}
 TARGETS = {'sw_emu', 'hw_emu'}
 TOPOLOGIES = {'loopback', 'direct', 'switch', 'pair'}
 MIN_FRAME, MAX_FRAME, MAX_RANKS = 32, 16384, 10
+HEADER_BYTES, MAX_MESSAGE = 32, 2**31
 
 
 def groups(path):
@@ -36,13 +38,24 @@ def numbers(text, name, low, high):
     return [int(item) for item in text.split('+')]
 
 
+def message_frames(message, size):
+    """Frames of one message, every frame carries the headers in front of its share of the payload."""
+    if size <= HEADER_BYTES:
+        raise ValueError('messages need frames above {} bytes'.format(HEADER_BYTES))
+    return -(-message // (size - HEADER_BYTES))
+
+
 def check_run(combination, keys, optional=frozenset()):
     if not keys <= set(combination) <= keys | optional:
         raise ValueError('unexpected keys {}'.format(sorted(combination)))
     sizes = numbers(combination['SIZES'], 'frame size', MIN_FRAME, MAX_FRAME)
     packets = numbers(combination['PKTS'], 'frame count', 1, 2**32 - 1)
     iterations = numbers(combination['ITERATIONS'], 'iterations', 1, 2**32 - 1)[0]
-    if max(packets) * iterations > 2**32 - 1:
+    frames = 1
+    if 'MESSAGES' in combination:
+        messages = numbers(combination['MESSAGES'], 'message payload', 1, MAX_MESSAGE)
+        frames = max(message_frames(message, size) for message in messages for size in sizes)
+    if max(packets) * iterations * frames > 2**32 - 1:
         raise ValueError('frames per sender exceed 32 bits')
     return sizes, packets
 
@@ -51,8 +64,11 @@ def main(directory):
     directory = Path(directory)
     count = 0
     for combination in groups(directory / 'hw-run.txt'):
-        check_run(combination, {'TEST', 'RUN_RANKS', 'SIZES', 'PKTS', 'ITERATIONS', 'STRICT'}, {'PORTS', 'FIXED_LINKS'})
+        check_run(combination, {'TEST', 'RUN_RANKS', 'SIZES', 'PKTS', 'ITERATIONS', 'STRICT'},
+                  {'PORTS', 'FIXED_LINKS', 'MESSAGES'})
         test, ranks = combination['TEST'], int(combination['RUN_RANKS'])
+        if ('MESSAGES' in combination) != (test in MESSAGE_TESTS):
+            raise ValueError('MESSAGES belongs to the message tests and they need it')
         if combination.get('PORTS', '0') not in ('0', '1', '0+1'):
             raise ValueError('PORTS must be 0, 1 or 0+1')
         if combination.get('FIXED_LINKS', '0') not in ('0', '1'):
@@ -78,8 +94,8 @@ def main(directory):
             raise ValueError('incast through the switch needs at least two senders')
         if test == 'groups' and ranks < 3:
             raise ValueError('groups need a sender, a member and a non-member')
-        if test == 'latency' and combination.get('PORTS') != '0+1':
-            raise ValueError('latency sends from one port of a card to its other port, so it needs both ports')
+        if test in ('latency', 'messages') and combination.get('PORTS') != '0+1':
+            raise ValueError('{} sends from one port of a card to its other port, so it needs both ports'.format(test))
         if combination['STRICT'] not in ('0', '1'):
             raise ValueError('STRICT must be 0 or 1')
         count += 1
@@ -87,8 +103,10 @@ def main(directory):
     count = 0
     for combination in groups(directory / 'emu-run.txt'):
         check_run(combination, {'TARGET', 'TOPOLOGY', 'RUN_RANKS', 'MODE', 'SIZES', 'PKTS', 'ITERATIONS'},
-                  {'PAUSE', 'RX_INTERVAL', 'EXPECT_PAUSE', 'GROUP_MEMBERS', 'PORTS', 'CROSS_PORTS'})
+                  {'PAUSE', 'RX_INTERVAL', 'EXPECT_PAUSE', 'GROUP_MEMBERS', 'PORTS', 'CROSS_PORTS', 'MESSAGES'})
         topology, ranks = combination['TOPOLOGY'], int(combination['RUN_RANKS'])
+        if 'MESSAGES' in combination and combination['MODE'] != 'latency':
+            raise ValueError('MESSAGES needs the latency mode')
         if combination.get('PAUSE', 'global') not in PAUSE_VALUES:
             raise ValueError('PAUSE must be off, global or a priority from 0 to 7')
         numbers(combination.get('RX_INTERVAL', '1'), 'read interval', 1, 1024)

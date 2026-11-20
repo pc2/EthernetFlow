@@ -38,10 +38,12 @@ public:
       : kernel(device, uuid, "eth_send:{eth_send_" + std::to_string(port) + "}"),
         status_bo(device, ethernet_flow_test::TX_WORDS * sizeof(uint32_t), xrt::bo::flags::normal, kernel.group_id(1)) {}
 
-  // The acknowledgement streams are kernel arguments 15 and 16, the link connects them.
+  // The acknowledgement streams are kernel arguments 17 and 18, the link connects them.
+  // Every message_frames frames form a message whose last frame carries last_bytes, zero keeps it at size.
   void start(MacAddress dst, MacAddress src, uint32_t ethertype, uint32_t size, uint32_t frames, uint32_t source,
              uint32_t seed, uint32_t gap_frames = 0, uint32_t gap_cycles = 0,
-             uint32_t ack_mode = ethernet_flow_test::ACK_NONE, uint32_t ack_timeout_cycles = 0) {
+             uint32_t ack_mode = ethernet_flow_test::ACK_NONE, uint32_t ack_timeout_cycles = 0,
+             uint32_t message_frames = 1, uint32_t last_bytes = 0) {
     run = xrt::run(kernel);
     run.set_arg(1, status_bo);
     run.set_arg(2, dst.hi);
@@ -57,6 +59,8 @@ public:
     run.set_arg(12, gap_cycles);
     run.set_arg(13, ack_mode);
     run.set_arg(14, ack_timeout_cycles);
+    run.set_arg(15, message_frames);
+    run.set_arg(16, last_bytes ? last_bytes : size);
     run.start();
   }
 
@@ -82,10 +86,11 @@ public:
         capture_bo(device, ethernet_flow_test::CAPTURE_BEATS * ethernet_flow_test::DATA_BYTES, xrt::bo::flags::normal, kernel.group_id(1)),
         status_bo(device, ethernet_flow_test::RX_WORDS * sizeof(uint32_t), xrt::bo::flags::normal, kernel.group_id(2)) {}
 
-  // The acknowledgement streams are kernel arguments 15 and 16, the link connects them.
+  // The acknowledgement streams are kernel arguments 17 and 18, the link connects them.
+  // Every message_frames frames form a message whose last frame carries last_bytes, zero keeps it at size.
   void start(MacAddress local, MacAddress group, uint32_t ethertype, uint32_t size, uint32_t expected_frames,
              uint32_t capture_beats, uint32_t idle_timeout_cycles, uint32_t seed, uint32_t read_interval = 1,
-             uint32_t ack_mode = ethernet_flow_test::ACK_NONE) {
+             uint32_t ack_mode = ethernet_flow_test::ACK_NONE, uint32_t message_frames = 1, uint32_t last_bytes = 0) {
     run = xrt::run(kernel);
     run.set_arg(1, capture_bo);
     run.set_arg(2, status_bo);
@@ -101,6 +106,8 @@ public:
     run.set_arg(12, seed);
     run.set_arg(13, read_interval);
     run.set_arg(14, ack_mode);
+    run.set_arg(15, message_frames);
+    run.set_arg(16, last_bytes ? last_bytes : size);
     run.start();
   }
 

@@ -20,7 +20,9 @@ It ends when the expected frame count arrived or when the stream stayed idle for
 The sender counts frames, beats, stalled cycles while the kernel withholds ready and its active cycles.
 `--gap-frames N` lets the senders of the measured cases pause for `--gap-cycles` kernel cycles after every N frames, so the TX FIFO runs empty and the next frame starts into an empty FIFO.
 In the latency mode the sender sends one frame at a time and waits until the receive kernel on the same card acknowledges it over an on chip stream, from the same port for a looped port and from the other port with `--cross-ports`.
-The sender counts the kernel cycles from the first beat of every frame to its acknowledgement and reports the acknowledgements with the minimum, mean and maximum latency, a missing acknowledgement ends the sender after the idle timeout.
+`--messages` lists message payloads instead, every frame carries the 32 bytes of the Ethernet and benchmark headers in front of its share of the payload, so a message takes as many frames of every frame size as it needs and the last frame carries the rest.
+The receiver then acknowledges only the last frame of every message and `--packets` counts messages.
+The sender counts the kernel cycles from the first beat of every frame or message to its acknowledgement and reports the acknowledgements with the minimum, mean and maximum latency, a missing acknowledgement ends the sender after the idle timeout.
 Both kernels write their counters to a small status buffer that the host reads after each case.
 
 The host samples all counters of the kernel around every case, among them good and bad packets and bytes, FCS, code and length errors, transmit underflows, BIP-8 errors per PCS lane, link events, pause frames per class, frames dropped and cut at the receive FIFO and the pause requests the kernel raised, plus the link state bits.
@@ -34,7 +36,7 @@ Rank zero gathers all records and writes one CSV row per rank and case, the thro
 | `bidir` | Every rank sends to the next rank. | Every rank. |
 | `multicast` | Rank zero sends to the group MAC. | Every other rank. |
 | `incast` | Every other rank sends to rank zero. | Rank zero expects the sum of all senders. |
-| `latency` | Every rank sends one frame at a time to its own card, from port p to port 1 - p with `--cross-ports`, otherwise back to the looped port. | The same rank, which acknowledges every frame to its sender. |
+| `latency` | Every rank sends one frame or message at a time to its own card, from port p to port 1 - p with `--cross-ports`, otherwise back to the looped port. | The same rank, which acknowledges every frame or the last frame of every message to its sender. |
 
 A run takes lists of frame sizes and frame counts and measures their cross product, each case repeats its burst for the given iterations.
 A link counts as up once it stays aligned without local or remote fault for half a second.
@@ -155,8 +157,10 @@ A sending row fails when the transmit limit cut its frames, the summary line cou
 | `loop_late_receiver` | 1 | The same on both ports of one card looped back inside the transceivers, strict. |
 | `latency` | 3 | One frame at a time from one port of every card to its other port through the switch, strict. |
 | `loop_latency` | 1 | The same frames looped back inside the transceivers of both ports of one card, strict. |
+| `messages` | 3 | One message at a time on the path of `latency` with payloads from 64 bytes to 1 MiB in frames of six sizes, strict. |
+| `loop_messages` | 1 | The same messages looped back inside the transceivers, strict. |
 
-The matrix in `ci/matrix/hw-run.txt` defines 19 jobs with `FIXED_LINKS=1`, so CI runs the switch cases on both ports of all three cards of n2fpga01 and the loopback cases on both ports of one card, `ci/check_matrix.py` validates it.
+The matrix in `ci/matrix/hw-run.txt` defines 21 jobs with `FIXED_LINKS=1`, so CI runs the switch cases on both ports of all three cards of n2fpga01 and the loopback cases on both ports of one card, `ci/check_matrix.py` validates it.
 The switch keeps the six ports of n2fpga01 in one VLAN with priority flow control on priority 3, so every case except `sizes` and `loop_nopause` runs strict.
 The direct, pair and multi node cases stay in the matrix as comments for nodes behind the optical switch.
 The CI pipeline and the evaluation book are described in the [library README](../README.md).
