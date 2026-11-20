@@ -13,9 +13,9 @@ const RANK_SLOT = Dict(2 => 1, 3 => 2, 5 => 3, 6 => 4, 9 => 5)
 test_color(test) = SERIES[get(TEST_SLOT, test, length(SERIES))]
 rank_color(ranks) = SERIES[get(RANK_SLOT, ranks, length(SERIES))]
 
-function figure(xlabel, ylabel; xscale=identity)
+function figure(xlabel, ylabel; xscale=identity, yscale=identity)
     fig = Figure(size=(850, 440), fontsize=14, backgroundcolor=:white)
-    ax = Axis(fig[1, 1]; xlabel, ylabel, xscale,
+    ax = Axis(fig[1, 1]; xlabel, ylabel, xscale, yscale,
               xgridcolor=GRID, ygridcolor=GRID, xlabelcolor=INK, ylabelcolor=INK,
               xticklabelcolor=INK, yticklabelcolor=INK, topspinevisible=false, rightspinevisible=false,
               leftspinecolor=MUTED, bottomspinecolor=MUTED)
@@ -151,8 +151,8 @@ const MESSAGE_LABELS = ["64 B", "256 B", "1 KiB", "4 KiB", "16 KiB", "64 KiB", "
 # A message that fits one frame is a single frame, so the series of the larger frame sizes coincide there.
 function plot_messages(messages, test, metric)
     latency = metric == :latency
-    fig, ax = figure("Message payload", latency ? "Mean latency [µs]" : "Payload throughput [Gbit/s]", xscale=log2)
-    latency && (ax.yscale = log10)
+    fig, ax = figure("Message payload", latency ? "Mean latency [µs]" : "Payload throughput [Gbit/s]", xscale=log2,
+                     yscale=latency ? log10 : identity)
     ax.title = LATENCY_NAMES[test]
     ax.xticks = (MESSAGE_TICKS, MESSAGE_LABELS)
     data = messages[messages.label .== test, :]
