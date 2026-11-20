@@ -52,14 +52,15 @@ target_link_libraries(host_ethernet_flow_test PRIVATE
 target_compile_options(host_ethernet_flow_test PRIVATE -Wall -g)
 add_custom_target(host DEPENDS host_ethernet_flow_test)
 
-set(KERNEL_HEADERS ${CMAKE_CURRENT_SOURCE_DIR}/hls/common.hpp ${CMAKE_CURRENT_SOURCE_DIR}/hls/protocol.hpp)
+set(KERNEL_HEADERS ${CMAKE_CURRENT_SOURCE_DIR}/hls/common.hpp ${CMAKE_CURRENT_SOURCE_DIR}/hls/protocol.hpp
+    ${ETHERNET_FLOW_FRAME_HEADER})
 
 function(add_hls_kernel name target)
     set(xo "${CMAKE_BINARY_DIR}/${name}_${target}.xo")
     add_custom_command(
         OUTPUT ${xo}
         COMMAND v++ --compile --platform ${FPGA_PLATFORM} --target ${target} --save-temps
-                -I${CMAKE_CURRENT_SOURCE_DIR}/hls
+                -I${ETHERNET_FLOW_INCLUDE_DIR} -I${CMAKE_CURRENT_SOURCE_DIR}/hls
                 --temp_dir ${CMAKE_BINARY_DIR}/_x_${name}_${target}
                 --kernel ${name}
                 --output ${xo}

@@ -18,6 +18,8 @@
 #
 # Provides:
 #   EthernetFlow::host           - INTERFACE target exposing the host-side header
+#   ETHERNET_FLOW_INCLUDE_DIR    - include directory of the host API and the frame helpers of HLS kernels
+#   ETHERNET_FLOW_FRAME_HEADER   - path of EthernetFlowFrame.hpp as a dependency of the kernel builds
 #   ETHERNET_FLOW_XOS_HW         - list of hw .xo paths
 #   ETHERNET_FLOW_XOS_HW_EMU     - list of hw_emu .xo paths
 #   ETHERNET_FLOW_XO_SW_EMU      - sw_emu .xo path
@@ -44,6 +46,8 @@ find_path(ETHERNET_FLOW_INCLUDE_DIR
     PATHS "${ETHERNET_FLOW_DIR}/include"
     NO_DEFAULT_PATH
 )
+
+set(ETHERNET_FLOW_FRAME_HEADER "${ETHERNET_FLOW_INCLUDE_DIR}/EthernetFlowFrame.hpp")
 
 set(ETHERNET_FLOW_XOS_HW
     "${ETHERNET_FLOW_BUILD_DIR}/ethernet_flow_hw_0.xo"

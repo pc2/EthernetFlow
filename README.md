@@ -11,6 +11,7 @@ Tested on the Alveo U280 with XRT 2.16.
 - [Features](#features)
 - [Quick start](#quick-start)
 - [Stream interface](#stream-interface)
+- [HLS helpers](#hls-helpers)
 - [Host API](#host-api)
 - [Build parameters](#build-parameters)
 - [Behavior](#behavior)
@@ -44,6 +45,9 @@ LDFLAGS  += -L$(XILINX_XRT)/lib -lxrt_coreutil -luuid
 my_host: my_host.cpp $(ETHERNET_FLOW_HEADER)
 	$(CXX) -o $@ $< $(CXXFLAGS) $(LDFLAGS)
 
+my_kernel.xo: my_kernel.cpp $(ETHERNET_FLOW_FRAME_HEADER)
+	v++ --compile --target hw --platform $(PLATFORM) $(ETHERNET_FLOW_INCLUDE) --kernel my_kernel --output $@ $<
+
 my_design.xclbin: $(ETHERNET_FLOW_XOS_HW) my_kernel.xo link.cfg
 	v++ --link --target hw --platform $(PLATFORM) --config link.cfg --output $@ \
 	    $(firstword $(ETHERNET_FLOW_XOS_HW)) my_kernel.xo
@@ -55,7 +59,8 @@ my_design.xclbin: $(ETHERNET_FLOW_XOS_HW) my_kernel.xo link.cfg
 | `ETHERNET_FLOW_XO_SW_EMU` | The pipe kernel that replaces both ports in sw_emu |
 | `ETHERNET_FLOW_SWITCH`, `ETHERNET_FLOW_TOPOMUX` | Software switch and topology launcher of the emulation |
 | `ETHERNET_FLOW_DPI_SRC` | DPI-C source the hw_emu link needs through `--vivado.prop "fileset.sim_1.{xsim.compile.xsc.more_options}={<path>}"` |
-| `ETHERNET_FLOW_INCLUDE`, `ETHERNET_FLOW_HEADER` | Include flag and header path of the host API |
+| `ETHERNET_FLOW_INCLUDE` | Include flag of the host API and the [HLS helpers](#hls-helpers) |
+| `ETHERNET_FLOW_HEADER`, `ETHERNET_FLOW_FRAME_HEADER` | Paths of both headers as prerequisites of the host and kernel builds |
 
 The targets `ethernet_flow_hw`, `ethernet_flow_hw_emu`, `ethernet_flow_sw_emu` and `ethernet_flow_switch` run the library Makefile with the [build parameters](#build-parameters).
 
@@ -73,6 +78,7 @@ ethernet_flow_build_hw()
 `find_package(EthernetFlow)` defines `EthernetFlow::host`, the variables of the Make table and the functions `ethernet_flow_build_hw()`, `ethernet_flow_build_hw_emu()`, `ethernet_flow_build_sw_emu()` and `ethernet_flow_build_switch()`.
 The kernels build in `${CMAKE_BINARY_DIR}/ethernet-flow` unless `ETHERNET_FLOW_BUILD_DIR` says otherwise.
 The consumer links XRT itself.
+Kernels take the HLS helpers with `-I${ETHERNET_FLOW_INCLUDE_DIR}` in their `v++ --compile` command and depend on `ETHERNET_FLOW_FRAME_HEADER`.
 
 ### Link configuration
 
@@ -123,7 +129,9 @@ Both streams run in the kernel clock and carry one 64 byte beat per cycle.
 
 **Frames**
 - A frame starts with the destination address and ends before the frame check sequence, the MAC adds it on transmit and removes it on receive.
-- The application writes its own source address, the kernel neither inserts nor checks it.
+- The application writes its own source address, the kernel does not insert it and counts frames whose source is not the own address.
+- A switch learns the port of an address from the source of the frames it receives and sends frames for unknown addresses to every port, where the receive filters drop them.
+- Until a port has sent, frames for it load the links of every port, so an application sends first, for example a broadcast.
 - VLAN tags pass unchanged in both directions.
 - `tkeep` is full on every beat but the last, and the last beat holds at least one byte from byte 0 on.
 
@@ -135,7 +143,6 @@ Both streams run in the kernel clock and carry one 64 byte beat per cycle.
 **Error mark**
 - On receive the mark flags a frame with a bad or stomped frame check sequence and a frame the RX FIFO had to cut, its data is not trustworthy.
 - On transmit the mark makes the MAC send the frame with a bad frame check sequence, so the application can abort a frame it already started.
-- HLS kernels connect with `ap_axiu<512, 1, 0, 0>`.
 
 **Timing**
 - The receive stream has no backpressure into the MAC, the RX FIFO absorbs the difference and requests pause frames before it fills.
@@ -145,6 +152,40 @@ Both streams run in the kernel clock and carry one 64 byte beat per cycle.
 
 **Placement**
 - The MAC kernels sit in the SLR of the QSFP cages, SLR2 on the U280, so the stream endpoints belong there as well.
+
+## HLS helpers
+
+`EthernetFlowFrame.hpp` in the include directory of the host API serves HLS kernels on the streams.
+The helpers take beats of any width from 128 bits on, so they also serve the wider streams of faster MACs, functions without a beat argument default to 512 bits.
+
+| Helpers | Use |
+| --- | --- |
+| `stream_word`, `basic_stream_word<W>` | The stream word of this kernel, an `ap_axiu<512, 1, 0, 0>`, and of a stream of W bits |
+| `put_header`, `put_destination`, `put_source`, `put_ethertype` | Write the header fields into the first beat of a frame |
+| `get_destination`, `get_source`, `get_ethertype`, `is_group` | Read the header fields and tell group addresses from unicast ones |
+| `put_lane`, `get_lane`, `FIRST_FREE_LANE` | Little endian 32 bit lanes of a beat, lane 4 is the first one behind the header |
+| `beats_for_bytes`, `last_keep`, `keep_for_bytes`, `keep_bytes`, `byte_mask` | Beats and keeps of a frame of a given length |
+| `frame`, `deframe` | Put the header in front of a payload that starts at byte 0 or take it off |
+
+- An address is the 48 bit value with the first byte on the wire most significant, like in the host API.
+- The host passes the own address of `Settings` and the destinations to the kernel as arguments.
+- `frame` and `deframe` move one frame per call at one beat per cycle, every call fills the pipeline anew, which costs a few cycles per frame.
+- A frame takes one beat more than its payload when the last payload beat holds more than 50 bytes.
+- The payload of a received frame below 60 bytes ends with the padding of its transmitter, so short messages carry their own length.
+
+```cpp
+#include <EthernetFlowFrame.hpp>
+
+// A frame built beat by beat carries its own fields behind the header.
+ethernet_flow::stream_word first;
+first.data = 0;
+ethernet_flow::put_header(first.data, destination, own_address, 0x88B5);
+ethernet_flow::put_lane(first.data, ethernet_flow::FIRST_FREE_LANE, sequence);
+
+// A payload streamed from memory gets its header on the way out and loses it on the way in.
+ethernet_flow::frame(payload, tx, destination, own_address, 0x88B5);
+ethernet_flow::deframe(rx, received, destination, source, ethertype);
+```
 
 ## Host API
 
@@ -173,7 +214,7 @@ The constructor checks the identification and the interface version of the kerne
 
 **Counters**
 - `Counters` is plain data, so applications can copy and gather it as bytes.
-- `problems()` lists every nonzero counter that cost or damaged a frame, `healthy()` is true while that list is empty.
+- `problems()` lists every nonzero counter that cost, damaged or misdirected a frame, `healthy()` is true while that list is empty.
 - `frames_with_errors()`, `link_events()`, `bip_errors()` and `framing_errors()` sum the related counters.
 - 64 bit counters are read with a stable high word, all counters run since the last counter reset.
 
@@ -250,7 +291,7 @@ The board file sets `PART`, `CMAC_CORE_<n>`, `GT_GROUP_<n>`, `GT_REF_CLK` and `I
 
 ### Monitoring
 
-- The kernel counts the frames and stalled cycles of its streams, the largest fill of both FIFOs, frames cut at the transmit limit and frames delivered with the error mark.
+- The kernel counts the frames and stalled cycles of its streams, the largest fill of both FIFOs, frames cut at the transmit limit, frames delivered with the error mark and transmitted frames whose source is not the own address.
 - The MAC counts packets, bytes, address classes and errors in both directions and pause frames per class with the last received pause time.
 - BIP-8 and sync header errors per PCS lane measure bit errors without FEC even on an idle link, with FEC the corrected and uncorrected codewords and the symbol errors per lane do.
 - A link event counts every change of a link status into its bad state, so a link that dropped during a run shows even when it came back.
@@ -293,7 +334,7 @@ The board file sets `PART`, `CMAC_CORE_<n>`, `GT_GROUP_<n>`, `GT_REF_CLK` and `I
 | `0x100` | filter | Enable, accept broadcast, accept every group |
 | `0x104` | own address | Low word with the last four bytes, high word with the first two bytes |
 | `0x110` | group table | Two words per entry like the own address, bit 31 of the high word marks the entry valid |
-| `0x400` | counters | 184 words, see `CounterWord` in the host header |
+| `0x400` | counters | 185 words, see `CounterWord` in the host header |
 
 The DRP rows of PG203 for `CTL_TX_DA_PPP` are wrong, the simulation model of the CMAC puts it at 0x18 to 0x1a.
 
@@ -351,7 +392,7 @@ One CMAC IP and one kernel are built per QSFP port, because the MAC site and the
 | `run_hw_emu_tb` | hw_emu kernel top through the pipe stub in loopback, with aborted and cut frames |
 
 **CI** uses the PC2 `hpc-ci-component`, every step is content addressed and a cached result skips its Slurm job.
-- `check:host` builds the validation host, runs the kernel C simulation and the testbenches, compiles the switch and the sw_emu kernel and validates the scripts, matrices and the resource collector.
+- `check:host` builds the validation host, runs the C simulations of the kernels and the HLS helpers and the testbenches, compiles the switch and the sw_emu kernel and validates the scripts, matrices and the resource collector.
 - `emu-build` and `emu-run` build and run the emulation images, `hw-build` synthesizes the validation image and `hw-run` runs the hardware matrix.
 - Cases with `FIXED_LINKS=1` run on the node in `PC2_FIXED_LINKS_NODES` inside the reservation `PC2_FIXED_LINKS_RESERVATION`, one at a time.
 - `eval` renders the evaluation book into `public`, which `pages` publishes.

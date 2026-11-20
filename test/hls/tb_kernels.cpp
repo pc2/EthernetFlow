@@ -229,8 +229,8 @@ void truncated_and_extended_frames_are_length_errors() {
 void frames_for_other_destinations_are_foreign() {
   const char *test = __func__;
   auto frames = send(1500, 10, 0);
-  put_mac(frames[5][0].data, 0, mac_address(0x0200, 7));
-  put_ethertype(frames[8][0].data, 0x0800);
+  ethernet_flow::put_destination(frames[5][0].data, mac_address(0x0200, 7));
+  ethernet_flow::put_ethertype(frames[8][0].data, 0x0800);
   auto rx = receive(frames, 1500, 10);
   check(rx[RX_FOREIGN] == 2 && rx[RX_FRAMES] == 8 && rx[RX_LOST] == 2, test, "foreign frames are skipped");
 }
@@ -325,7 +325,7 @@ void messages_end_with_their_last_frame_and_are_acknowledged_once() {
     for (size_t f = 0; shapes && f < frames.size(); f++) {
       const unsigned bytes = f % 3 == 2 ? last : 1500;
       const unsigned beats = (bytes + 63) / 64;
-      shapes = frames[f].size() == beats && count_keep(frames[f].back().keep) == bytes - (beats - 1) * 64 &&
+      shapes = frames[f].size() == beats && keep_bytes(frames[f].back().keep) == bytes - (beats - 1) * 64 &&
                get_lane(frames[f].front().data, HDR_SIZE) == bytes;
     }
     check(shapes, test, "two body frames and the last frame per message");
@@ -350,7 +350,7 @@ void missing_acknowledgement_ends_the_sender_after_the_timeout() {
 void receiver_acknowledges_accepted_frames_on_the_selected_stream() {
   const char *test = __func__;
   auto frames = send(256, 10, 0);
-  put_mac(frames[3][0].data, 0, mac_address(0x0200, 7));
+  ethernet_flow::put_destination(frames[3][0].data, mac_address(0x0200, 7));
   auto pair = receive_acknowledging(frames, 256, 10, 1, ACK_PAIR);
   check(pair.status[RX_FRAMES] == 9 && pair.status[RX_FOREIGN] == 1, test, "accepted and foreign frames");
   check(pair.pair_acks == 9 && pair.loopback_acks == 0, test, "pair acknowledgements");

@@ -356,6 +356,7 @@ wire            guard_tuser;
 wire            guard_tvalid;
 wire            guard_tready;
 wire            tx_oversize;
+wire            tx_foreign_source;
 
 wire            fifo_tx_prog_full;
 wire            fifo_tx_almost_full;
@@ -432,6 +433,7 @@ ethernet_flow_tx_guard #(
     .clk            (ap_clk),
     .rst_n          (ap_rst_n_core),
     .max_frame      (max_frame),
+    .own_address    (filter_own_address),
     .s_axis_tdata   (pad_tdata),
     .s_axis_tkeep   (pad_tkeep),
     .s_axis_tlast   (pad_tlast),
@@ -444,7 +446,8 @@ ethernet_flow_tx_guard #(
     .m_axis_tuser   (guard_tuser),
     .m_axis_tvalid  (guard_tvalid),
     .m_axis_tready  (guard_tready),
-    .oversize       (tx_oversize)
+    .oversize       (tx_oversize),
+    .foreign_source (tx_foreign_source)
 );
 
 ethernet_flow_io ethernet_flow_io_0 (
@@ -1067,7 +1070,7 @@ assign fifo_status = {
 localparam integer COUNTER_WORDS_K = 7;
 localparam integer COUNTER_WORDS_TX = 40;
 localparam integer COUNTER_WORDS_RX = 135;
-localparam integer COUNTER_WORDS_KERNEL = 2;
+localparam integer COUNTER_WORDS_KERNEL = 3;
 localparam integer COUNTER_WORDS = COUNTER_WORDS_K + COUNTER_WORDS_TX + COUNTER_WORDS_RX + COUNTER_WORDS_KERNEL;
 
 wire [COUNTER_WORDS_K*32-1:0]  counters_k;
@@ -1090,6 +1093,7 @@ ethernet_flow_monitor ethernet_flow_monitor_0 (
     .rx_tlast                       (rx_axis_tlast),
     .rx_tuser                       (rx_axis_tuser),
     .tx_oversize                    (tx_oversize),
+    .tx_foreign_source              (tx_foreign_source),
     .tx_fifo_count                  (tx_fifo_count),
     .counters_k                     (counters_k),
     .counters_kernel                (counters_kernel),

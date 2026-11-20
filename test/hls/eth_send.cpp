@@ -28,9 +28,7 @@ void generate(hls::stream<beat_t> &words, unsigned dst_mac_hi, unsigned dst_mac_
   const keep_t full_keep = ~keep_t(0);
 
   data_t header = 0;
-  put_mac(header, 0, mac_address(dst_mac_hi, dst_mac_lo));
-  put_mac(header, 6, mac_address(src_mac_hi, src_mac_lo));
-  put_ethertype(header, ethertype);
+  ethernet_flow::put_header(header, mac_address(dst_mac_hi, dst_mac_lo), mac_address(src_mac_hi, src_mac_lo), ethertype);
   put_lane(header, HDR_MAGIC, MAGIC);
   put_lane(header, HDR_SOURCE, source_id);
 

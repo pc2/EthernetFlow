@@ -90,6 +90,8 @@ struct RankRecord {
     if ((role & ROLE_SEND) && tx[ethernet_flow_test::TX_FRAMES] != frames()) return false;
     // A frame above the transmit limit leaves cut and marked, so it never arrives intact.
     if ((role & ROLE_SEND) && mac_present && mac.tx_oversize_frames != 0) return false;
+    // Every sender writes the own address of its port as source, another one would teach the switch a wrong port.
+    if ((role & ROLE_SEND) && mac_present && mac.tx_foreign_source_frames != 0) return false;
     if (acknowledged && (role & ROLE_SEND) &&
         (tx[ethernet_flow_test::TX_ACKS] != messages() || tx[ethernet_flow_test::TX_ACK_TIMEOUT] != 0))
       return false;
@@ -182,7 +184,7 @@ inline void print_csv_header(std::ostream &out) {
          "link_rx_status,link_rx_aligned,link_rx_misaligned,link_rx_aligned_err,link_rx_hi_ber,"
          "link_rx_remote_fault,link_rx_local_fault,link_rx_got_signal_os,link_tx_local_fault,"
          "pause,rx_interval,cmac_rx_filtered,non_member,port,acks,ack_timeout,latency_min_ns,latency_mean_ns,"
-         "latency_max_ns,recv_marked,cmac_tx_oversize,cmac_rx_marked,message_bytes,message_frames,";
+         "latency_max_ns,recv_marked,cmac_tx_oversize,cmac_rx_marked,cmac_tx_foreign_source,message_bytes,message_frames,";
   print_counter_header(out);
   out << '\n';
 }
@@ -216,7 +218,7 @@ inline void print_csv_row(std::ostream &out, const std::string &label, const std
       << ',' << r.non_member << ',' << r.port << ',' << r.tx[TX_ACKS] << ',' << r.tx[TX_ACK_TIMEOUT] << ','
       << std::setprecision(1) << r.latency_ns(r.tx[TX_LATENCY_MIN]) << ',' << r.latency_mean_ns() << ','
       << r.latency_ns(r.tx[TX_LATENCY_MAX]) << ',' << r.rx[RX_MARKED] << ',' << r.mac.tx_oversize_frames << ','
-      << r.mac.rx_marked_frames << ',' << r.message_bytes << ',' << r.message_frames << ',';
+      << r.mac.rx_marked_frames << ',' << r.mac.tx_foreign_source_frames << ',' << r.message_bytes << ',' << r.message_frames << ',';
   print_counter_values(out, r.mac);
   out << '\n';
 }
@@ -238,6 +240,7 @@ inline void print_summary(std::ostream &out, const std::string &label, const Ran
       << " bip=" << r.mac.bip_errors() << " link_events=" << r.mac.link_events()
       << " tx_underflow=" << r.mac.tx_underflow << " dropped=" << r.mac.rx_dropped_frames
       << " cut=" << r.mac.rx_cut_frames << " oversize=" << r.mac.tx_oversize_frames
+      << " foreign_source=" << r.mac.tx_foreign_source_frames
       << " filtered=" << r.mac.rx_filtered_frames << " marked=" << r.rx[RX_MARKED] << " pause_rx="
       << r.pause_received() << " pause_tx=" << r.pause_sent();
   if (r.acknowledged && (r.role & ROLE_SEND))

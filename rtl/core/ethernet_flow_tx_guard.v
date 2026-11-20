@@ -10,12 +10,15 @@
 // The rest of such a frame is dropped up to its last beat.
 // The error mark of the application passes through to the MAC at the last beat.
 // The limit stays between one full beat and MAX_BEATS beats whatever the register holds.
+// A frame whose source is not the own address raises foreign_source for one cycle two cycles after its first beat, while an own address is set.
+// The padding in front of the guard zeroes the missing bytes of a short frame, so its source compares like on the wire.
 module ethernet_flow_tx_guard #(
     parameter integer MAX_BEATS = 256
 )(
     input wire          clk,
     input wire          rst_n,
     input wire  [13:0]  max_frame,
+    input wire  [47:0]  own_address,
     input wire  [511:0] s_axis_tdata,
     input wire  [63:0]  s_axis_tkeep,
     input wire          s_axis_tlast,
@@ -28,7 +31,8 @@ module ethernet_flow_tx_guard #(
     output reg          m_axis_tuser,
     output wire         m_axis_tvalid,
     input wire          m_axis_tready,
-    output reg          oversize
+    output reg          oversize,
+    output reg          foreign_source
 );
 
 localparam integer BEAT_WIDTH = 14;
@@ -85,6 +89,30 @@ always @(posedge clk) begin
             discard <= over && !s_axis_tlast;
             oversize <= over;
         end
+    end
+end
+
+// The source of a first beat is registered and compared in the next cycle, which keeps the comparison off the stream path.
+// Byte 6 of the frame is the first byte of the source and the most significant byte of an address.
+reg        source_valid;
+reg [47:0] source;
+reg        own_address_set;
+integer    b;
+
+always @(posedge clk) begin
+    source_valid <= 1'b0;
+    foreign_source <= 1'b0;
+    own_address_set <= own_address != 48'b0;
+    if (!rst_n) begin
+        source <= 48'b0;
+    end else begin
+        if (s_axis_tvalid && s_axis_tready && !discard && beat == 0) begin
+            source_valid <= 1'b1;
+            for (b = 0; b < 6; b = b + 1) begin
+                source[(5 - b) * 8 +: 8] <= s_axis_tdata[(6 + b) * 8 +: 8];
+            end
+        end
+        foreign_source <= source_valid && own_address_set && source != own_address;
     end
 end
 

@@ -2,10 +2,13 @@ set -euo pipefail
 cmake -S "$CI_PROJECT_DIR/test" -B . -DBUILD_TARGET=sw_emu -DFPGA_PLATFORM="$ETHERNET_FLOW_PLATFORM" 2>&1 | tee configure.log
 cmake --build . --parallel 4 --target host 2>&1 | tee host-build.log
 ./host_ethernet_flow_test --help > /dev/null
-g++ -std=c++17 -O1 -Wall -Wno-unused-label -I"$XILINX_HLS/include" -I"$CI_PROJECT_DIR/test/hls" \
-  -o kernel-csim "$CI_PROJECT_DIR/test/hls/tb_kernels.cpp" "$CI_PROJECT_DIR/test/hls/eth_send.cpp" \
+g++ -std=c++17 -O1 -Wall -Wno-unused-label -I"$XILINX_HLS/include" -I"$CI_PROJECT_DIR/include" \
+  -I"$CI_PROJECT_DIR/test/hls" -o kernel-csim "$CI_PROJECT_DIR/test/hls/tb_kernels.cpp" "$CI_PROJECT_DIR/test/hls/eth_send.cpp" \
   "$CI_PROJECT_DIR/test/hls/eth_recv.cpp" 2>&1 | tee kernel-csim.log
 ./kernel-csim 2>&1 | tee -a kernel-csim.log
+g++ -std=c++17 -O1 -Wall -Wno-unused-label -I"$XILINX_HLS/include" -I"$CI_PROJECT_DIR/include" \
+  -o frame-csim "$CI_PROJECT_DIR/test/hls/tb_frame.cpp" 2>&1 | tee frame-csim.log
+./frame-csim 2>&1 | tee -a frame-csim.log
 # The emulation sources compile natively, the switch as a program and the pipe kernel against the HLS headers.
 make -C "$CI_PROJECT_DIR" ethernet_switch BUILD_DIR="$PWD/ethernet-flow" 2>&1 | tee switch.log
 ./ethernet-flow/ethernet_switch --help > /dev/null

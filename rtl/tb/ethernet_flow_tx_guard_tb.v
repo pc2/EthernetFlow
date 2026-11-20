@@ -7,7 +7,8 @@
 
 // Verifies that frames up to the limit pass unchanged with the error mark of the application at their last beat,
 // that a longer frame ends at the limit with the error mark while its rest is dropped,
-// that the limit stays between one full beat and MAX_BEATS beats, and that the guard holds the stream while the FIFO is full.
+// that the limit stays between one full beat and MAX_BEATS beats, that the guard holds the stream while the FIFO is full,
+// and that every frame whose source is not a set own address counts once.
 module ethernet_flow_tx_guard_tb();
     localparam real CLK_PERIOD_NS = 3.333;
     localparam integer MAX_BEATS = 32;
@@ -15,6 +16,9 @@ module ethernet_flow_tx_guard_tb();
     reg clk = 1'b0;
     reg rst_n = 1'b0;
     reg [13:0] max_frame = 14'd1000;
+    reg [47:0] own_address = 48'b0;
+    // The source the next frames carry in bytes 6 to 11, the first byte most significant.
+    reg [47:0] source = 48'b0;
     reg [511:0] tdata = 512'b0;
     reg [63:0] tkeep = 64'b0;
     reg tlast = 1'b0;
@@ -28,6 +32,7 @@ module ethernet_flow_tx_guard_tb();
     wire out_tvalid;
     reg out_tready = 1'b1;
     wire oversize;
+    wire foreign_source;
 
     always #(CLK_PERIOD_NS / 2.0) clk = ~clk;
 
@@ -35,6 +40,7 @@ module ethernet_flow_tx_guard_tb();
         .clk(clk),
         .rst_n(rst_n),
         .max_frame(max_frame),
+        .own_address(own_address),
         .s_axis_tdata(tdata),
         .s_axis_tkeep(tkeep),
         .s_axis_tlast(tlast),
@@ -47,7 +53,8 @@ module ethernet_flow_tx_guard_tb();
         .m_axis_tuser(out_tuser),
         .m_axis_tvalid(out_tvalid),
         .m_axis_tready(out_tready),
-        .oversize(oversize)
+        .oversize(oversize),
+        .foreign_source(foreign_source)
     );
 
     // The beats that leave the guard, the byte count of every frame and its error mark.
@@ -58,11 +65,13 @@ module ethernet_flow_tx_guard_tb();
     integer last_frame_beats = 0;
     reg last_frame_marked = 1'b0;
     integer oversize_count = 0;
+    integer foreign_count = 0;
     integer frame_beats = 0;
     integer k;
 
     always @(posedge clk) begin
         if (oversize) oversize_count = oversize_count + 1;
+        if (foreign_source) foreign_count = foreign_count + 1;
         if (out_tvalid && out_tready) begin
             if (out_tdata[31:0] !== frame_beats) $fatal(1, "beat %0d of a frame carries the data of beat %0d", frame_beats, out_tdata[31:0]);
             if (!out_tlast && out_tkeep !== {64{1'b1}}) $fatal(1, "a beat inside a frame lost bytes");
@@ -92,6 +101,7 @@ module ethernet_flow_tx_guard_tb();
             for (beat = 0; beat < beats; beat = beat + 1) begin
                 @(negedge clk);
                 tdata = {480'b0, beat[31:0]};
+                if (beat == 0) for (b = 0; b < 6; b = b + 1) tdata[(6 + b) * 8 +: 8] = source[(5 - b) * 8 +: 8];
                 tlast = beat == beats - 1;
                 for (b = 0; b < 64; b = b + 1) tkeep[b] = beat * 64 + b < bytes;
                 tuser = mark;
@@ -118,6 +128,14 @@ module ethernet_flow_tx_guard_tb();
                 $fatal(1, "frame %0d left with %0d bytes in %0d beats, mark %0d, expected %0d bytes in %0d beats, mark %0d",
                        out_frames, last_frame_bytes, last_frame_beats, last_frame_marked, bytes, beats, marked);
             if (oversize_count !== cut) $fatal(1, "%0d frames counted as cut, expected %0d", oversize_count, cut);
+        end
+    endtask
+
+    task automatic expect_foreign;
+        input integer count;
+        begin
+            repeat (2) @(negedge clk);
+            if (foreign_count !== count) $fatal(1, "%0d frames counted with a foreign source, expected %0d", foreign_count, count);
         end
     endtask
 
@@ -174,6 +192,43 @@ module ethernet_flow_tx_guard_tb();
             end
         join
         expect_frame(11, 200, 4, 1'b0, 5);
+
+        // Without an own address no frame counts, even with a zero source.
+        expect_foreign(0);
+
+        // Frames from the own address pass uncounted, which also checks the byte order.
+        max_frame = 14'd1000;
+        own_address = 48'h020000000102;
+        source = 48'h020000000102;
+        repeat (2) @(negedge clk);
+        send(60, 1'b0);
+        send(1000, 1'b0);
+        expect_frame(13, 1000, 16, 1'b0, 5);
+        expect_foreign(0);
+
+        // A foreign source counts once per frame, also for the reversed own address, a long frame and a cut frame.
+        source = 48'h020100000002;
+        send(60, 1'b0);
+        expect_foreign(1);
+        send(1000, 1'b0);
+        expect_foreign(2);
+        send(1500, 1'b0);
+        expect_frame(16, 1000, 16, 1'b1, 6);
+        expect_foreign(3);
+
+        // A frame after a cut one counts by its own source.
+        source = 48'h020000000102;
+        send(200, 1'b0);
+        expect_frame(17, 200, 4, 1'b0, 6);
+        expect_foreign(3);
+
+        // Without an own address a foreign source counts nothing.
+        own_address = 48'b0;
+        source = 48'h020100000002;
+        repeat (2) @(negedge clk);
+        send(200, 1'b0);
+        expect_frame(18, 200, 4, 1'b0, 6);
+        expect_foreign(3);
 
         $display("PASS: EthernetFlow TX length guard");
         $finish;

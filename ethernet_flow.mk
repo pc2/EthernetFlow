@@ -16,8 +16,9 @@
 #   ETHERNET_FLOW_SWITCH      path of the software switch binary
 #   ETHERNET_FLOW_TOPOMUX     pinned topomux launcher that lays out emulated and hardware links
 #   ETHERNET_FLOW_DPI_SRC     path of the DPI-C source the hw_emu link needs through --vivado.prop
-#   ETHERNET_FLOW_INCLUDE     -I flag of the host API
+#   ETHERNET_FLOW_INCLUDE     -I flag of the host API and the frame helpers of HLS kernels
 #   ETHERNET_FLOW_HEADER      path of EthernetFlow.hpp as a prerequisite of the host build
+#   ETHERNET_FLOW_FRAME_HEADER path of EthernetFlowFrame.hpp as a prerequisite of the kernel builds
 #
 # Exported targets, each runs the library Makefile:
 #   ethernet_flow_hw, ethernet_flow_hw_emu, ethernet_flow_sw_emu, ethernet_flow_switch
@@ -42,6 +43,7 @@ ETHERNET_FLOW_TOPOMUX    := $(ETHERNET_FLOW_DIR)/tools/topomux
 ETHERNET_FLOW_DPI_SRC    := $(ETHERNET_FLOW_DIR)/rtl/mac/stub/ethernet_flow_dpi.c
 ETHERNET_FLOW_INCLUDE    := -I$(ETHERNET_FLOW_DIR)/include
 ETHERNET_FLOW_HEADER     := $(ETHERNET_FLOW_DIR)/include/EthernetFlow.hpp
+ETHERNET_FLOW_FRAME_HEADER := $(ETHERNET_FLOW_DIR)/include/EthernetFlowFrame.hpp
 
 # The board file sets the part, the MAC sites, the transceivers and the clocks, so they are no application parameters.
 ETHERNET_FLOW_PARAMETERS := BOARD PLATFORM FEC MAX_FRAME PAUSE_PRIORITY RX_FILTER RX_FILTER_GROUPS \

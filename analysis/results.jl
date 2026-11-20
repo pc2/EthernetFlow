@@ -20,7 +20,8 @@ const OPTIONAL_COLUMNS = [
     :stale_frames => 0, :port => 0, :acks => 0, :ack_timeout => 0, :message_frames => 1,
     :latency_min_ns => NaN, :latency_mean_ns => NaN, :latency_max_ns => NaN,
     :clock_hz => NaN, :pause => "", :rx_interval => 1, :recv_marked => 0, :cmac_tx_oversize => 0,
-    :cmac_rx_dropped => 0, :cmac_tx_paused_cycles => 0, :cmac_pause_requests => 0, :cmac_pause_inflight_max => 0,
+    :cmac_tx_foreign_source => 0, :cmac_rx_dropped => 0, :cmac_tx_paused_cycles => 0, :cmac_pause_requests => 0,
+    :cmac_pause_inflight_max => 0,
 ]
 # One case is one burst configuration of one test.
 const CASE = [:label, :ranks, :size, :message_bytes, :packets, :iterations]
@@ -228,6 +229,7 @@ function case_summary(results)
             paused_percent=nrow(tx) == 0 ? NaN : maximum(100 .* paused_s ./ active_s),
             dropped=sum(rows.cmac_rx_dropped), bad_fcs=sum(rows.cmac_rx_bad_fcs),
             oversize=sum(rows.cmac_rx_oversize) + sum(rows.cmac_rx_toolong), tx_oversize=sum(rows.cmac_tx_oversize),
+            tx_foreign_source=sum(rows.cmac_tx_foreign_source),
             strict=any(rows.strict), ok=all(rows.ok .== 1), job_url=first(rows.job_url),
         )
     end

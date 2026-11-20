@@ -160,14 +160,14 @@ recv_loop:
         last_cycle = cycle;
         beats++;
         const keep_t keep = word.last ? keep_t(word.keep) : full_keep;
-        bytes += count_keep(keep);
+        bytes += keep_bytes(keep);
 
         bool accepted = frame_accepted, valid = frame_valid, length_error = frame_length_error;
         unsigned sequence = frame_sequence, source = frame_source;
         if (beat_in_frame == 0) {
-          const ap_uint<48> dst = get_mac(word.data, 0);
+          const ap_uint<48> dst = ethernet_flow::get_destination(word.data);
           accepted = (dst == local_mac || dst == group_mac || dst == broadcast_mac) &&
-                     get_ethertype(word.data) == ap_uint<16>(ethertype);
+                     ethernet_flow::get_ethertype(word.data) == ap_uint<16>(ethertype);
           sequence = get_lane(word.data, HDR_SEQUENCE);
           source = get_lane(word.data, HDR_SOURCE);
           valid = accepted && get_lane(word.data, HDR_MAGIC) == MAGIC &&

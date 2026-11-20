@@ -10,7 +10,7 @@
 module ethernet_flow_control_s_axi_tb();
     localparam real CLK_PERIOD_NS = 3.333;
     localparam integer TIMEOUT_CYCLES = 8;
-    localparam integer COUNTER_WORDS = 184;
+    localparam integer COUNTER_WORDS = 185;
 
     reg ACLK = 1'b0;
     reg ARESETn = 1'b0;
@@ -268,8 +268,8 @@ module ethernet_flow_control_s_axi_tb();
         axi_read(12'h400, counters[0 +: 32], 0);
         axi_read(12'h428, counters[10*32 +: 32], 2);
         axi_read(12'h6d4, counters[181*32 +: 32], 0);
-        axi_read(12'h6dc, counters[183*32 +: 32], 0);
-        axi_read(12'h6e0, 32'b0, 0);
+        axi_read(12'h6e0, counters[184*32 +: 32], 0);
+        axi_read(12'h6e4, 32'b0, 0);
 
         // Bit 0 of the control register is reserved and stays zero.
         axi_write(12'h024, 32'h000000b3, 4'b0001);

@@ -182,12 +182,13 @@ enum CounterWord : uint32_t {
     RX_PCS_LANES = RX_PAUSE_QUANTA + (PAUSE_CLASSES + 1) / 2,
     TX_OVERSIZE_FRAMES = RX_PCS_LANES + (MAX_PCS_LANES + 5) / 6,
     RX_MARKED_FRAMES,
+    TX_FOREIGN_SOURCE_FRAMES,
     COUNTER_WORDS
 };
 
 // The monitor of the kernel fixes the start of every clock group and the word count.
 static_assert(TX_PACKETS == 7 && RX_PACKETS == 47 && RX_BAD_FCS == 79 && RX_FIFO_MAX == 171 && TX_OVERSIZE_FRAMES == 182 &&
-                  COUNTER_WORDS == 184,
+                  COUNTER_WORDS == 185,
               "the counter words must follow the kernel monitor");
 
 // The DRP command starts one access, bits 9:0 address an attribute of the CMAC and DRP_WRITE selects a write.
@@ -439,6 +440,8 @@ struct Counters {
     uint32_t tx_oversize_frames = 0;
     // Frames that reached the receive stream with the error mark.
     uint32_t rx_marked_frames = 0;
+    // Transmitted frames whose source is not the own address, counted while an own address is set.
+    uint32_t tx_foreign_source_frames = 0;
 
     // MAC transmit.
     uint64_t tx_packets = 0;
@@ -565,6 +568,7 @@ struct Counters {
         check(rx_marked_frames, "received frames with the error mark");
         check(rx_dropped_frames, "received frames dropped at the RX FIFO");
         check(tx_oversize_frames, "transmitted frames cut at the length limit");
+        check(tx_foreign_source_frames, "transmitted frames whose source is not the own address");
         check(tx_underflow, "transmit underflows");
         check(tx_overflow, "transmit overflows");
         check(rsfec_uncorrected, "uncorrected codewords");
@@ -1135,6 +1139,7 @@ public:
         c.tx_fifo_max = counter(TX_FIFO_MAX);
         c.tx_oversize_frames = counter(TX_OVERSIZE_FRAMES);
         c.rx_marked_frames = counter(RX_MARKED_FRAMES);
+        c.tx_foreign_source_frames = counter(TX_FOREIGN_SOURCE_FRAMES);
 
         c.tx_packets = counter64(TX_PACKETS);
         c.tx_good_packets = counter64(TX_GOOD_PACKETS);
@@ -1249,7 +1254,7 @@ public:
     {
         const Counters c = counters();
         out << "TX frames: " << c.tx_frames << ", to the MAC " << c.tx_mac_frames << ", cut at the limit "
-            << c.tx_oversize_frames << ", stalled cycles " << c.tx_stall_cycles << ", FIFO maximum " << c.tx_fifo_max
+            << c.tx_oversize_frames << ", foreign source " << c.tx_foreign_source_frames << ", stalled cycles " << c.tx_stall_cycles << ", FIFO maximum " << c.tx_fifo_max
             << " beats" << std::endl;
         out << "RX frames: " << c.rx_frames << ", marked " << c.rx_marked_frames << ", dropped " << c.rx_dropped_frames
             << ", cut " << c.rx_cut_frames << ", filtered " << c.rx_filtered_frames << ", FIFO maximum " << c.rx_fifo_max

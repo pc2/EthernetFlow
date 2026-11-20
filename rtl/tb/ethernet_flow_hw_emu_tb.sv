@@ -11,7 +11,8 @@
 // the receive filter passes the own address and joined groups and holds back the rest,
 // and the frame counters and MAC statistics account for them,
 // the DRP registers reach the attribute memory of the stub, the kernel identifies itself,
-// and an aborted frame and a frame above the length limit arrive with the error mark.
+// an aborted frame and a frame above the length limit arrive with the error mark,
+// and only frames whose source is not the own address count as foreign.
 // The pipe directory of the port must be prepared as a loopback before the run.
 module ethernet_flow_hw_emu_tb();
     localparam real CLK_PERIOD_NS = 3.333;
@@ -50,6 +51,7 @@ module ethernet_flow_hw_emu_tb();
     localparam integer WORD_RX_BAD_FCS = 79;
     localparam integer WORD_TX_OVERSIZE = 182;
     localparam integer WORD_RX_MARKED = 183;
+    localparam integer WORD_TX_FOREIGN_SOURCE = 184;
     localparam [11:0] MAX_FRAME_ADDRESS = 12'h044;
 
     reg ap_clk = 1'b0;
@@ -94,6 +96,7 @@ module ethernet_flow_hw_emu_tb();
     reg [511:0] frame_b1;
     reg [511:0] frame_b2;
     reg [511:0] frame_c;
+    reg [511:0] frame_own;
     reg [511:0] foreign_unicast;
     reg [511:0] foreign_group;
 
@@ -406,6 +409,8 @@ module ethernet_flow_hw_emu_tb();
         read_counter(WORD_RX_BROADCAST, 32'd0, "MAC received broadcast");
         read_counter(WORD_RX_DROPPED, 32'd0, "dropped frames");
         read_counter(WORD_RX_CUT, 32'd0, "cut frames");
+        // The pattern puts bytes 7 to 12 and later in the source, never the own address.
+        read_counter(WORD_TX_FOREIGN_SOURCE, 32'd5, "transmitted frames with a foreign source");
         read_counter_nonzero(WORD_TX_FIFO_MAX, "TX FIFO maximum fill");
         read_counter_nonzero(WORD_RX_FIFO_MAX, "RX FIFO maximum fill");
 
@@ -422,7 +427,7 @@ module ethernet_flow_hw_emu_tb();
         axi_read(12'h004, value);
         if (value !== 32'd1) $fatal(1, "interface version reads %0d", value);
         axi_read(12'h00c, value);
-        if (value[31:16] !== 16'd184) $fatal(1, "the layout names %0d counter words", value[31:16]);
+        if (value[31:16] !== 16'd185) $fatal(1, "the layout names %0d counter words", value[31:16]);
 
         // A frame the application marks leaves with a bad frame check sequence and returns marked.
         @(negedge ap_clk);
@@ -442,9 +447,16 @@ module ethernet_flow_hw_emu_tb();
         expect_beat(frame_c, keep_of(64), 1'b1, 1'b0, "frame after the cut frame");
         axi_write(MAX_FRAME_ADDRESS, 32'd9216);
 
+        // A frame from the own address passes and does not count as foreign.
+        frame_own = frame_c;
+        frame_own[95:48] = {8'h07, 8'h06, 8'h05, 8'h04, 8'h03, 8'h02};
+        send_beat(frame_own, keep_of(64), 1'b1);
+        expect_beat(frame_own, keep_of(64), 1'b1, 1'b0, "frame from the own address");
+
         repeat (500) @(posedge ap_clk);
         read_counter(WORD_TX_OVERSIZE, 32'd1, "frames cut at the length limit");
         read_counter(WORD_RX_MARKED, 32'd2, "received frames with the error mark");
+        read_counter(WORD_TX_FOREIGN_SOURCE, 32'd8, "transmitted frames with a foreign source");
         read_counter(WORD_TX_FRAME_ERROR, 32'd2, "MAC transmit frame errors");
         read_counter(WORD_RX_BAD_FCS, 32'd2, "MAC received bad FCS");
 

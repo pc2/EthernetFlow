@@ -34,7 +34,7 @@
 // A write takes effect once its address and its data arrived in either order.
 // A read answers two cycles after its address, the second cycle selects the word from the registered address.
 module ethernet_flow_control_s_axi #(
-    parameter integer COUNTER_WORDS = 184,
+    parameter integer COUNTER_WORDS = 185,
     parameter integer FILTER_GROUPS = `ETHERNET_FLOW_RX_FILTER_GROUPS
 )(
     input wire          ACLK,

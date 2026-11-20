@@ -94,7 +94,7 @@ include:
       stage: "hw-build"
       failure_policy: "fail"
       command_files: "ci/hw-build.sh"
-      source_paths: "Makefile boards cmake rtl tcl test/CMakeLists.txt test/cmake test/hls test/tcl test/cfg/ethernet_flow_test_hw.cfg"
+      source_paths: "Makefile boards cmake include/EthernetFlowFrame.hpp rtl tcl test/CMakeLists.txt test/cmake test/hls test/tcl test/cfg/ethernet_flow_test_hw.cfg"
       env_file: "$PC2_VITIS_ENV"
       precheck_runner_tag: "$PC2_LOCAL_RUNNER_TAG"
       slurm_runner_tag: "$PC2_SLURM_RUNNER_TAG"

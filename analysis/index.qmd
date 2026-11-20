@@ -87,6 +87,7 @@ The chapters summarize every case over all its ranks and ports with these column
 - `pause_requests` counts how often an RX FIFO crossed its threshold, `inflight_kb` is the most data that still arrived above the threshold.
 - `dropped` counts frames the RX FIFO had no room for.
 - `bad_fcs` counts received frames with a bad checksum, `oversize` received frames above the MAC limit, `tx_oversize` frames the transmit guard cut at the limit.
+- `tx_foreign_source` counts transmitted frames whose source was not the own address of their port.
 - `line_rate` is the share of 100 Gbit/s that frames of one size carry after preamble, frame gap and checksum.
 
 [Results CSV](data/results.csv) · [Cases CSV](data/cases.csv) · [Links CSV](data/links.csv) · [Resources CSV](data/resources.csv) · [Sources CSV](data/sources.csv)
