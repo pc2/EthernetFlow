@@ -64,7 +64,14 @@ host_args+=(--fec "$fec")
 # A card that does not come back from the reset keeps xbutil retrying, so the reset step is bounded.
 timeout --signal=TERM --kill-after=30s 5m "${mpi[@]}" bash "$CI_PROJECT_DIR/test/scripts/rank.sh" reset 2>&1 | tee reset.log
 bash "$CI_PROJECT_DIR/test/scripts/configure_links.sh" "$links" "$RUN_RANKS" "$ports" 2>&1 | tee links.log
+status=0
 timeout --signal=TERM --kill-after=30s "$wall" "${mpi[@]}" bash "$CI_PROJECT_DIR/test/scripts/rank.sh" host "$host" \
   -p "$xclbin" --mode "$mode" --sizes "${SIZES//+/,}" --packets "${PKTS//+/,}" --iterations "$ITERATIONS" \
   --label "$TEST" --timeout-ms "$timeout_ms" --csv results.csv --link-csv link.csv \
-  "${host_args[@]}" 2>&1 | tee host.log
+  "${host_args[@]}" 2>&1 | tee host.log || status=$?
+# The management side of a card can time out the first image download after the node was idle, a new job resets the cards and loads the image again.
+# Exit 75 asks the CI component for that new job.
+if (( status != 0 )) && grep -q "Can't reach out to mgmt for xclbin downloading" host.log; then
+  exit 75
+fi
+exit "$status"
