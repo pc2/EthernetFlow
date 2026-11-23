@@ -106,10 +106,11 @@ In hw_emu the idle timeout and the drain idle time count simulated cycles, so bo
 The host polls the kernel state instead of blocking in `xrt::run::wait`, which sleeps for its whole timeout in hw_emu.
 
 Hardware runs need an FPGA allocation and use the same command files as CI.
-One job runs a link check per requested topology and then the cases listed in `TESTS`, `RUN_RANKS` selects the FPGAs, three per node, and `TESTS`, `SIZES` and `PKTS` take plus separated lists.
+One job runs the link check and then the cases listed in `TESTS` on every topology listed in `TOPOLOGIES`, `RUN_RANKS` selects the FPGAs, three per node, and `TOPOLOGIES`, `TESTS`, `SIZES` and `PKTS` take plus separated lists.
+`TOPOLOGIES` defaults to `switch`, every topology runs with the same `RUN_RANKS`.
 `FEC` selects the FEC mode at link up, `none` or `rs528`, its default `rs528` matches the Ethernet switch ports, `PFC_PRIORITY` selects the priority of the priority flow control cases.
 `PORTS` runs the cases on the listed ports of every card, `0+1` uses both planes, and `WORK_DIR` replaces the work directory of the job.
-`FIXED_LINKS=1` marks nodes whose ports are cabled to the Ethernet switch without the optical switch, the link step then leaves the cabling alone and only switch cases are possible.
+`FIXED_LINKS=1` marks nodes whose ports are cabled to the Ethernet switch without the optical switch, the link step then leaves the cabling alone and only the switch and loopback topologies are possible.
 
 ```bash
 sbatch -A <account> -N 1 -n 3 --ntasks-per-node=3 \
@@ -117,50 +118,46 @@ sbatch -A <account> -N 1 -n 3 --ntasks-per-node=3 \
   test/scripts/slurm/hw-run.sh work/build-hw/ethernet_flow_test_hw.xclbin
 ```
 
-Every case resets the cards, lets topomux connect their QSFP0 ports, or both ports for the two port cases, to the Ethernet switch through the optical switch, `direct` pairs the cards and `pair` connects the two ports of each card instead, and runs the host under `mpirun`.
+Every case resets the cards, lets topomux connect their ports through the optical switch as its topology needs and runs the host under `mpirun`.
 A failed link check skips the traffic cases of its topology.
-Results land in `work/<job>-hw/<test>/results.csv` and `link.csv`, `host.log` holds one summary line per rank and case.
+Results land in `work/<job>-hw/<topology>/<test>/results.csv` and `link.csv`, `host.log` holds one summary line per rank and case.
 A row fails when its port received damaged or marked frames, `--tolerate-link-errors` passes such a port when it missed at most that many frames and nothing else failed.
 `--fec none|rs528|rs544` selects the FEC at link up, `--max-frame` the transmit limit of the kernels, a longer frame leaves cut and marked.
 A sending row fails when the transmit limit cut its frames, the summary line counts them as `oversize`.
 `--strict` makes the host exit with status 2 when any rank saw loss, errors, reordering or a timeout, the job exits with the status of the first failing case.
 `--check-link` writes the link CSV and exits.
 
+## Hardware Topologies
+
+| Topology | Ranks | Path of a frame |
+| --- | --- | --- |
+| `switch` | At least two, one for `check_link` | Every port to the Ethernet switch. |
+| `direct` | Even | Every port to the same port of the paired card without the switch. |
+| `pair` | 1 | Port 0 to port 1 of the card, frames from port p arrive at port 1 - p. |
+| `loopback` | 1 | Every port back into itself inside its transceiver, nothing reaches the link partner. |
+
 ## Hardware Cases
 
-| Test | Ranks | Purpose |
+| Test | Topologies | Purpose |
 | --- | --- | --- |
-| `check_link` | 3 | Link state and FEC of every card on one node. |
-| `check_direct` | 2 | Link state of a point to point optical link between two cards. |
-| `unicast`, `bidir` | 2, 3 | Lossless baseline, strict. |
-| `direct` | 2 | The same traffic over a point to point optical link without the switch, strict. |
-| `bidir` | 3, 6, 9 | Every port sending and receiving at once around the switch. |
-| `sizes` | 2 | Frame sizes from 32 to 9600 bytes, frames below 60 bytes arrive padded, 9600 bytes exceed the transmit limit of 9216 bytes and leave cut and marked. |
-| `depth` | 2 | Bursts from one to a million frames into one receiver to find where loss starts. |
-| `incast` | 3, 5, 9 | Two to eight senders into one port. |
-| `multicast` | 3, 5, 9 | One sender replicated to two to eight ports. |
-| `groups` | 3, 9 | Half of the receivers join the group, the others must receive nothing, strict. |
-| `check_pair` | 1 | Link state of both ports of one card connected to each other. |
-| `pair` | 1 | Both directions between the two ports of one card, strict. |
-| `dual` | 2, 3 | Both ports of every card on the switch at the same time. |
-| `soak` | 2, 3 | A thousand bursts of a million frames in both directions, which tolerates link errors without FEC. |
-| `gaps` | 2 | Both ports in both directions with a pause after every 16 frames, so frames of every size start into an empty TX FIFO. |
-| `pause` | 2 | A receiver reading one beat in four cycles over a point to point link with global pause, which must stay lossless and pause the sender, strict. |
-| `pfc` | 2 | The same with priority flow control on `PFC_PRIORITY`, strict. |
-| `nopause` | 2 | The same receiver without flow control, which must lose frames to show that the link congests. |
-| `loop_pause` | 1 | The slow receiver with global pause on both ports of one card looped back inside the transceivers, strict. |
-| `loop_pfc` | 1 | The same with priority flow control on `PFC_PRIORITY`, strict. |
-| `loop_nopause` | 1 | The same without flow control, which must lose frames. |
-| `pfc_switch` | 2 | The slow receiver behind the switch with priority flow control, the receiver must send pause frames. |
-| `pfc_incast` | 3, 9 | Senders into one port behind the switch with priority flow control, the switch must pause the senders. |
-| `late_receiver` | 3 | The receiver starts two seconds after the sender behind the switch with priority flow control, which must hold every frame, strict. |
-| `loop_late_receiver` | 1 | The same on both ports of one card looped back inside the transceivers, strict. |
-| `latency` | 3 | One frame at a time from one port of every card to its other port through the switch, strict. |
-| `loop_latency` | 1 | The same frames looped back inside the transceivers of both ports of one card, strict. |
-| `messages` | 3 | One message at a time on the path of `latency` with payloads from 64 bytes to 1 MiB in frames of six sizes, strict. |
-| `loop_messages` | 1 | The same messages looped back inside the transceivers, strict. |
+| `check_link` | All | Link state and FEC of every port. |
+| `unicast`, `bidir` | All | Lossless baseline, `bidir` lets every port send and receive at once, strict. |
+| `sizes` | All | Frame sizes from 32 to 9600 bytes, frames below 60 bytes arrive padded, 9600 bytes exceed the transmit limit of 9216 bytes and leave cut and marked. |
+| `depth` | All | Bursts from one to a million frames into one receiver to find where loss starts. |
+| `incast` | `switch` | Two to eight senders into one port. |
+| `multicast` | `switch` | One sender replicated to two to eight ports. |
+| `groups` | `switch` | Half of the receivers join the group, the others must receive nothing, at least three ranks, strict. |
+| `soak` | All | A thousand bursts of a million frames in both directions, which tolerates link errors without FEC. |
+| `gaps` | All | Both directions with a pause after every 16 frames, so frames of every size start into an empty TX FIFO. |
+| `pause` | All | A receiver reading one beat in four cycles with global pause, which must stay lossless and send pause frames, without the switch its sender must also be paused, strict. |
+| `pfc` | All | The same with priority flow control on `PFC_PRIORITY`, strict. |
+| `nopause` | All | The same receiver without flow control, which must lose frames to show that the path congests. |
+| `pfc_incast` | `switch` | Senders into one port with priority flow control, the switch must pause the senders, at least three ranks. |
+| `late_receiver` | All | The receiver starts two seconds after the sender with priority flow control, which must hold every frame, strict. |
+| `latency` | `switch`, `pair`, `loopback` | One frame at a time back to the own card, through the switch from one port of every card to its other port, strict. |
+| `messages` | `switch`, `pair`, `loopback` | One message at a time on the path of `latency` with payloads from 64 bytes to 1 MiB in frames of six sizes, strict. |
 
 The matrix in `ci/matrix/hw-run.txt` defines 21 jobs with `FIXED_LINKS=1`, so CI runs the switch cases on both ports of all three cards of n2fpga01 and the loopback cases on both ports of one card, `ci/check_matrix.py` validates it.
-The switch keeps the six ports of n2fpga01 in one VLAN with priority flow control on priority 3, so every case except `sizes` and `loop_nopause` runs strict.
+The switch keeps the six ports of n2fpga01 in one VLAN with priority flow control on priority 3, so every case except `sizes` and `nopause` runs strict.
 The direct, pair and multi node cases stay in the matrix as comments for nodes behind the optical switch.
 The CI pipeline and the evaluation book are described in the [library README](../README.md).

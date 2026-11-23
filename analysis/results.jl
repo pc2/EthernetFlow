@@ -23,14 +23,12 @@ const OPTIONAL_COLUMNS = [
     :cmac_tx_foreign_source => 0, :cmac_rx_dropped => 0, :cmac_tx_paused_cycles => 0, :cmac_pause_requests => 0,
     :cmac_pause_inflight_max => 0,
 ]
-# One case is one burst configuration of one test.
-const CASE = [:label, :ranks, :size, :message_bytes, :packets, :iterations]
-# The tests that time acknowledged single frames and messages, through the switch and through the transceiver loopback.
-const LATENCY_TESTS = ["latency", "loop_latency"]
-const MESSAGE_TESTS = ["messages", "loop_messages"]
+# One case is one burst configuration of one test on one topology.
+const CASE = [:label, :topology, :ranks, :size, :message_bytes, :packets, :iterations]
+# The topologies of the matrix in the order of the plots and tables.
+const TOPOLOGIES = ["switch", "loopback", "pair", "direct"]
 # The flow control tests in the order of their chapter, slow or late receivers with and without pause.
-const FLOW_TESTS = ["loop_pause", "loop_pfc", "loop_nopause", "pause", "pfc", "nopause", "pfc_switch", "pfc_incast",
-                    "late_receiver", "loop_late_receiver"]
+const FLOW_TESTS = ["pause", "pfc", "nopause", "pfc_incast", "late_receiver"]
 # Preamble, start of frame, frame check sequence and the inter frame gap.
 const WIRE_OVERHEAD_BYTES = 24
 const FCS_BYTES = 4
@@ -99,6 +97,7 @@ function case_rows(path, matrix, url, key)
         hasproperty(data, column) || (data[!, column] = fill(value, nrow(data)))
     end
     hasproperty(data, :message_bytes) || (data.message_bytes = data.size .- HEADER_BYTES)
+    data.topology .= matrix_value(matrix, "TOPOLOGY")
     data.strict .= matrix_value(matrix, "STRICT", "0") == "1"
     data.job_url .= url
     data.content_key .= key
@@ -111,6 +110,7 @@ function link_rows(path, matrix, url, key)
     isempty(absent) || error("Link CSV $path lacks $(join(absent, ", ")).")
     hasproperty(data, :port) || (data.port = zeros(Int, nrow(data)))
     data.test .= matrix_value(matrix, "TEST")
+    data.topology .= matrix_value(matrix, "TOPOLOGY")
     data.ranks .= parse(Int, matrix_value(matrix, "RUN_RANKS", "0"))
     data.job_url .= url
     data.content_key .= key
@@ -174,7 +174,7 @@ function load_results(path)
                 append!(resources, resource_rows(resource_file, image_name(matrix, key)), cols=:union)
                 append!(submodules, submodule_rows(resource_file, image_name(matrix, key)), cols=:union)
             end
-            push!(sources, (kind=kind, test=image_name(matrix, key), ranks="", sizes="", messages="", packets="",
+            push!(sources, (kind=kind, test=image_name(matrix, key), topology="", ranks="", sizes="", messages="", packets="",
                             iterations="", strict="", state=result_state(result), results=has_resources, links=false,
                             job_url=url))
             continue
@@ -186,7 +186,7 @@ function load_results(path)
         has_results && append!(results, case_rows(result_file, matrix, url, key), cols=:union)
         has_links && append!(links, link_rows(link_file, matrix, url, key), cols=:union)
         push!(sources, (
-            kind=kind, test=matrix_value(matrix, kind == "hw-run" ? "TEST" : "MODE"),
+            kind=kind, test=matrix_value(matrix, kind == "hw-run" ? "TEST" : "MODE"), topology=matrix_value(matrix, "TOPOLOGY"),
             ranks=matrix_value(matrix, "RUN_RANKS"), sizes=matrix_value(matrix, "SIZES"),
             messages=matrix_value(matrix, "MESSAGES"), packets=matrix_value(matrix, "PKTS"), iterations=matrix_value(matrix, "ITERATIONS"),
             strict=matrix_value(matrix, "STRICT"), state=result_state(result),
@@ -235,8 +235,8 @@ function case_summary(results)
     end
 end
 
-# The acknowledged frames or messages of some tests per sending port.
-acknowledged_rows(results, tests) = results[in.(results.label, Ref(tests)) .& sender.(results.role) .& (results.acks .> 0), :]
+# The acknowledged frames or messages of one test per sending port.
+acknowledged_rows(results, test) = results[(results.label .== test) .& sender.(results.role) .& (results.acks .> 0), :]
 
 # Latency over the senders of all ports, the mean weights every port by its acknowledged messages.
 function latency_statistics(group)
@@ -249,20 +249,20 @@ function latency_statistics(group)
     )
 end
 
-# One row per single frame latency test and frame size.
+# One row per topology and frame size of the single frame latency test.
 function latency_summary(results)
     nrow(results) == 0 && return DataFrame()
-    rows = acknowledged_rows(results, LATENCY_TESTS)
+    rows = acknowledged_rows(results, "latency")
     nrow(rows) == 0 && return DataFrame()
-    rename!(combine(latency_statistics, groupby(rows, [:label, :ranks, :size])), :messages => :frames)
+    rename!(combine(latency_statistics, groupby(rows, [:topology, :ranks, :size])), :messages => :frames)
 end
 
-# One row per message test, frame size and message payload, the throughput carries the payload bits in the mean latency.
+# One row per topology, frame size and message payload of the message test, the throughput carries the payload bits in the mean latency.
 function message_summary(results)
     nrow(results) == 0 && return DataFrame()
-    rows = acknowledged_rows(results, MESSAGE_TESTS)
+    rows = acknowledged_rows(results, "messages")
     nrow(rows) == 0 && return DataFrame()
-    summary = combine(latency_statistics, groupby(rows, [:label, :ranks, :size, :message_bytes, :message_frames]))
+    summary = combine(latency_statistics, groupby(rows, [:topology, :ranks, :size, :message_bytes, :message_frames]))
     summary.gbps = summary.message_bytes .* 8 ./ summary.mean_ns
     summary
 end

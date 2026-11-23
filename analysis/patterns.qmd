@@ -7,7 +7,7 @@
 | `multicast` | Rank zero sends to the group address. | Every other rank. | Every receiver gets every frame. |
 | `groups` | Rank zero sends to a group that only some ranks join. | The members of the group. | The members get every frame, the other ranks get none. |
 
-These cases run strict, so a frame lost, reordered, corrupted or received out of its case fails the rank.
+The chapter shows the cases through the switch, these cases run strict, so a frame lost, reordered, corrupted or received out of its case fails the rank.
 Foreign frames are frames for another address that the switch flooded to a port, stale frames arrived after the previous kernel exited and were drained before the case.
 
 ```{julia}
@@ -16,7 +16,7 @@ include("results.jl")
 include("plots.jl")
 result = load_results(ENV["ETHERNET_FLOW_RESULTS_FILE"])
 summary = case_summary(result.results)
-patterns = nrow(summary) == 0 ? summary : summary[in.(summary.label, Ref(["unicast", "bidir", "multicast", "groups"])), :]
+patterns = nrow(summary) == 0 ? summary : summary[in.(summary.label, Ref(["unicast", "bidir", "multicast", "groups"])) .& (summary.topology .== "switch"), :]
 ```
 
 ```{julia}

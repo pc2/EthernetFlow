@@ -2,10 +2,12 @@
 
 The latency cases send one frame or message at a time and wait until the receive kernel acknowledges its last frame before the next one.
 
-| Test | Path of a frame or message |
+The tests `latency` and `messages` run on two topologies.
+
+| Topology | Path of a frame or message |
 | ---- | ------------------ |
-| `latency`, `messages` | From one port of a card through its cable, the switch and the other cable to the other port of the same card. |
-| `loop_latency`, `loop_messages` | Back into the same port inside its transceiver. |
+| `switch` | From one port of a card through its cable, the switch and the other cable to the other port of the same card. |
+| `loopback` | Back into the same port inside its transceiver. |
 
 The sender counts kernel cycles from the first beat of a frame or message to the acknowledgement of its last frame, which covers the serialization of all its frames, both MACs, the transceivers, the cables, the switch and the on chip stream back to the sender.
 The difference of the switch and the loopback cases is the path through the cables and the switch.
@@ -35,8 +37,8 @@ nrow(messages) == 0 && println("No message case was collected.")
 ```{julia}
 #| fig-alt: "Mean latency of acknowledged messages over the message payload with one series per frame size, through the switch and through the transceiver loopback."
 if nrow(messages) > 0
-    for test in MESSAGE_TESTS
-        test in messages.label && display(plot_message_latency(messages, test))
+    for topology in TOPOLOGIES
+        topology in messages.topology && display(plot_message_latency(messages, topology))
     end
 end
 ```
@@ -44,19 +46,19 @@ end
 ```{julia}
 #| fig-alt: "Payload throughput of acknowledged messages over the message payload with one series per frame size, through the switch and through the transceiver loopback."
 if nrow(messages) > 0
-    for test in MESSAGE_TESTS
-        test in messages.label && display(plot_message_throughput(messages, test))
+    for topology in TOPOLOGIES
+        topology in messages.topology && display(plot_message_throughput(messages, topology))
     end
 end
 ```
 
 ```{julia}
 if nrow(messages) > 0
-    rows = sort(select(messages, :label, :ranks, :size, :message_bytes, :message_frames, :ports, :messages,
+    rows = sort(select(messages, :topology, :ranks, :size, :message_bytes, :message_frames, :ports, :messages,
                        :min_ns => ByRow(x -> round(x / 1000, digits=3)) => :min_us,
                        :mean_ns => ByRow(x -> round(x / 1000, digits=3)) => :mean_us,
                        :max_ns => ByRow(x -> round(x / 1000, digits=3)) => :max_us,
-                       :gbps => ByRow(round2) => :gbps, :timeouts, :ok), [:label, :size, :message_bytes])
+                       :gbps => ByRow(round2) => :gbps, :timeouts, :ok), [:topology, :size, :message_bytes])
     table(rows, "Latency per frame size and message payload")
 end
 ```
@@ -76,12 +78,12 @@ end
 
 ```{julia}
 if nrow(latency) > 0
-    rows = sort(select(latency, :label, :ranks, :size, :ports, :frames,
+    rows = sort(select(latency, :topology, :ranks, :size, :ports, :frames,
                        :min_ns => ByRow(x -> round(x / 1000, digits=3)) => :min_us,
                        :mean_ns => ByRow(x -> round(x / 1000, digits=3)) => :mean_us,
-                       :max_ns => ByRow(x -> round(x / 1000, digits=3)) => :max_us, :timeouts, :ok), [:label, :size])
-    loopback = Dict(row.size => row.mean_us for row in eachrow(rows) if row.label == "loop_latency")
-    rows.switch_us = [row.label == "latency" && haskey(loopback, row.size) ? round(row.mean_us - loopback[row.size], digits=3) : NaN
+                       :max_ns => ByRow(x -> round(x / 1000, digits=3)) => :max_us, :timeouts, :ok), [:topology, :size])
+    loopback = Dict(row.size => row.mean_us for row in eachrow(rows) if row.topology == "loopback")
+    rows.switch_us = [row.topology == "switch" && haskey(loopback, row.size) ? round(row.mean_us - loopback[row.size], digits=3) : NaN
                       for row in eachrow(rows)]
     table(rows, "Latency per frame size")
 end

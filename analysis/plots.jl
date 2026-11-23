@@ -6,12 +6,15 @@ const INK = "#52514e"
 const MUTED = "#898781"
 const GRID = "#e1e0d9"
 # Only the tests that a plot colors by test take a slot.
-const TEST_SLOT = Dict("unicast" => 1, "bidir" => 2, "multicast" => 3, "incast" => 4, "direct" => 5,
-                       "sizes" => 6, "groups" => 7)
+const TEST_SLOT = Dict("unicast" => 1, "bidir" => 2, "multicast" => 3, "incast" => 4, "groups" => 5)
 const RANK_SLOT = Dict(2 => 1, 3 => 2, 5 => 3, 6 => 4, 9 => 5)
+# The path of a frame on every topology, a plot that colors by topology takes the slot of its order.
+const TOPOLOGY_NAMES = Dict("switch" => "through the switch", "loopback" => "transceiver loopback",
+                            "pair" => "between the ports of one card", "direct" => "point to point link")
 
 test_color(test) = SERIES[get(TEST_SLOT, test, length(SERIES))]
 rank_color(ranks) = SERIES[get(RANK_SLOT, ranks, length(SERIES))]
+topology_color(topology) = SERIES[something(findfirst(==(topology), TOPOLOGIES), length(SERIES))]
 
 function figure(xlabel, ylabel; xscale=identity, yscale=identity)
     fig = Figure(size=(850, 440), fontsize=14, backgroundcolor=:white)
@@ -26,19 +29,19 @@ function size_ticks!(ax)
     ax.xticks = ([32, 64, 256, 1024, 4096, 16384], ["32", "64", "256", "1024", "4096", "16384"])
 end
 
-# Receiver throughput of every test over the frame size against the line rate of that size.
+# Receiver throughput over the frame size with one series per topology against the line rate of that size.
 # Only cases whose frames all arrived intact carry a throughput, the tables list the others.
 function plot_throughput_over_size(summary)
     fig, ax = figure("Frame size [bytes]", "Receiver throughput [Gbit/s]", xscale=log2)
     size_ticks!(ax)
     sizes = sort(unique(summary.size))
     lines!(ax, sizes, line_rate.(sizes), color=MUTED, linewidth=1, label="line rate")
-    for test in sort(unique(summary.label))
-        clean = (summary.label .== test) .& (summary.received .> 0) .& (summary.errors .== 0) .& (summary.bad_beats .== 0)
+    for topology in TOPOLOGIES
+        clean = (summary.topology .== topology) .& (summary.received .> 0) .& (summary.errors .== 0) .& (summary.bad_beats .== 0)
         data = sort(summary[clean, :], :size)
         nrow(data) == 0 && continue
-        scatterlines!(ax, data.size, data.device_gbps_min, color=test_color(test), linewidth=2,
-                      markersize=8, label=test)
+        scatterlines!(ax, data.size, data.device_gbps_min, color=topology_color(topology), linewidth=2,
+                      markersize=8, label=TOPOLOGY_NAMES[topology])
     end
     ylims!(ax, 0, 105)
     Legend(fig[1, 2], ax, framevisible=false)
@@ -92,10 +95,8 @@ function plot_pattern_throughput(summary)
     fig
 end
 
-# The patterns of the throughput comparison, the latency series and the names their legends show.
+# The patterns of the throughput comparison.
 const PATTERNS = ["unicast", "bidir", "incast", "multicast"]
-const LATENCY_NAMES = Dict("latency" => "through the switch", "loop_latency" => "transceiver loopback",
-                           "messages" => "through the switch", "loop_messages" => "transceiver loopback")
 
 # Lowest or summed receiver throughput of every pattern per frame size as grouped bars.
 # With line rate marks a short line over each group marks the line rate of one port.
@@ -128,15 +129,15 @@ plot_pattern_comparison(summary) =
     plot_pattern_bars(summary, :device_gbps_min, "Slowest receiving port [Gbit/s]", line_rate_marks=true)
 plot_total_throughput(summary) = plot_pattern_bars(summary, :device_gbps_total, "All receiving ports together [Gbit/s]")
 
-# Mean latency of single frames over the frame size, through the switch and through the transceiver loopback.
+# Mean latency of single frames over the frame size with one series per topology.
 function plot_latency_over_size(latency)
     fig, ax = figure("Frame size [bytes]", "Mean latency [µs]", xscale=log2)
     size_ticks!(ax)
-    for (index, test) in enumerate(LATENCY_TESTS)
-        data = sort(latency[latency.label .== test, :], :size)
+    for topology in TOPOLOGIES
+        data = sort(latency[latency.topology .== topology, :], :size)
         nrow(data) == 0 && continue
-        scatterlines!(ax, data.size, data.mean_ns ./ 1000, color=SERIES[index], linewidth=2, markersize=8,
-                      label=LATENCY_NAMES[test])
+        scatterlines!(ax, data.size, data.mean_ns ./ 1000, color=topology_color(topology), linewidth=2, markersize=8,
+                      label=TOPOLOGY_NAMES[topology])
     end
     ylims!(ax, 0, nothing)
     Legend(fig[1, 2], ax, framevisible=false)
@@ -146,16 +147,16 @@ end
 const MESSAGE_TICKS = [64, 256, 1024, 4096, 16384, 65536, 262144, 1048576]
 const MESSAGE_LABELS = ["64 B", "256 B", "1 KiB", "4 KiB", "16 KiB", "64 KiB", "256 KiB", "1 MiB"]
 
-# Mean latency or throughput of the acknowledged messages of one test over the message size with one series per frame size.
-# Every frame size keeps its color across the tests of the summary.
+# Mean latency or throughput of the acknowledged messages on one topology over the message size with one series per frame size.
+# Every frame size keeps its color across the topologies of the summary.
 # A message that fits one frame is a single frame, so the series of the larger frame sizes coincide there.
-function plot_messages(messages, test, metric)
+function plot_messages(messages, topology, metric)
     latency = metric == :latency
     fig, ax = figure("Message payload", latency ? "Mean latency [µs]" : "Payload throughput [Gbit/s]", xscale=log2,
                      yscale=latency ? log10 : identity)
-    ax.title = LATENCY_NAMES[test]
+    ax.title = TOPOLOGY_NAMES[topology]
     ax.xticks = (MESSAGE_TICKS, MESSAGE_LABELS)
-    data = messages[messages.label .== test, :]
+    data = messages[messages.topology .== topology, :]
     for (index, size) in enumerate(sort(unique(messages.size)))
         series = sort(data[data.size .== size, :], :message_bytes)
         nrow(series) == 0 && continue
@@ -167,18 +168,19 @@ function plot_messages(messages, test, metric)
     fig
 end
 
-plot_message_latency(messages, test) = plot_messages(messages, test, :latency)
-plot_message_throughput(messages, test) = plot_messages(messages, test, :throughput)
+plot_message_latency(messages, topology) = plot_messages(messages, topology, :latency)
+plot_message_throughput(messages, topology) = plot_messages(messages, topology, :throughput)
 
-# Longest paused share of a sender per flow control test as bars grouped by test with one bar per frame size.
-# Cases without flow control never pause, the tables list them.
+# Longest paused share of a sender per flow control test and topology as grouped bars with one bar per frame size.
+# The groups follow the order of the rows, cases without flow control never pause and the tables list them.
 function plot_paused_share(flow)
     data = flow[isfinite.(flow.paused_percent) .& (flow.pause_mode .!= "off"), :]
-    fig, ax = figure("Test", "Sender paused [% of its active time]")
-    tests = [test for test in FLOW_TESTS if test in data.label]
+    fig, ax = figure("Test and topology", "Sender paused [% of its active time]")
+    names = data.label .* " " .* data.topology
+    tests = unique(names)
     sizes = sort(unique(data.size))
     size_color(size) = SERIES[min(findfirst(==(size), sizes), length(SERIES))]
-    barplot!(ax, [findfirst(==(t), tests) for t in data.label], data.paused_percent,
+    barplot!(ax, [findfirst(==(t), tests) for t in names], data.paused_percent,
              dodge=[findfirst(==(s), sizes) for s in data.size], n_dodge=length(sizes),
              color=[size_color(s) for s in data.size], gap=0.25, dodge_gap=0.05,
              strokecolor=:white, strokewidth=1)

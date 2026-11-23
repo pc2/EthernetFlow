@@ -3,26 +3,33 @@ host="$PWD/host-build/host_ethernet_flow_test"
 xclbin="$PWD/ethernet_flow_test_hw.xclbin"
 mpi=(mpirun --map-by slot --rank-by slot --tag-output -n "$RUN_RANKS")
 
-links=switch
-# PORTS lists the ports of every card separated by plus signs, the two port cases set both themselves.
+# PORTS lists the ports of every card separated by plus signs, the pair topology and the latency cases through the switch set both ports themselves.
 port_list="${PORTS:-0}"
 timeout_ms=120000
 wall=25m
 host_args=()
+cross_ports=0
 # The flow control cases read one beat in four cycles, which keeps the receiver well below the line rate.
 pfc_priority="${PFC_PRIORITY:-3}"
 slow_receiver=(--rx-interval 4)
 late_receiver_ms=2000
 # The Ethernet switch ports run with RS(528,514), both ends of a link must agree.
 fec="${FEC:-rs528}"
+links="${TOPOLOGY:?TOPOLOGY required, switch, direct, pair or loopback}"
+case "$TOPOLOGY" in
+  switch|direct) ;;
+  # Port 0 and port 1 of every card are connected to each other, so frames from port p arrive at port 1 - p.
+  pair) port_list=0+1; cross_ports=1 ;;
+  # Every port loops back inside its transceiver and sends nothing to its link partner, so the switch links stay.
+  loopback) links=switch; host_args+=(--pma-loopback) ;;
+  *) echo "unknown TOPOLOGY: $TOPOLOGY" >&2; exit 1 ;;
+esac
+# A slow receiver must send pause frames, without the switch in between its sender must also be paused.
+slow_expect=both
+if [[ "$TOPOLOGY" == switch ]]; then slow_expect=receivers; fi
 case "$TEST" in
   check_link) mode=unicast; host_args+=(--check-link) ;;
-  check_direct) mode=unicast; links=direct; host_args+=(--check-link) ;;
-  check_pair) mode=unicast; links=pair; port_list=0+1; host_args+=(--check-link) ;;
-  pair) mode=bidir; links=pair; port_list=0+1; host_args+=(--cross-ports) ;;
-  dual) mode=bidir; port_list=0+1 ;;
   unicast|sizes|depth) mode=unicast ;;
-  direct) mode=unicast; links=direct ;;
   bidir) mode=bidir ;;
   # A pause of 64 kernel cycles after every 16 frames lets the TX FIFO run empty.
   gaps) mode=bidir; host_args+=(--gap-frames 16 --gap-cycles 64) ;;
@@ -33,25 +40,20 @@ case "$TEST" in
   incast) mode=incast ;;
   multicast) mode=multicast ;;
   groups) mode=multicast; host_args+=(--group-members "$(( (RUN_RANKS - 1) / 2 ))") ;;
-  pause) mode=unicast; links=direct; host_args+=(--pause global "${slow_receiver[@]}" --expect-pause both) ;;
-  pfc) mode=unicast; links=direct; host_args+=(--pause "$pfc_priority" "${slow_receiver[@]}" --expect-pause both) ;;
-  nopause) mode=unicast; links=direct; host_args+=(--pause off "${slow_receiver[@]}") ;;
-  # Every port loops back inside its transceiver, so one card tests flow control without the switch.
-  loop_pause) mode=unicast; host_args+=(--pma-loopback --pause global "${slow_receiver[@]}" --expect-pause both) ;;
-  loop_pfc) mode=unicast; host_args+=(--pma-loopback --pause "$pfc_priority" "${slow_receiver[@]}" --expect-pause both) ;;
-  loop_nopause) mode=unicast; host_args+=(--pma-loopback --pause off "${slow_receiver[@]}") ;;
-  # One frame or message at a time from port p to port 1 - p of the own card, the receive kernel acknowledges the last frame to the sender.
-  latency|messages) mode=latency; port_list=0+1; host_args+=(--cross-ports) ;;
-  # The same with every port looped back inside its transceiver, so the difference to latency is the path through the switch.
-  loop_latency|loop_messages) mode=latency; host_args+=(--pma-loopback) ;;
-  pfc_switch) mode=unicast; host_args+=(--pause "$pfc_priority" "${slow_receiver[@]}" --expect-pause receivers) ;;
+  pause) mode=unicast; host_args+=(--pause global "${slow_receiver[@]}" --expect-pause "$slow_expect") ;;
+  pfc) mode=unicast; host_args+=(--pause "$pfc_priority" "${slow_receiver[@]}" --expect-pause "$slow_expect") ;;
+  nopause) mode=unicast; host_args+=(--pause off "${slow_receiver[@]}") ;;
+  # One frame or message at a time to the own card, the receive kernel acknowledges the last frame to the sender.
+  # Through the switch a frame goes from port p to port 1 - p of the own card, a looped port gets its own frames back.
+  latency|messages)
+    mode=latency
+    if [[ "$TOPOLOGY" == switch ]]; then port_list=0+1; cross_ports=1; fi ;;
   pfc_incast) mode=incast; host_args+=(--pause "$pfc_priority" --expect-pause senders) ;;
-  # The receivers start seconds after the senders, so the switch must hold the senders until the receivers read.
+  # The receivers start seconds after the senders, so the switch or the own port must hold the senders until the receivers read.
   late_receiver) mode=unicast; host_args+=(--pause "$pfc_priority" --rx-delay-ms "$late_receiver_ms" --expect-pause both) ;;
-  # The same inside one card, every looped port pauses its own sender.
-  loop_late_receiver) mode=unicast; host_args+=(--pma-loopback --pause "$pfc_priority" --rx-delay-ms "$late_receiver_ms" --expect-pause both) ;;
   *) echo "unknown TEST: $TEST" >&2; exit 1 ;;
 esac
+if [[ "$cross_ports" == 1 ]]; then host_args+=(--cross-ports); fi
 host_args+=(--ports "${port_list//+/,}")
 if [[ -n "${MESSAGES:-}" ]]; then host_args+=(--messages "${MESSAGES//+/,}"); fi
 ports=1

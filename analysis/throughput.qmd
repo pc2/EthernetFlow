@@ -1,6 +1,6 @@
 # Throughput comparison
 
-Every traffic pattern runs on both ports of all three cards at the same time, so each port carries its own copy of the pattern.
+Every traffic pattern runs through the switch on both ports of all three cards at the same time, so each port carries its own copy of the pattern.
 
 | Test | Senders | Receivers | Expected throughput |
 | ---- | --------- | --------- | ----------- |
@@ -18,7 +18,7 @@ include("results.jl")
 include("plots.jl")
 result = load_results(ENV["ETHERNET_FLOW_RESULTS_FILE"])
 summary = case_summary(result.results)
-patterns = nrow(summary) == 0 ? summary : summary[in.(summary.label, Ref(PATTERNS)), :]
+patterns = nrow(summary) == 0 ? summary : summary[in.(summary.label, Ref(PATTERNS)) .& (summary.topology .== "switch"), :]
 ```
 
 ```{julia}

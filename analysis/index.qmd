@@ -13,11 +13,11 @@ Every chapter loads the same CSV extracts collected from the pipeline and answer
 | ----- | --------- | -------- |
 | [Links](links.qmd) | Every hardware job | Do all links come up aligned and without faults? |
 | [Throughput comparison](throughput.qmd) | `unicast`, `bidir`, `incast`, `multicast` | How fast does every traffic pattern run? |
-| [Latency](latency.qmd) | `latency`, `loop_latency`, `messages`, `loop_messages` | How long does a frame or a message take? |
-| [Frame sizes](sizes.qmd) | `sizes`, `direct`, `gaps` | Does every frame size arrive at its line rate? |
+| [Latency](latency.qmd) | `latency`, `messages` | How long does a frame or a message take? |
+| [Frame sizes](sizes.qmd) | `sizes`, `gaps` | Does every frame size arrive at its line rate? |
 | [Traffic patterns](patterns.qmd) | `unicast`, `bidir`, `multicast`, `groups` | Does every frame arrive once, in order and intact? |
 | [Incast and burst depth](incast.qmd) | `incast`, `depth` | How do pause and the switch buffers handle overload? |
-| [Flow control](flow.qmd) | `loop_pause`, `loop_pfc`, `loop_nopause`, `pause`, `pfc`, `nopause`, `pfc_switch`, `pfc_incast`, `late_receiver`, `loop_late_receiver` | Do pause frames hold the senders without loss? |
+| [Flow control](flow.qmd) | `pause`, `pfc`, `nopause`, `pfc_incast`, `late_receiver` | Do pause frames hold the senders without loss? |
 | [Soak](soak.qmd) | `soak` | Does the path stay lossless for minutes? |
 | [Resources](resources.qmd) | Every hardware image | What does every compute unit use? |
 
@@ -48,11 +48,11 @@ end
 
 ```{julia}
 if nrow(summary) > 0
-    glance = combine(groupby(summary, [:label, :ranks]), nrow => :cases, :not_received => sum => :not_received,
+    glance = combine(groupby(summary, [:label, :topology, :ranks]), nrow => :cases, :not_received => sum => :not_received,
                      :errors => sum => :errors, :bad_beats => sum => :bad_beats, :foreign => sum => :foreign,
                      :stale => sum => :stale, :pause_sent => sum => :pause_sent,
                      :pause_received => sum => :pause_received, :ok => (ok -> count(.!ok)) => :failed)
-    table(sort(glance, [:label, :ranks]), "Tests", open=true)
+    table(sort(glance, [:label, :topology, :ranks]), "Tests", open=true)
 end
 ```
 
@@ -63,8 +63,8 @@ The state tells whether the collect step staged a result, the job column leads t
 
 ```{julia}
 if nrow(result.sources) > 0
-    table(sort(select(result.sources, :kind, :test, :ranks, :sizes, :messages, :packets, :iterations, :strict, :state,
-                      :results, :links, :job_url), [:kind, :test, :ranks]), "Sources")
+    table(sort(select(result.sources, :kind, :test, :topology, :ranks, :sizes, :messages, :packets, :iterations, :strict,
+                      :state, :results, :links, :job_url), [:kind, :test, :topology, :ranks]), "Sources")
 end
 ```
 

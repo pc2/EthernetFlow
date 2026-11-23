@@ -22,7 +22,8 @@ end
 
 ```{julia}
 if nrow(links) > 0
-    table(sort(select(links, :test, :ranks, :rank, :port, :rs_fec, :rx_status, :rx_aligned, :rx_misaligned, :rx_hi_ber,
-                      :rx_local_fault, :rx_remote_fault, :tx_local_fault), [:test, :ranks, :rank, :port]), "Link states")
+    table(sort(select(links, :test, :topology, :ranks, :rank, :port, :rs_fec, :rx_status, :rx_aligned, :rx_misaligned,
+                      :rx_hi_ber, :rx_local_fault, :rx_remote_fault, :tx_local_fault), [:test, :topology, :ranks, :rank, :port]),
+          "Link states")
 end
 ```

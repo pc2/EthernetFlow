@@ -42,13 +42,13 @@ function write_collection(directory; stale=true)
         "schema" => "hpc-ci/result-set",
         "results" => [
             Dict("job_name" => "hw-run", "content_key" => "a", "producer" => Dict("job" => Dict("url" => "job-a")),
-                 "matrix" => Dict("TEST" => "incast", "RUN_RANKS" => "3", "SIZES" => "1500", "PKTS" => "1000",
-                                  "ITERATIONS" => "1", "STRICT" => "1"),
+                 "matrix" => Dict("TEST" => "incast", "TOPOLOGY" => "switch", "RUN_RANKS" => "3", "SIZES" => "1500",
+                                  "PKTS" => "1000", "ITERATIONS" => "1", "STRICT" => "1"),
                  "local" => Dict("kind" => "success", "result_path" => "hw-run/incast-3")),
             Dict("job_name" => "hw-run", "content_key" => "b",
-                 "matrix" => Dict("TEST" => "soak", "RUN_RANKS" => "2", "STRICT" => "0"),
+                 "matrix" => Dict("TEST" => "soak", "TOPOLOGY" => "loopback", "RUN_RANKS" => "1", "STRICT" => "0"),
                  "local" => Dict("kind" => "unavailable", "result_path" => nothing)),
-            Dict("job_name" => "emu-run", "content_key" => "c", "matrix" => Dict("MODE" => "bidir"),
+            Dict("job_name" => "emu-run", "content_key" => "c", "matrix" => Dict("MODE" => "bidir", "TOPOLOGY" => "pair"),
                  "local" => Dict("kind" => "success", "result_path" => "emu-run/bidir")),
             Dict("job_name" => "hw-build", "content_key" => "d", "matrix" => Dict(), "local" => nothing),
         ])
@@ -57,18 +57,21 @@ function write_collection(directory; stale=true)
     path
 end
 
-@testset "Hardware results become rank rows, link rows and source rows" begin
+@testset "Hardware results become rank rows, link rows and source rows with the topology of their matrix" begin
     mktempdir() do directory
         result = load_results(write_collection(directory))
         @test nrow(result.results) == 3
+        @test result.results.topology == fill("switch", 3)
         @test all(result.results.strict)
         @test result.results.stale_frames == [7, 7, 7]
         @test result.results.job_url == fill("job-a", 3)
         @test nrow(result.links) == 2
-        @test result.links.test == ["incast", "incast"] && result.links.ranks == [3, 3]
+        @test result.links.test == ["incast", "incast"] && result.links.topology == ["switch", "switch"]
+        @test result.links.ranks == [3, 3]
         @test result.links.rx_remote_fault == [0, 1] && result.links.port == [0, 0]
         @test result.sources.kind == ["hw-run", "hw-run", "emu-run", "hw-build"]
         @test result.sources.test == ["incast", "soak", "bidir", "d"]
+        @test result.sources.topology == ["switch", "loopback", "pair", ""]
         @test result.sources.state == ["success", "unavailable", "success", "unavailable"]
         @test result.sources.results == [true, false, false, false]
         @test nrow(result.resources) == 0
@@ -92,30 +95,32 @@ end
     end
 end
 
-@testset "The latency summary weights the ports by their acknowledged frames" begin
-    results = DataFrame(label=["latency", "latency", "latency", "loop_latency", "bidir", "messages"], ranks=[3, 3, 3, 1, 3, 3],
+@testset "The latency summary weights the ports by their acknowledged frames per topology" begin
+    results = DataFrame(label=["latency", "latency", "latency", "latency", "bidir", "messages"],
+                        topology=["switch", "switch", "switch", "loopback", "switch", "switch"], ranks=[3, 3, 3, 1, 3, 3],
                         size=fill(64, 6), role=["both", "both", "recv", "both", "both", "both"],
                         acks=[100, 300, 0, 50, 0, 10], ack_timeout=zeros(Int, 6),
                         latency_min_ns=[900.0, 950.0, NaN, 400.0, NaN, 900.0],
                         latency_mean_ns=[1000.0, 1200.0, NaN, 500.0, NaN, 1000.0],
                         latency_max_ns=[2000.0, 1500.0, NaN, 600.0, NaN, 1100.0], ok=ones(Int, 6))
-    summary = sort(latency_summary(results), :label)
-    @test summary.label == ["latency", "loop_latency"]
-    @test summary.ports == [2, 1] && summary.frames == [400, 50]
-    @test summary.min_ns == [900.0, 400.0] && summary.max_ns == [2000.0, 600.0]
-    @test summary.mean_ns[1] ≈ (100 * 1000 + 300 * 1200) / 400
+    summary = sort(latency_summary(results), :topology)
+    @test summary.topology == ["loopback", "switch"]
+    @test summary.ports == [1, 2] && summary.frames == [50, 400]
+    @test summary.min_ns == [400.0, 900.0] && summary.max_ns == [600.0, 2000.0]
+    @test summary.mean_ns[2] ≈ (100 * 1000 + 300 * 1200) / 400
     @test all(summary.ok) && summary.timeouts == [0, 0]
 end
 
-@testset "The message summary keeps every frame size and payload with the payload bits over the mean latency" begin
-    results = DataFrame(label=["messages", "messages", "messages", "loop_messages", "latency"], ranks=[3, 3, 3, 1, 3],
+@testset "The message summary keeps every topology, frame size and payload with the payload bits over the mean latency" begin
+    results = DataFrame(label=["messages", "messages", "messages", "messages", "latency"],
+                        topology=["switch", "switch", "switch", "loopback", "switch"], ranks=[3, 3, 3, 1, 3],
                         size=[64, 64, 1500, 64, 64], message_bytes=[4096, 4096, 4096, 4096, 32],
                         message_frames=[128, 128, 3, 128, 1], role=fill("both", 5), acks=[10, 30, 40, 5, 100],
                         ack_timeout=zeros(Int, 5), latency_min_ns=[40000.0, 41000.0, 4000.0, 39000.0, 900.0],
                         latency_mean_ns=[40960.0, 40960.0, 4096.0, 40000.0, 1000.0],
                         latency_max_ns=[42000.0, 50000.0, 5000.0, 41000.0, 1100.0], ok=ones(Int, 5))
-    summary = sort(message_summary(results), [:label, :size])
-    @test summary.label == ["loop_messages", "messages", "messages"] && summary.size == [64, 64, 1500]
+    summary = sort(message_summary(results), [:topology, :size])
+    @test summary.topology == ["loopback", "switch", "switch"] && summary.size == [64, 64, 1500]
     @test summary.message_frames == [128, 128, 3] && summary.messages == [5, 40, 40] && summary.ports == [1, 2, 1]
     @test summary.max_ns == [41000.0, 50000.0, 5000.0]
     @test summary.gbps ≈ [4096 * 8 / 40000, 4096 * 8 / 40960, 4096 * 8 / 4096]

@@ -3,13 +3,13 @@ import itertools
 import sys
 from pathlib import Path
 
-DIRECT_TESTS = {'check_direct', 'direct', 'pause', 'pfc', 'nopause'}
-PAIR_TESTS = {'check_pair', 'pair'}
-LOOP_TESTS = {'loop_pause', 'loop_pfc', 'loop_nopause', 'loop_latency', 'loop_messages', 'loop_late_receiver'}
-MESSAGE_TESTS = {'messages', 'loop_messages'}
-TESTS = DIRECT_TESTS | PAIR_TESTS | LOOP_TESTS | {'check_link', 'unicast', 'bidir', 'incast', 'multicast', 'groups', 'sizes',
-                                     'depth', 'soak', 'pfc_switch', 'pfc_incast', 'dual', 'gaps', 'latency',
-                                     'messages', 'late_receiver'}
+TESTS = {'check_link', 'unicast', 'bidir', 'incast', 'multicast', 'groups', 'sizes', 'depth', 'soak', 'gaps',
+         'latency', 'messages', 'pause', 'pfc', 'nopause', 'pfc_incast', 'late_receiver'}
+# Several senders or receivers share a port only through the switch.
+SWITCH_TESTS = {'incast', 'multicast', 'groups', 'pfc_incast'}
+# Latency frames return to the own card, through the switch, the pair link or a looped port.
+RETURN_TESTS = {'latency', 'messages'}
+MESSAGE_TESTS = {'messages'}
 PAUSE_VALUES = {'off', 'global'} | {str(priority) for priority in range(8)}
 MODES = {'unicast', 'bidir', 'multicast', 'incast', 'latency'}
 TARGETS = {'sw_emu', 'hw_emu'}
@@ -60,42 +60,54 @@ def check_run(combination, keys, optional=frozenset()):
     return sizes, packets
 
 
+def check_topology(topology, ranks, ports):
+    """Rank and port rules of the topologies, shared by the hardware and the emulation cases."""
+    if topology not in TOPOLOGIES:
+        raise ValueError('unknown TOPOLOGY {}'.format(topology))
+    if not 1 <= ranks <= MAX_RANKS:
+        raise ValueError('RUN_RANKS {} is outside 1 to {}'.format(ranks, MAX_RANKS))
+    if topology == 'direct' and ranks % 2:
+        raise ValueError('direct links pair the ranks, so they need an even rank count')
+    if topology in ('loopback', 'pair') and ranks != 1:
+        raise ValueError('{} stays inside one card and runs one rank'.format(topology))
+    if not set(ports) <= {'0', '1'} or len(set(ports)) != len(ports):
+        raise ValueError('PORTS lists ports 0 and 1 once each')
+    if topology == 'pair' and len(ports) != 2:
+        raise ValueError('pair connects port 0 with port 1, so it needs both ports')
+
+
 def main(directory):
     directory = Path(directory)
     count = 0
     for combination in groups(directory / 'hw-run.txt'):
-        check_run(combination, {'TEST', 'RUN_RANKS', 'SIZES', 'PKTS', 'ITERATIONS', 'STRICT'},
+        check_run(combination, {'TEST', 'TOPOLOGY', 'RUN_RANKS', 'SIZES', 'PKTS', 'ITERATIONS', 'STRICT'},
                   {'PORTS', 'FIXED_LINKS', 'MESSAGES'})
-        test, ranks = combination['TEST'], int(combination['RUN_RANKS'])
+        test, topology, ranks = combination['TEST'], combination['TOPOLOGY'], int(combination['RUN_RANKS'])
+        ports = combination.get('PORTS', '0').split('+')
+        if test not in TESTS:
+            raise ValueError('unknown TEST {}'.format(test))
+        check_topology(topology, ranks, ports)
         if ('MESSAGES' in combination) != (test in MESSAGE_TESTS):
             raise ValueError('MESSAGES belongs to the message tests and they need it')
-        if combination.get('PORTS', '0') not in ('0', '1', '0+1'):
-            raise ValueError('PORTS must be 0, 1 or 0+1')
         if combination.get('FIXED_LINKS', '0') not in ('0', '1'):
             raise ValueError('FIXED_LINKS must be 0 or 1')
         if combination.get('FIXED_LINKS') == '1':
-            if test in DIRECT_TESTS | PAIR_TESTS:
-                raise ValueError('{} needs the optical switch, fixed links reach only the Ethernet switch'.format(test))
+            if topology in ('direct', 'pair'):
+                raise ValueError('{} links need the optical switch, fixed links reach only the Ethernet switch'.format(topology))
             if ranks > 3:
                 raise ValueError('fixed links run on one node with three cards')
-        if test not in TESTS:
-            raise ValueError('unknown TEST {}'.format(test))
-        if not 1 <= ranks <= MAX_RANKS:
-            raise ValueError('RUN_RANKS {} is outside 1 to {}'.format(ranks, MAX_RANKS))
-        if test in DIRECT_TESTS and ranks % 2:
-            raise ValueError('direct links need an even rank count')
-        if test in PAIR_TESTS and ranks != 1:
-            raise ValueError('{} connects the two ports of one card and runs one rank'.format(test))
-        if test in LOOP_TESTS and ranks != 1:
-            raise ValueError('{} loops the ports of one card back and runs one rank'.format(test))
-        if test not in PAIR_TESTS | LOOP_TESTS | {'check_link'} and ranks < 2:
-            raise ValueError('{} needs at least two ranks'.format(test))
+        if topology == 'switch' and test != 'check_link' and ranks < 2:
+            raise ValueError('{} through the switch needs at least two ranks'.format(test))
+        if test in SWITCH_TESTS and topology != 'switch':
+            raise ValueError('{} shares a port between several ranks, which needs the switch'.format(test))
+        if test in RETURN_TESTS and topology == 'direct':
+            raise ValueError('{} frames return to the own card, which a direct link does not reach'.format(test))
+        if test in RETURN_TESTS and topology == 'switch' and len(ports) != 2:
+            raise ValueError('{} sends from one port of a card to its other port, so it needs both ports'.format(test))
         if test == 'pfc_incast' and ranks < 3:
             raise ValueError('incast through the switch needs at least two senders')
         if test == 'groups' and ranks < 3:
             raise ValueError('groups need a sender, a member and a non-member')
-        if test in ('latency', 'messages') and combination.get('PORTS') != '0+1':
-            raise ValueError('{} sends from one port of a card to its other port, so it needs both ports'.format(test))
         if combination['STRICT'] not in ('0', '1'):
             raise ValueError('STRICT must be 0 or 1')
         count += 1
@@ -118,28 +130,23 @@ def main(directory):
                 raise ValueError('GROUP_MEMBERS needs multicast through the switch with at least one non-member')
         if combination['TARGET'] not in TARGETS:
             raise ValueError('unknown TARGET {}'.format(combination['TARGET']))
-        if topology not in TOPOLOGIES:
-            raise ValueError('unknown TOPOLOGY {}'.format(topology))
         if combination['MODE'] not in MODES:
             raise ValueError('unknown MODE {}'.format(combination['MODE']))
-        if not 1 <= ranks <= MAX_RANKS:
-            raise ValueError('RUN_RANKS {} is outside 1 to {}'.format(ranks, MAX_RANKS))
-        if topology == 'direct' and (ranks % 2 or combination['MODE'] not in ('unicast', 'bidir')):
-            raise ValueError('direct links take an even rank count with unicast or bidir traffic')
+        ports = combination.get('PORTS', '0').split('+')
+        check_topology(topology, ranks, ports)
+        if topology == 'direct' and combination['MODE'] not in ('unicast', 'bidir'):
+            raise ValueError('direct links take unicast or bidir traffic')
         if topology == 'switch' and ranks < 2:
             raise ValueError('the switch needs at least two ranks')
-        if topology in ('loopback', 'pair') and (ranks != 1 or combination['MODE'] not in ('unicast', 'bidir', 'latency')):
-            raise ValueError('{} runs one rank with unicast, bidir or latency traffic'.format(topology))
-        ports = combination.get('PORTS', '0').split('+')
-        if not set(ports) <= {'0', '1'} or len(set(ports)) != len(ports):
-            raise ValueError('PORTS lists ports 0 and 1 once each')
+        if topology in ('loopback', 'pair') and combination['MODE'] not in ('unicast', 'bidir', 'latency'):
+            raise ValueError('{} takes unicast, bidir or latency traffic'.format(topology))
         cross = combination.get('CROSS_PORTS', '0')
         if cross not in ('0', '1') or (cross == '1' and len(ports) != 2):
             raise ValueError('CROSS_PORTS needs both ports')
         if combination['MODE'] == 'latency' and topology != 'loopback' and cross != '1':
             raise ValueError('latency frames return to the own card, a looped port or CROSS_PORTS')
-        if topology == 'pair' and (cross != '1' or len(ports) != 2):
-            raise ValueError('pair connects port 0 with port 1, so it needs both ports and CROSS_PORTS')
+        if topology == 'pair' and cross != '1':
+            raise ValueError('pair connects port 0 with port 1, so it needs CROSS_PORTS')
         count += 1
     print('emu-run: {} jobs'.format(count))
     builds = list(groups(directory / 'emu-build.txt'))

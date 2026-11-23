@@ -15,30 +15,13 @@ export CI_PROJECT_DIR="${CI_PROJECT_DIR:-${SLURM_SUBMIT_DIR:-$(cd "$(dirname "${
 [[ -f "$CI_PROJECT_DIR/env.sh" ]] || { echo "env.sh not found in $CI_PROJECT_DIR, submit from the repository root" >&2; exit 1; }
 source "$CI_PROJECT_DIR/env.sh"
 
-# TESTS lists the cases separated by plus signs.
-# The direct cases follow a point to point link check, the pair cases a check of both ports of one card and the switch
-# cases a switch link check, without any case only the switch link check runs.
-direct_tests=()
-pair_tests=()
-switch_tests=()
+# TOPOLOGIES and TESTS list the topologies and the cases separated by plus signs, every topology runs with RUN_RANKS ranks.
+# Every topology runs its link check and then the cases, without any case only the link checks run.
+topologies="${TOPOLOGIES:-switch}"
+tests=(check_link)
 for test in ${TESTS//+/ }; do
-  case "$test" in
-    check_link|check_direct|check_pair) ;;
-    direct|pause|pfc|nopause) direct_tests+=("$test") ;;
-    pair) pair_tests+=("$test") ;;
-    *) switch_tests+=("$test") ;;
-  esac
+  [[ "$test" == check_link ]] || tests+=("$test")
 done
-tests=()
-if (( ${#direct_tests[@]} > 0 )); then
-  tests+=(check_direct "${direct_tests[@]}")
-fi
-if (( ${#pair_tests[@]} > 0 )); then
-  tests+=(check_pair "${pair_tests[@]}")
-fi
-if (( ${#switch_tests[@]} > 0 || ${#direct_tests[@]} + ${#pair_tests[@]} == 0 )); then
-  tests+=(check_link "${switch_tests[@]}")
-fi
 
 work="${WORK_DIR:-$CI_PROJECT_DIR/work/${SLURM_JOB_ID:-local}-hw}"
 mkdir -p "$work"
@@ -49,24 +32,25 @@ bash "$CI_PROJECT_DIR/ci/hw-host.sh"
 # Every case runs in its own directory and shares the host build and the image.
 # Traffic cases are pointless while a link is down, so a failed link check skips the cases of its topology.
 status=0
-skip=0
-for test in "${tests[@]}"; do
-  if [[ "$test" == check_* ]]; then
-    skip=0
-  elif (( skip )); then
-    echo "=== $test skipped after a failed link check"
-    continue
-  fi
-  mkdir -p "$work/$test"
-  ln -sfn ../host-build "$work/$test/host-build"
-  ln -sfn ../ethernet_flow_test_hw.xclbin "$work/$test/ethernet_flow_test_hw.xclbin"
-  echo "=== $test ranks=$RUN_RANKS sizes=$SIZES packets=$PKTS iterations=$ITERATIONS strict=$STRICT"
-  case_status=0
-  (cd "$work/$test" && TEST="$test" bash "$CI_PROJECT_DIR/ci/hw-run.sh") || case_status=$?
-  echo "=== $test exit $case_status"
-  if [[ "$case_status" -ne 0 ]]; then
-    [[ "$status" -ne 0 ]] || status=$case_status
-    [[ "$test" != check_* ]] || skip=1
-  fi
+for topology in ${topologies//+/ }; do
+  skip=0
+  for test in "${tests[@]}"; do
+    if (( skip )); then
+      echo "=== $topology $test skipped after a failed link check"
+      continue
+    fi
+    dir="$work/$topology/$test"
+    mkdir -p "$dir"
+    ln -sfn ../../host-build "$dir/host-build"
+    ln -sfn ../../ethernet_flow_test_hw.xclbin "$dir/ethernet_flow_test_hw.xclbin"
+    echo "=== $topology $test ranks=$RUN_RANKS sizes=$SIZES packets=$PKTS iterations=$ITERATIONS strict=$STRICT"
+    case_status=0
+    (cd "$dir" && TOPOLOGY="$topology" TEST="$test" bash "$CI_PROJECT_DIR/ci/hw-run.sh") || case_status=$?
+    echo "=== $topology $test exit $case_status"
+    if [[ "$case_status" -ne 0 ]]; then
+      [[ "$status" -ne 0 ]] || status=$case_status
+      [[ "$test" != check_link ]] || skip=1
+    fi
+  done
 done
 exit "$status"

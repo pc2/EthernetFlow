@@ -1,10 +1,10 @@
 # Frame sizes
 
-| Test | Traffic | Frame sizes |
-| ---- | ------------ | ----------- |
-| `sizes` | Rank zero sends to rank one through the switch. | 32 to 9600 bytes around every power of two and the Ethernet limits. |
-| `direct` | Rank zero sends to rank one over a point to point optical link without the switch. | 64, 1500 and 9000 bytes. |
-| `gaps` | Every rank sends to its neighbour and waits after every 16 frames. | Every length from two to seven beats, 64, 449 and 1500 bytes as controls. |
+| Test | Topology | Traffic | Frame sizes |
+| ---- | ---- | ------------ | ----------- |
+| `sizes` | `switch` | Rank zero sends to rank one through the switch. | 32 to 9600 bytes around every power of two and the Ethernet limits. |
+| `sizes` | `direct` | Rank zero sends to rank one over a point to point optical link without the switch. | 64, 1500 and 9000 bytes. |
+| `gaps` | `switch` | Every rank sends to its neighbour and waits after every 16 frames. | Every length from two to seven beats, 64, 449 and 1500 bytes as controls. |
 
 Receiver throughput comes from the first and last beat seen by the receive kernel, so a lossless case sits on the line rate curve of its frame size.
 The plot shows the cases whose frames all arrived intact, the table lists every case.
@@ -18,7 +18,7 @@ include("results.jl")
 include("plots.jl")
 result = load_results(ENV["ETHERNET_FLOW_RESULTS_FILE"])
 summary = case_summary(result.results)
-sweep = nrow(summary) == 0 ? summary : summary[in.(summary.label, Ref(["sizes", "direct"])), :]
+sweep = nrow(summary) == 0 ? summary : summary[summary.label .== "sizes", :]
 gaps = nrow(summary) == 0 ? summary : summary[summary.label .== "gaps", :]
 ```
 
@@ -27,7 +27,7 @@ nrow(sweep) == 0 && println("No size sweep was collected.")
 ```
 
 ```{julia}
-#| fig-alt: "Receiver throughput over the frame size for the switched and the direct path against the line rate."
+#| fig-alt: "Receiver throughput over the frame size for every topology of the size sweep against the line rate."
 if nrow(sweep) > 0
     plot_throughput_over_size(sweep)
 end
@@ -35,9 +35,9 @@ end
 
 ```{julia}
 if nrow(sweep) > 0
-    rows = sort(select(sweep, :label, :ranks, :size, :expected, :received, :not_received, :errors, :bad_beats,
+    rows = sort(select(sweep, :topology, :ranks, :size, :expected, :received, :not_received, :errors, :bad_beats,
                        :marked, :oversize, :tx_oversize, :device_gbps_min => ByRow(round3) => :device_gbps,
-                       :stall_percent => ByRow(round1) => :stall_percent, :ok), [:label, :size])
+                       :stall_percent => ByRow(round1) => :stall_percent, :ok), [:topology, :size])
     rows.line_rate = round3.(line_rate.(rows.size))
     table(rows, "Size sweep")
 end
