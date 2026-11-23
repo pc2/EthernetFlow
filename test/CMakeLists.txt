@@ -78,9 +78,9 @@ if(BUILD_TARGET STREQUAL "hw")
     ethernet_flow_build_hw()
     set(MAC_XO ${ETHERNET_FLOW_XOS_HW})
     set(MAC_KERNELS ethernet_flow_hw_kernels)
-    # The link configuration sets the implementation strategy and reports the submodules of the EthernetFlow cores after routing.
+    # The link configuration sets the implementation strategy and reports the submodules, the timing and the clock domain crossings of the EthernetFlow cores after routing.
     set(LINK_CONFIG_FILE "${CMAKE_BINARY_DIR}/link.cfg")
-    set(LINK_HOOKS ${CMAKE_CURRENT_SOURCE_DIR}/tcl/report_utilization.tcl)
+    set(LINK_HOOKS ${CMAKE_CURRENT_SOURCE_DIR}/tcl/report_cores.tcl)
     file(WRITE ${LINK_CONFIG_FILE}
 "[vivado]
 prop=run.impl_1.strategy=Performance_NetDelay_low

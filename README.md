@@ -6,6 +6,8 @@ The [CI evaluation](analysis/) renders the frame loss, throughput, latency, flow
 
 Tested on the Alveo U280 with XRT 2.16.
 
+![Block diagram](./images/block_diagram.drawio.svg)
+
 ## Contents
 
 - [Features](#features)
@@ -122,7 +124,7 @@ Both streams run in the kernel clock and carry one 64 byte beat per cycle.
 | Signal | Width | Meaning |
 | --- | --- | --- |
 | `tdata` | 512 | Frame bytes, byte 0 in bits 7:0 |
-| `tkeep` | 64 | Valid bytes |
+| `tkeep` | 64 | Valid bytes of the last beat |
 | `tlast` | 1 | Last beat of a frame |
 | `tuser` | 1 | Error mark, valid at the last beat |
 | `tvalid`, `tready` | 1 each | Handshake |
@@ -133,7 +135,8 @@ Both streams run in the kernel clock and carry one 64 byte beat per cycle.
 - A switch learns the port of an address from the source of the frames it receives and sends frames for unknown addresses to every port, where the receive filters drop them.
 - Until a port has sent, frames for it load the links of every port, so an application sends first, for example a broadcast.
 - VLAN tags pass unchanged in both directions.
-- `tkeep` is full on every beat but the last, and the last beat holds at least one byte from byte 0 on.
+- Only the last beat of a frame carries a `tkeep`, it holds at least one byte from byte 0 on, every other beat leaves whole whatever its `tkeep` says.
+- The kernel does not check the last beat, a gap in its `tkeep` sends junk bytes with a valid frame check sequence and an empty `tkeep` merges the frame into the next one.
 
 **Lengths**
 - A transmitted frame shorter than 60 bytes is padded with zero bytes, so received frames always hold at least 60 bytes and carry their own length if it matters.
@@ -152,6 +155,7 @@ Both streams run in the kernel clock and carry one 64 byte beat per cycle.
 
 **Placement**
 - The MAC kernels sit in the SLR of the QSFP cages, SLR2 on the U280, so the stream endpoints belong there as well.
+- Both streams pass a register slice at the kernel boundary, so every path between the application and the kernel starts or ends at a register, at the cost of one kernel cycle in each direction.
 
 ## HLS helpers
 
@@ -240,7 +244,7 @@ The build stops on values that cannot work, such as a pause threshold above the 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
 | `RX_FIFO_SIZE` | `131072` | RX FIFO in bytes, a power of two, it holds what arrives after a pause request |
-| `TX_FIFO_SIZE` | `32768` | TX FIFO in bytes, a power of two from 32768, frames up to half its size pass whole |
+| `TX_FIFO_SIZE` | `32768` | TX FIFO in bytes, a power of two from 32768, which holds the largest transmit limit twice |
 | `RX_FILTER_GROUPS` | `32` | Group entries of the receive filter, 1 to 64 |
 
 **Reset defaults**, the host changes these at run time
@@ -287,7 +291,7 @@ The board file sets `PART`, `CMAC_CORE_<n>`, `GT_GROUP_<n>`, `GT_REF_CLK` and `I
 - The MAC receiver has no ready signal, so the RX FIFO accepts a frame only when a frame of 9600 bytes fits at its first beat, otherwise it drops the whole frame and counts it.
 - A frame that loses a beat after others entered ends with a marked beat of one zero byte and counts as cut, so the receiver never sees two frames merged.
 - The TX guard ends a frame at the transmit limit with the error mark and drops its rest.
-- The transmit limit stays at half the TX FIFO at most, so the MAC starts a frame only after its last beat arrived and never runs out of data within a frame.
+- The TX FIFO holds the largest transmit limit twice, so the MAC starts a frame only after its last beat arrived and never runs out of data within a frame.
 
 ### Monitoring
 
@@ -354,7 +358,7 @@ The interface already abstracts what would change.
 EthernetFlow/
 ├── rtl/
 │   ├── ethernet_flow.v.template.v  kernel top, one copy per QSFP port
-│   ├── core/                    MAC independent modules, register block, FIFOs, filter, guards, padding, pause gate, counters
+│   ├── core/                    MAC independent modules, register block, register slices, FIFOs, filter, guards, padding, pause gate, counters
 │   ├── mac/cmac_usplus/         bring up and reset of the UltraScale+ CMAC
 │   ├── mac/stub/                DPI-C pipe stub that replaces the CMAC in hw_emu
 │   └── tb/                      Verilog testbenches
@@ -366,7 +370,8 @@ EthernetFlow/
 ├── cmake/, ethernet_flow.mk     CMake and Make integration
 ├── test/                        layer 2 microbenchmarks, see test/README.md
 ├── ci/                          CI command files and matrices
-└── analysis/                    Quarto book of the collected results
+├── analysis/                    Quarto book of the collected results
+└── images/                      block diagram, editable in draw.io
 ```
 
 **Standalone build**
@@ -387,6 +392,7 @@ One CMAC IP and one kernel are built per QSFP port, because the MAC site and the
 | `run_pause_tb` | Pause request thresholds and the transmit gate |
 | `run_filter_tb` | Receive address filter and the error mark through it |
 | `run_tx_guard_tb` | Transmit limit, the error mark and backpressure of the TX guard |
+| `run_register_slice_tb` | Order, throughput and reset of the stream register slice |
 | `run_link_tb` | Link bring up sequence |
 | `run_drp_tb` | DRP bridge against the simulation model of the CMAC |
 | `run_hw_emu_tb` | hw_emu kernel top through the pipe stub in loopback, with aborted and cut frames |
@@ -400,7 +406,8 @@ One CMAC IP and one kernel are built per QSFP port, because the MAC site and the
 
 **Evaluation** renders the collected results with Quarto and Julia.
 - The chapters in `analysis/*.qmd` load the collected results through `analysis/results.jl` and plot them through `analysis/plots.jl`.
-- They cover link state, throughput of the traffic patterns, latency of single frames and messages, frame sizes with short frames after gaps, traffic patterns per rank count, incast with burst depth, flow control, the soak and the resources of the compute units.
+- They cover link state, throughput of the traffic patterns, latency of single frames and messages, frame sizes with short frames after gaps, traffic patterns per rank count, incast with burst depth, flow control, the soak, the resources of the compute units and the timing and clock domain crossings of the EthernetFlow cores.
 - `ci/collect-resources.py` reads the routed utilization of every compute unit from the system metadata of each collected xclbin with `xclbinutil` and `parse-vitis-report` into `kernel-resources.json`.
-- The hardware link runs `test/tcl/report_utilization.tcl` after routing, its hierarchical report of every EthernetFlow core adds the submodules to `kernel-resources.json`.
+- The hardware link runs `test/tcl/report_cores.tcl` after routing, it reports every EthernetFlow core down to its submodules, the worst path per clock inside the core and through each interface, and the clock domain crossings.
+- The collector adds these reports of every core to `kernel-resources.json`, the findings of Warning and Critical crossings stay in the extracted reports of the hardware build.
 - `ci/render-analysis.sh` collects the resources, runs `analysis/test_results.jl` and renders the book, `ETHERNET_FLOW_RESULTS_FILE` selects a collected `hpc-ci-results.json`, `ETHERNET_FLOW_JULIA_DEPOT` the Julia depot and `ETHERNET_FLOW_UV_CACHE` the uv cache of the report parser.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract the routed utilization of every compute unit of the collected hardware images."""
+"""Extract the routed utilization of every compute unit and the timing of every EthernetFlow core of the collected hardware images."""
 
 import argparse
 import json
@@ -13,6 +13,8 @@ RESOURCES = ("LUT", "REG", "BRAM", "DSP", "URAM")
 # Columns of the hierarchical utilization report, a BRAM counts as one RAMB36 or two RAMB18.
 HIERARCHY_COLUMNS = {"LUT": "Total LUTs", "REG": "FFs", "URAM": "URAM"}
 HIERARCHY_REPORT = re.compile(r"^(ethernet_flow_[0-9]+)_hierarchy_util_routed\.rpt$")
+TIMING_REPORT = re.compile(r"^(ethernet_flow_[0-9]+)_timing_routed\.tsv$")
+CDC_REPORT = re.compile(r"^(ethernet_flow_[0-9]+)_cdc_routed\.rpt$")
 # The report parser of the AuroraFlow analysis at a fixed commit.
 REPORT_PARSER = os.environ.get(
     "ETHERNET_FLOW_VITIS_REPORT_SPEC",
@@ -68,7 +70,56 @@ def hierarchy(text):
     return rows
 
 
-def kernel_resources(report, metadata, hierarchies=None):
+def number(text):
+    """A number of a Vivado report, an empty field has none."""
+    return float(text) if text.strip() else None
+
+
+def timing(text):
+    """Clocks and worst paths of a core from the timing table that the route hook writes."""
+    clocks, paths = [], []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        fields = line.split("\t")
+        if fields[0] == "clock" and len(fields) == 5:
+            clocks.append({"role": fields[2], "clock": fields[3], "period_ns": float(fields[4])})
+        elif fields[0] == "path" and len(fields) == 11:
+            paths.append({"scope": fields[2], "check": fields[3], "start_clock": fields[4], "end_clock": fields[5],
+                          "requirement_ns": number(fields[6]), "slack_ns": number(fields[7]),
+                          "logic_levels": int(fields[8]) if fields[8].strip() else None,
+                          "startpoint": fields[9], "endpoint": fields[10]})
+        else:
+            raise ValueError("unexpected timing row " + line)
+    return {"clocks": clocks, "paths": paths}
+
+
+def crossings(text):
+    """Endpoints per severity and clock pair from the summary of report_cdc, whose columns follow the dashes below the header."""
+    lines = text.splitlines()
+    start = next((index for index, line in enumerate(lines[:-1])
+                  if line.split()[:1] == ["Severity"] and re.fullmatch(r"\s*-+(\s+-+)*\s*", lines[index + 1])), None)
+    if start is None:
+        raise ValueError("expected a clock domain crossing summary")
+    spans = [match.span() for match in re.finditer(r"-+", lines[start + 1])]
+    bounds = [(begin, spans[index + 1][0] if index + 1 < len(spans) else None) for index, (begin, _) in enumerate(spans)]
+    header = [lines[start][begin:end].strip() for begin, end in bounds]
+    missing = [name for name in ("Severity", "Source Clock", "Destination Clock", "CDC Type", "Exceptions", "Endpoints")
+               if name not in header]
+    if missing:
+        raise ValueError("unexpected crossing columns " + ", ".join(header))
+    rows = []
+    for line in lines[start + 2:]:
+        if not line.strip():
+            break
+        cells = [line[begin:end].strip() for begin, end in bounds]
+        rows.append({"severity": cells[header.index("Severity")], "source_clock": cells[header.index("Source Clock")],
+                     "destination_clock": cells[header.index("Destination Clock")], "type": cells[header.index("CDC Type")],
+                     "exceptions": cells[header.index("Exceptions")], "endpoints": int(cells[header.index("Endpoints")])})
+    return rows
+
+
+def kernel_resources(report, metadata, cores=None):
     if set(report) != {"0"}:
         raise ValueError("expected one parsed report")
     report = report["0"]
@@ -91,22 +142,31 @@ def kernel_resources(report, metadata, hierarchies=None):
             "kernel": unit["kernel"],
             "slr": "+".join(sorted(slrs.get(unit["compute_unit"], ()))),
             "resources": {key: float(unit[key] or 0) for key in RESOURCES},
-            **({"hierarchy": hierarchies[unit["compute_unit"]]} if unit["compute_unit"] in (hierarchies or {}) else {}),
+            **(cores or {}).get(unit["compute_unit"], {}),
         } for unit in sorted(units, key=lambda unit: unit["compute_unit"])],
     }
 
 
-def hierarchy_reports(directory):
-    """Hierarchical utilization of every EthernetFlow compute unit that the implementation reported."""
-    reports = {}
-    for path in sorted(directory.glob("_x_link/**/*_hierarchy_util_routed.rpt")):
-        match = HIERARCHY_REPORT.match(path.name)
-        if not match:
-            continue
-        if match.group(1) in reports:
-            raise ValueError("expected one hierarchical utilization of " + match.group(1))
-        reports[match.group(1)] = hierarchy(path.read_text())
-    return reports
+def core_reports(directory):
+    """Hierarchical utilization, timing and clock domain crossings of every EthernetFlow compute unit that the implementation reported."""
+    cores = {}
+    for key, pattern, parse in (("hierarchy", HIERARCHY_REPORT, hierarchy), ("timing", TIMING_REPORT, timing),
+                                ("crossings", CDC_REPORT, crossings)):
+        for path in sorted(directory.glob("_x_link/**/*")):
+            match = pattern.match(path.name)
+            if not match:
+                continue
+            core = cores.setdefault(match.group(1), {})
+            if key in core:
+                raise ValueError("expected one " + key + " report of " + match.group(1))
+            try:
+                core[key] = parse(path.read_text())
+            except ValueError as error:
+                # The crossing summary is the text report of Vivado, a changed layout loses only its table in the book.
+                if key != "crossings":
+                    raise
+                print("WARNING: no crossing summary of " + match.group(1) + ": " + str(error))
+    return cores
 
 
 def collect_resources(results_file):
@@ -131,7 +191,7 @@ def collect_resources(results_file):
                             "parse-vitis-report", str(metadata), "-o", str(report)],
                            check=True, stdout=subprocess.DEVNULL)
             summary = kernel_resources(json.loads(report.read_text()), json.loads(metadata.read_text()),
-                                       hierarchy_reports(directory))
+                                       core_reports(directory))
         (directory / "kernel-resources.json").write_text(json.dumps(summary, indent=2) + "\n")
         print("Collected routed kernel resources for " + result["combination_id"])
 

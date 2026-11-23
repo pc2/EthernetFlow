@@ -35,7 +35,7 @@ file copy -force ${build_dir}/rtl/${target}/ethernet_flow_define.v ${staged_dir}
 file copy -force ${generated_top} ${staged_dir}/${kernel}.v
 
 set sources [list ${staged_dir}/ethernet_flow_define.v ${staged_dir}/${kernel}.v]
-foreach name {control_s_axi configuration drp filter io monitor padding pause sync_bus tx_guard} {
+foreach name {control_s_axi configuration drp filter io monitor padding pause register_slice sync_bus tx_guard} {
     lappend sources ${src_dir}/rtl/core/ethernet_flow_${name}.v
 }
 lappend sources ${src_dir}/rtl/mac/cmac_usplus/ethernet_flow_link.v

@@ -1,4 +1,7 @@
+import contextlib
 import importlib.util
+import io
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -63,9 +66,93 @@ class HierarchyTests(unittest.TestCase):
 
     def test_the_hierarchy_of_a_compute_unit_joins_its_routed_totals(self):
         result = collector.kernel_resources(report([unit("ethernet_flow_0"), unit("eth_send_0", "eth_send")]), METADATA,
-                                            {"ethernet_flow_0": collector.hierarchy(HIERARCHY)})
+                                            {"ethernet_flow_0": {"hierarchy": collector.hierarchy(HIERARCHY)}})
         self.assertEqual(len(result["compute_units"][1]["hierarchy"]), 6)
         self.assertNotIn("hierarchy", result["compute_units"][0])
+
+
+TIMING = """\
+clock\tethernet_flow_0\tkernel\tclk_kernel\t3.333
+clock\tethernet_flow_0\tmac_tx\ttxoutclk_out[0]\t3.103
+path\tethernet_flow_0\tinside\tsetup\tclk_kernel\tclk_kernel\t3.333\t0.412\t4\tcore/monitor/a_reg/C\tcore/monitor/b_reg/D
+path\tethernet_flow_0\ttx_axis\thold\tclk_kernel\tclk_kernel\t0.000\t0.010\t0\tsend/out_reg/C\tcore/tx_slice/m_data_reg[0]/D
+"""
+
+CROSSINGS = """\
+CDC Report
+
+Table of Contents
+-----------------
+1. Summary
+
+1. Summary
+----------
+
+Severity  Source Clock     Destination Clock  CDC Type         Exceptions            Endpoints  Safe  Unknown  No ASYNC_REG
+--------  ---------------  -----------------  ---------------  --------------------  ---------  ----  -------  ------------
+Info      clk_kernel       txoutclk_out[0]    Safe             Max Delay Datap Only        120   120        0             0
+Warning   txoutclk_out[0]  clk_kernel         No Common Clock  Asynch Clock Groups           2     0        2             0
+
+"""
+
+
+class TimingTests(unittest.TestCase):
+    def test_the_timing_table_keeps_the_clocks_and_the_worst_paths(self):
+        result = collector.timing(TIMING)
+        self.assertEqual(result["clocks"][1], {"role": "mac_tx", "clock": "txoutclk_out[0]", "period_ns": 3.103})
+        self.assertEqual([(path["scope"], path["check"], path["slack_ns"], path["logic_levels"]) for path in result["paths"]],
+                         [("inside", "setup", 0.412, 4), ("tx_axis", "hold", 0.01, 0)])
+        self.assertEqual(result["paths"][1]["endpoint"], "core/tx_slice/m_data_reg[0]/D")
+
+    def test_an_unknown_timing_row_is_rejected(self):
+        with self.assertRaises(ValueError):
+            collector.timing("route\tethernet_flow_0\n")
+
+
+class CrossingTests(unittest.TestCase):
+    def test_the_crossing_summary_counts_the_endpoints_per_clock_pair(self):
+        rows = collector.crossings(CROSSINGS)
+        self.assertEqual([(row["severity"], row["source_clock"], row["destination_clock"], row["endpoints"]) for row in rows],
+                         [("Info", "clk_kernel", "txoutclk_out[0]", 120), ("Warning", "txoutclk_out[0]", "clk_kernel", 2)])
+        self.assertEqual((rows[1]["type"], rows[1]["exceptions"]), ("No Common Clock", "Asynch Clock Groups"))
+
+    def test_a_report_without_the_summary_table_is_rejected(self):
+        with self.assertRaises(ValueError):
+            collector.crossings(CROSSINGS.replace("Severity", "Level"))
+
+
+class CoreReportTests(unittest.TestCase):
+    def test_every_report_of_a_core_joins_its_compute_unit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            reports = Path(temporary) / "_x_link" / "link" / "impl_1"
+            reports.mkdir(parents=True)
+            (reports / "ethernet_flow_0_hierarchy_util_routed.rpt").write_text(HIERARCHY)
+            (reports / "ethernet_flow_0_timing_routed.tsv").write_text(TIMING)
+            (reports / "ethernet_flow_0_cdc_routed.rpt").write_text(CROSSINGS)
+            (reports / "ethernet_flow_0_cdc_findings_routed.rpt").write_text("findings")
+            cores = collector.core_reports(Path(temporary))
+        self.assertEqual(sorted(cores), ["ethernet_flow_0"])
+        self.assertEqual(sorted(cores["ethernet_flow_0"]), ["crossings", "hierarchy", "timing"])
+        result = collector.kernel_resources(report([unit("ethernet_flow_0")]), METADATA, cores)
+        self.assertEqual(len(result["compute_units"][0]["timing"]["paths"]), 2)
+
+    def test_an_unreadable_crossing_summary_loses_only_its_table(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            reports = Path(temporary) / "_x_link"
+            reports.mkdir()
+            (reports / "ethernet_flow_1_timing_routed.tsv").write_text(TIMING)
+            (reports / "ethernet_flow_1_cdc_routed.rpt").write_text("CDC Report\n")
+            with contextlib.redirect_stdout(io.StringIO()):
+                cores = collector.core_reports(Path(temporary))
+        self.assertEqual(sorted(cores["ethernet_flow_1"]), ["timing"])
+
+    def test_an_unreadable_timing_table_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            reports = Path(temporary) / "_x_link"
+            reports.mkdir()
+            (reports / "ethernet_flow_0_timing_routed.tsv").write_text("route\n")
+            with self.assertRaises(ValueError):
+                collector.core_reports(Path(temporary))
 
 
 class KernelResourcesTests(unittest.TestCase):

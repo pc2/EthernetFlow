@@ -5,6 +5,7 @@
 `default_nettype none
 `timescale 1ns/1ps
 
+// Only the last beat of a frame carries its tkeep, every other beat leaves whole whatever its tkeep says.
 // Ethernet requires at least 60 bytes per frame before the frame check sequence and the MAC does not pad.
 // A shorter frame is a single beat, it is extended with zero bytes to 60 bytes.
 module ethernet_flow_padding (
@@ -39,7 +40,7 @@ wire short_frame = first_beat && s_axis_tlast && !s_axis_tkeep[PAD_BYTES-1];
 
 always @(*) begin
     m_axis_tdata = s_axis_tdata;
-    m_axis_tkeep = s_axis_tkeep;
+    m_axis_tkeep = s_axis_tlast ? s_axis_tkeep : {64{1'b1}};
     if (short_frame) begin
         for (i = 0; i < 64; i = i + 1) begin
             if (!s_axis_tkeep[i]) begin

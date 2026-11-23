@@ -150,6 +150,50 @@ function submodule_rows(path, image)
     DataFrame(rows)
 end
 
+# The clocks of an EthernetFlow core by the roles of the route hook, a clock outside the core keeps its name.
+const CLOCK_ROLES = Dict("kernel" => "kernel clock", "mac_tx" => "MAC transmit clock", "mac_rx" => "MAC receive clock",
+                         "init" => "free running clock")
+
+clock_names(unit) = Dict(clock["clock"] => get(CLOCK_ROLES, clock["role"], clock["role"]) for clock in unit["timing"]["clocks"])
+
+# The worst setup and hold path per clock inside every EthernetFlow core and through each of its interfaces.
+# A path within one clock still meets every clock whose period is at least its requirement minus its slack.
+function timing_rows(path, image)
+    rows = NamedTuple[]
+    for unit in read_json(path)["compute_units"]
+        haskey(unit, "timing") || continue
+        names = clock_names(unit)
+        for row in unit["timing"]["paths"]
+            requirement = something(row["requirement_ns"], NaN)
+            slack = something(row["slack_ns"], NaN)
+            one_clock = row["check"] == "setup" && row["start_clock"] == row["end_clock"] && requirement > slack
+            push!(rows, (image=image, compute_unit=unit["name"], scope=row["scope"], check=row["check"],
+                         start_clock=get(names, row["start_clock"], row["start_clock"]),
+                         end_clock=get(names, row["end_clock"], row["end_clock"]),
+                         requirement_ns=requirement, slack_ns=slack, max_mhz=one_clock ? 1000 / (requirement - slack) : NaN,
+                         logic_levels=something(row["logic_levels"], missing),
+                         startpoint=row["startpoint"], endpoint=row["endpoint"]))
+        end
+    end
+    DataFrame(rows)
+end
+
+# Clock domain crossings of every EthernetFlow core per severity and clock pair.
+function crossing_rows(path, image)
+    rows = NamedTuple[]
+    for unit in read_json(path)["compute_units"]
+        haskey(unit, "crossings") || continue
+        names = haskey(unit, "timing") ? clock_names(unit) : Dict{String, String}()
+        for row in unit["crossings"]
+            push!(rows, (image=image, compute_unit=unit["name"], severity=row["severity"],
+                         source_clock=get(names, row["source_clock"], row["source_clock"]),
+                         destination_clock=get(names, row["destination_clock"], row["destination_clock"]),
+                         type=row["type"], exceptions=row["exceptions"], endpoints=row["endpoints"]))
+        end
+    end
+    DataFrame(rows)
+end
+
 # Hardware results become rank rows, link rows and resource rows, every indexed result becomes a source row.
 function load_results(path)
     root = dirname(abspath(path))
@@ -159,6 +203,8 @@ function load_results(path)
     links = DataFrame()
     resources = DataFrame()
     submodules = DataFrame()
+    timing = DataFrame()
+    crossings = DataFrame()
     sources = NamedTuple[]
     for result in snapshot["results"]
         kind = string(get(result, "job_name", ""))
@@ -173,6 +219,8 @@ function load_results(path)
             if has_resources
                 append!(resources, resource_rows(resource_file, image_name(matrix, key)), cols=:union)
                 append!(submodules, submodule_rows(resource_file, image_name(matrix, key)), cols=:union)
+                append!(timing, timing_rows(resource_file, image_name(matrix, key)), cols=:union)
+                append!(crossings, crossing_rows(resource_file, image_name(matrix, key)), cols=:union)
             end
             push!(sources, (kind=kind, test=image_name(matrix, key), topology="", ranks="", sizes="", messages="", packets="",
                             iterations="", strict="", state=result_state(result), results=has_resources, links=false,
@@ -192,7 +240,8 @@ function load_results(path)
             strict=matrix_value(matrix, "STRICT"), state=result_state(result),
             results=has_results, links=has_links, job_url=url))
     end
-    (results=results, links=links, resources=resources, submodules=submodules, sources=DataFrame(sources))
+    (results=results, links=links, resources=resources, submodules=submodules, timing=timing, crossings=crossings,
+     sources=DataFrame(sources))
 end
 
 # One row per case with the receiver totals, the worst sender stall and pause and the CMAC counters.

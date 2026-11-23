@@ -91,7 +91,7 @@ ifneq ($(shell [ "$(RX_FIFO_PROG_EMPTY)" -ge 8 ] 2>/dev/null && [ "$(RX_FIFO_PRO
   $(error RX_FIFO_PROG_EMPTY must be at least 8 and below RX_FIFO_PROG_FULL, which must leave two maximum frames of $(MAX_FRAME_BEATS) beats below the depth of $(RX_FIFO_DEPTH) beats)
 endif
 
-# The TX FIFO holds whole frames up to half its size, so 32768 bytes hold the largest frame limit of 16383 bytes.
+# The TX FIFO starts a frame before its last beat when it runs almost full, so it must hold the largest transmit limit of 16383 bytes twice.
 TX_FIFO_SIZE ?= 32768
 ifneq ($(shell n=$(TX_FIFO_SIZE); [ "$$n" -ge 32768 ] 2>/dev/null && [ "$$n" -le 4194304 ] && [ $$((n & (n - 1))) -eq 0 ] && echo ok),ok)
   $(error TX_FIFO_SIZE must be a power of two from 32768 to 4194304 bytes)
@@ -209,6 +209,7 @@ RTL_STATIC := $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_control_s_axi.v \
               $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_monitor.v \
               $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_padding.v \
               $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_pause.v \
+              $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_register_slice.v \
               $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_sync_bus.v \
               $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_tx_guard.v
 
@@ -405,6 +406,25 @@ run_tx_guard_tb: tx_guard_tb
 
 run_tx_guard_tb_gui: tx_guard_tb
 	xsim --gui tx_guard_tb
+
+.PHONY: register_slice_tb run_register_slice_tb run_register_slice_tb_gui
+
+xsim.dir/work/ethernet_flow_register_slice.sdb: $(ETHERNET_FLOW_DIR)/rtl/core/ethernet_flow_register_slice.v
+	xvlog $<
+
+xsim.dir/work/ethernet_flow_register_slice_tb.sdb: $(ETHERNET_FLOW_DIR)/rtl/tb/ethernet_flow_register_slice_tb.v
+	xvlog $<
+
+xsim.dir/register_slice_tb/xsimk: xsim.dir/work/ethernet_flow_register_slice.sdb xsim.dir/work/ethernet_flow_register_slice_tb.sdb
+	xelab -mt 4 -timescale 1ns/1ps -debug typical ethernet_flow_register_slice_tb -s register_slice_tb
+
+register_slice_tb: xsim.dir/register_slice_tb/xsimk
+
+run_register_slice_tb: register_slice_tb
+	xsim --tclbatch $(ETHERNET_FLOW_DIR)/tcl/run_register_slice_tb.tcl register_slice_tb --wdb register_slice_tb.wdb
+
+run_register_slice_tb_gui: register_slice_tb
+	xsim --gui register_slice_tb
 
 .PHONY: link_tb run_link_tb run_link_tb_gui
 

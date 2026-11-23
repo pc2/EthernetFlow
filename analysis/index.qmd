@@ -19,7 +19,7 @@ Every chapter loads the same CSV extracts collected from the pipeline and answer
 | [Incast and burst depth](incast.qmd) | `incast`, `depth` | How do pause and the switch buffers handle overload? |
 | [Flow control](flow.qmd) | `pause`, `pfc`, `nopause`, `pfc_incast`, `late_receiver` | Do pause frames hold the senders without loss? |
 | [Soak](soak.qmd) | `soak` | Does the path stay lossless for minutes? |
-| [Resources](resources.qmd) | Every hardware image | What does every compute unit use? |
+| [Resources](resources.qmd) | Every hardware image | What does every compute unit use, and how much timing margin do the EthernetFlow cores keep? |
 
 ```{julia}
 #| output: false

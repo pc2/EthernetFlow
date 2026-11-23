@@ -95,6 +95,7 @@ set(_ETHERNET_FLOW_RTL
     ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_monitor.v
     ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_padding.v
     ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_pause.v
+    ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_register_slice.v
     ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_sync_bus.v
     ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_tx_guard.v
     ${ETHERNET_FLOW_DIR}/rtl/mac/cmac_usplus/ethernet_flow_link.v

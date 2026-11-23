@@ -9,12 +9,11 @@
 // A longer frame ends at the limit with the error mark, so the MAC sends it with a bad frame check sequence and every receiver discards or marks it.
 // The rest of such a frame is dropped up to its last beat.
 // The error mark of the application passes through to the MAC at the last beat.
-// The limit stays between one full beat and MAX_BEATS beats whatever the register holds.
+// A limit below one full beat counts as one full beat.
+// The build keeps the TX FIFO at twice the largest limit of the register at least, so it never starts a frame before the last beat arrived.
 // A frame whose source is not the own address raises foreign_source for one cycle two cycles after its first beat, while an own address is set.
 // The padding in front of the guard zeroes the missing bytes of a short frame, so its source compares like on the wire.
-module ethernet_flow_tx_guard #(
-    parameter integer MAX_BEATS = 256
-)(
+module ethernet_flow_tx_guard (
     input wire          clk,
     input wire          rst_n,
     input wire  [13:0]  max_frame,
@@ -48,9 +47,6 @@ integer i;
 always @(posedge clk) begin
     if (max_frame < 14'd64) begin
         limit_beats <= 1;
-        limit_keep <= {64{1'b1}};
-    end else if (frame_beats > MAX_BEATS) begin
-        limit_beats <= MAX_BEATS;
         limit_keep <= {64{1'b1}};
     end else begin
         limit_beats <= frame_beats;

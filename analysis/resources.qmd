@@ -12,6 +12,8 @@ include("plots.jl")
 result = load_results(ENV["ETHERNET_FLOW_RESULTS_FILE"])
 resources = result.resources
 submodules = result.submodules
+timing = result.timing
+crossings = result.crossings
 ```
 
 ```{julia}
@@ -64,5 +66,43 @@ else
         shown[!, resource] = count_value.(shown[!, resource])
     end
     table(select(shown, :image, :compute_unit, :submodule, :hdl_module, RESOURCE_TYPES..., :lut_percent), "Submodules")
+end
+```
+
+## Timing of the EthernetFlow cores
+
+The implementation reports the worst setup and hold path of every clock inside each EthernetFlow core and through each of its interfaces, images built before this report have no rows.
+A positive slack is the margin of a path, `max_mhz` is the highest clock at which a path within one clock would still meet its requirement.
+Paths through `tx_axis`, `rx_axis`, `s_axi_control` and the reset run between the core and the platform or the application, so the logic on the other side shares their slack.
+The line rate fixes the MAC clocks, only the kernel clock depends on the application.
+
+```{julia}
+if nrow(timing) == 0
+    println("No core timing was collected.")
+else
+    setup = sort(timing[timing.check .== "setup", :], [:image, :compute_unit, :slack_ns])
+    table(select(setup, :image, :compute_unit, :scope, :end_clock, :start_clock, :slack_ns => ByRow(round3) => :slack_ns,
+                 :max_mhz => ByRow(round1) => :max_mhz, :logic_levels), "Worst setup paths", open=true)
+end
+```
+
+```{julia}
+if nrow(timing) > 0
+    table(select(sort(timing, [:image, :compute_unit, :check, :scope]), :image, :compute_unit, :scope, :check, :end_clock,
+                 :start_clock, :requirement_ns, :slack_ns, :logic_levels, :startpoint, :endpoint), "Worst paths with their ends")
+end
+```
+
+## Clock domain crossings
+
+Vivado sorts every crossing of a core by its structure, Info marks a crossing through a synchronizer it recognizes, Warning and Critical mark crossings it cannot prove safe.
+The findings report of every hardware build lists each endpoint of a Warning or Critical crossing.
+
+```{julia}
+if nrow(crossings) == 0
+    println("No clock domain crossing summary was collected.")
+else
+    table(sort(crossings, [:image, :compute_unit, :severity, :source_clock, :destination_clock]), "Clock domain crossings",
+          open=any(crossings.severity .!= "Info"))
 end
 ```

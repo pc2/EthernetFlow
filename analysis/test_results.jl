@@ -202,6 +202,38 @@ end
     end
 end
 
+@testset "The core timing keeps the worst paths per clock role with the highest clock of a path within one clock" begin
+    mktempdir() do directory
+        build = joinpath(directory, "hw-build", "default")
+        mkpath(build)
+        resources = Dict("LUT" => 1, "REG" => 1, "BRAM" => 0, "DSP" => 0, "URAM" => 0)
+        path(scope, check, start, stop, requirement, slack) = Dict("scope" => scope, "check" => check, "start_clock" => start,
+            "end_clock" => stop, "requirement_ns" => requirement, "slack_ns" => slack, "logic_levels" => 3,
+            "startpoint" => "a/C", "endpoint" => "b/D")
+        core = Dict("name" => "ethernet_flow_0", "kernel" => "ethernet_flow_0", "slr" => "SLR2", "resources" => resources,
+            "timing" => Dict("clocks" => [Dict("role" => "kernel", "clock" => "clk_kernel", "period_ns" => 3.0),
+                                          Dict("role" => "mac_tx", "clock" => "txoutclk", "period_ns" => 3.103)],
+                             "paths" => [path("inside", "setup", "clk_kernel", "clk_kernel", 3.0, 0.5),
+                                         path("inside", "setup", "clk_kernel", "txoutclk", 2.0, 1.0),
+                                         path("tx_axis", "hold", "clk_shell", "clk_kernel", 0.0, 0.02)]),
+            "crossings" => [Dict("severity" => "Info", "source_clock" => "clk_kernel", "destination_clock" => "txoutclk",
+                                 "type" => "Safe", "exceptions" => "Max Delay Datap Only", "endpoints" => 120)])
+        write(joinpath(build, "kernel-resources.json"), JSON3.write(Dict("schema_version" => 1, "design_state" => "routed",
+            "available" => resources, "compute_units" => [core])))
+        snapshot = Dict("schema" => "hpc-ci/result-set", "results" => [
+            Dict("job_name" => "hw-build", "content_key" => "e", "matrix" => Dict{String, Any}(),
+                 "local" => Dict("kind" => "success", "result_path" => "hw-build/default"))])
+        file = joinpath(directory, "hpc-ci-results.json")
+        write(file, JSON3.write(snapshot))
+        result = load_results(file)
+        @test result.timing.scope == ["inside", "inside", "tx_axis"]
+        @test result.timing.end_clock == ["kernel clock", "MAC transmit clock", "kernel clock"]
+        @test result.timing.start_clock[3] == "clk_shell"
+        @test result.timing.max_mhz[1] == 400.0 && all(isnan, result.timing.max_mhz[2:3])
+        @test result.crossings.destination_clock == ["MAC transmit clock"] && result.crossings.endpoints == [120]
+    end
+end
+
 @testset "A result path outside the collection is rejected" begin
     mktempdir() do directory
         mkpath(joinpath(directory, "collection"))

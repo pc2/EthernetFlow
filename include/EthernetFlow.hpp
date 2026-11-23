@@ -988,10 +988,8 @@ public:
 
     void set_max_frame(uint32_t bytes)
     {
-        const uint32_t fifo_bytes = build_.tx_fifo_depth ? build_.tx_fifo_depth / 2 * mac_.stream_bytes : MAX_FRAME_LIMIT;
-        const uint32_t limit = std::min(MAX_FRAME_LIMIT, fifo_bytes);
-        if (bytes < MIN_FRAME || bytes > limit)
-            throw std::invalid_argument("the frame limit must be " + std::to_string(MIN_FRAME) + " to " + std::to_string(limit) + " bytes");
+        if (bytes < MIN_FRAME || bytes > MAX_FRAME_LIMIT)
+            throw std::invalid_argument("the frame limit must be " + std::to_string(MIN_FRAME) + " to " + std::to_string(MAX_FRAME_LIMIT) + " bytes");
         write(MAX_FRAME_ADDRESS, bytes);
     }
 

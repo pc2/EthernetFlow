@@ -102,7 +102,7 @@ include:
         -A $PC2_ACCOUNT -p normal --qos=fpgasynthesis -t 08:00:00
         -n 1 --cpus-per-task=32 --mem=64G
       publish_paths: "ethernet_flow_test_hw.xclbin"
-      extract_paths: "_x_link/**/*timing_summary*.rpt _x_link/**/*_util_routed.rpt"
+      extract_paths: "_x_link/**/*timing_summary*.rpt _x_link/**/*_util_routed.rpt _x_link/**/*_timing_routed.tsv _x_link/**/*_cdc*_routed.rpt"
       failure_paths: "*.log *.jou"
 
   - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/matrix-step@main

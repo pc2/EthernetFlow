@@ -59,9 +59,14 @@ using axis_packet = ap_axiu<512, 1, 0, 0>;
 #ifndef __SYNTHESIS__
 static const unsigned PAD_BYTES = 60;
 
+// Only the last beat of a frame carries its keep, every other beat leaves whole.
 // A frame shorter than the minimum is a single beat without its upper keep bits.
 static void pad_frame(axis_packet &pkt, bool first) {
-    if (!first || !pkt.last || pkt.keep.bit(PAD_BYTES - 1)) return;
+    if (!pkt.last) {
+        pkt.keep = ~ap_uint<64>(0);
+        return;
+    }
+    if (!first || pkt.keep.bit(PAD_BYTES - 1)) return;
     for (unsigned i = 0; i < 64; i++) {
         if (!pkt.keep.bit(i)) pkt.data.range(i * 8 + 7, i * 8) = 0;
         pkt.keep.bit(i) = i < PAD_BYTES;

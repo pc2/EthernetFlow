@@ -181,36 +181,36 @@ ethernet_flow_drp ethernet_flow_drp_0 (
     .drp_rdy        (drp_rdy)
 );
 
-// control bits in the MAC clock domains, bit 0 carries the RS-FEC of the FEC mode register.
-// The bits cross one by one without a handshake, the host writes them rarely, RS-FEC changes under a core reset
-// and the pause class only between pause requests.
 // The CMAC knows no FEC mode besides RS(528,514), the host refuses the others through the supported modes of the MAC register.
-wire [7:0]      control_mac = {control[7:1], fec_mode == FEC_RS528};
-wire [7:0]      control_t;
-wire [7:0]      control_r;
+// The RS-FEC bit crosses into both MAC clocks on its own, it changes under a core reset.
+// The pause settings cross into the transmit clock as one snapshot, so a pause request never takes a class or a pause time that mixes an old and a new setting.
+wire            rs_fec = fec_mode == FEC_RS528;
+wire            rs_fec_t;
+wire            rs_fec_r;
+wire [5:0]      pause_control_t;
 wire [31:0]     pause_timing_t;
 wire            counter_reset_t;
 wire            counter_reset_r;
 
-xpm_cdc_array_single #(.WIDTH(8)) control_sync_0 (
-    .src_in     (control_mac),
+xpm_cdc_single rs_fec_sync_t (
+    .src_in     (rs_fec),
     .src_clk    (ap_clk),
     .dest_clk   (tx_clk),
-    .dest_out   (control_t)
+    .dest_out   (rs_fec_t)
 );
 
-xpm_cdc_array_single #(.WIDTH(8)) control_sync_1 (
-    .src_in     (control_mac),
+xpm_cdc_single rs_fec_sync_r (
+    .src_in     (rs_fec),
     .src_clk    (ap_clk),
     .dest_clk   (rx_clk),
-    .dest_out   (control_r)
+    .dest_out   (rs_fec_r)
 );
 
-xpm_cdc_array_single #(.WIDTH(32)) pause_timing_sync (
-    .src_in     (pause_timing),
+ethernet_flow_sync_bus #(.WIDTH(38)) pause_sync (
     .src_clk    (ap_clk),
+    .src_in     ({pause_timing, control[7:2]}),
     .dest_clk   (tx_clk),
-    .dest_out   (pause_timing_t)
+    .dest_out   ({pause_timing_t, pause_control_t})
 );
 
 xpm_cdc_single counter_reset_sync_0 (
@@ -227,12 +227,10 @@ xpm_cdc_single counter_reset_sync_1 (
     .dest_out   (counter_reset_r)
 );
 
-wire            rs_fec_t = control_t[0];
-wire            rs_fec_r = control_r[0];
-wire            rx_pause_enable_t = control_t[2];
-wire            tx_pause_enable_t = control_t[3];
-wire [2:0]      pfc_priority_t = control_t[6:4];
-wire            pfc_t = control_t[7];
+wire            rx_pause_enable_t = pause_control_t[0];
+wire            tx_pause_enable_t = pause_control_t[1];
+wire [2:0]      pfc_priority_t = pause_control_t[4:2];
+wire            pfc_t = pause_control_t[5];
 wire [11:0]     gt_loopback_in = control[1] ? {4{3'b010}} : 12'b0;
 
 // MAC stream signals
@@ -410,14 +408,54 @@ generate
     end
 endgenerate
 
+// Both streams pass a register slice at the kernel boundary, so the paths to and from the application run from register to register.
+wire [511:0]    slice_tdata;
+wire [63:0]     slice_tkeep;
+wire            slice_tlast;
+wire            slice_tuser;
+wire            slice_tvalid;
+wire            slice_tready;
+wire [511:0]    fifo_rx_tdata;
+wire [63:0]     fifo_rx_tkeep;
+wire            fifo_rx_tlast;
+wire            fifo_rx_tuser;
+wire            fifo_rx_tvalid;
+wire            fifo_rx_tready;
+
+ethernet_flow_register_slice #(
+    .WIDTH          (578)
+) tx_slice (
+    .clk            (ap_clk),
+    .rst_n          (ap_rst_n_core),
+    .s_data         ({tx_axis_tuser, tx_axis_tlast, tx_axis_tkeep, tx_axis_tdata}),
+    .s_valid        (tx_axis_tvalid),
+    .s_ready        (tx_axis_tready),
+    .m_data         ({slice_tuser, slice_tlast, slice_tkeep, slice_tdata}),
+    .m_valid        (slice_tvalid),
+    .m_ready        (slice_tready)
+);
+
+ethernet_flow_register_slice #(
+    .WIDTH          (578)
+) rx_slice (
+    .clk            (ap_clk),
+    .rst_n          (ap_rst_n_core),
+    .s_data         ({fifo_rx_tuser, fifo_rx_tlast, fifo_rx_tkeep, fifo_rx_tdata}),
+    .s_valid        (fifo_rx_tvalid),
+    .s_ready        (fifo_rx_tready),
+    .m_data         ({rx_axis_tuser, rx_axis_tlast, rx_axis_tkeep, rx_axis_tdata}),
+    .m_valid        (rx_axis_tvalid),
+    .m_ready        (rx_axis_tready)
+);
+
 ethernet_flow_padding ethernet_flow_padding_0 (
     .clk            (ap_clk),
     .rst_n          (ap_rst_n_core),
-    .s_axis_tdata   (tx_axis_tdata),
-    .s_axis_tkeep   (tx_axis_tkeep),
-    .s_axis_tlast   (tx_axis_tlast),
-    .s_axis_tvalid  (tx_axis_tvalid),
-    .s_axis_tready  (tx_axis_tready),
+    .s_axis_tdata   (slice_tdata),
+    .s_axis_tkeep   (slice_tkeep),
+    .s_axis_tlast   (slice_tlast),
+    .s_axis_tvalid  (slice_tvalid),
+    .s_axis_tready  (slice_tready),
     .m_axis_tdata   (pad_tdata),
     .m_axis_tkeep   (pad_tkeep),
     .m_axis_tlast   (pad_tlast),
@@ -426,10 +464,8 @@ ethernet_flow_padding ethernet_flow_padding_0 (
 );
 
 // The padding passes every beat in the same cycle, so the error mark of the application bypasses it.
-// The TX FIFO starts a frame before its last beat when it runs almost full, so the longest frame fills at most half of it.
-ethernet_flow_tx_guard #(
-    .MAX_BEATS      (`ETHERNET_FLOW_TX_FIFO_DEPTH / 2)
-) ethernet_flow_tx_guard_0 (
+// The TX FIFO starts a frame before its last beat when it runs almost full, so the Makefile keeps it at twice the largest transmit limit at least.
+ethernet_flow_tx_guard ethernet_flow_tx_guard_0 (
     .clk            (ap_clk),
     .rst_n          (ap_rst_n_core),
     .max_frame      (max_frame),
@@ -437,7 +473,7 @@ ethernet_flow_tx_guard #(
     .s_axis_tdata   (pad_tdata),
     .s_axis_tkeep   (pad_tkeep),
     .s_axis_tlast   (pad_tlast),
-    .s_axis_tuser   (tx_axis_tuser),
+    .s_axis_tuser   (slice_tuser),
     .s_axis_tvalid  (pad_tvalid),
     .s_axis_tready  (pad_tready),
     .m_axis_tdata   (guard_tdata),
@@ -459,12 +495,12 @@ ethernet_flow_io ethernet_flow_io_0 (
     .tx_axis_tuser          (guard_tuser),
     .tx_axis_tvalid         (guard_tvalid),
     .tx_axis_tready         (guard_tready),
-    .rx_axis_tdata          (rx_axis_tdata),
-    .rx_axis_tkeep          (rx_axis_tkeep),
-    .rx_axis_tlast          (rx_axis_tlast),
-    .rx_axis_tuser          (rx_axis_tuser),
-    .rx_axis_tvalid         (rx_axis_tvalid),
-    .rx_axis_tready         (rx_axis_tready),
+    .rx_axis_tdata          (fifo_rx_tdata),
+    .rx_axis_tkeep          (fifo_rx_tkeep),
+    .rx_axis_tlast          (fifo_rx_tlast),
+    .rx_axis_tuser          (fifo_rx_tuser),
+    .rx_axis_tvalid         (fifo_rx_tvalid),
+    .rx_axis_tready         (fifo_rx_tready),
     .tx_clk                 (tx_clk),
     .mac_tx_tdata           (mac_tx_tdata),
     .mac_tx_tkeep           (mac_tx_tkeep),

@@ -5,7 +5,8 @@
 `timescale 1ns/1ps
 `default_nettype none
 
-// Verifies that short single beat frames are padded to 60 bytes and nothing else changes.
+// Verifies that short single beat frames are padded to 60 bytes, that a beat before the last leaves whole whatever its keep says,
+// and that nothing else changes.
 module ethernet_flow_padding_tb();
     localparam real CLK_PERIOD_NS = 3.333;
 
@@ -67,7 +68,7 @@ module ethernet_flow_padding_tb();
                 $fatal(1, "handshake signals were not passed through");
             if (out_tkeep !== expected_keep)
                 $fatal(1, "keep mismatch for keep 0x%016h: %016h", keep, out_tkeep);
-            if (out_tdata !== (expected_keep == keep ? pattern : padded(pattern, keep)))
+            if (out_tdata !== (last && expected_keep !== keep ? padded(pattern, keep) : pattern))
                 $fatal(1, "data mismatch for keep 0x%016h", keep);
             @(posedge clk);
             #0.001;
@@ -91,6 +92,10 @@ module ethernet_flow_padding_tb();
         // A two beat frame keeps its short last beat.
         beat(64'hffffffffffffffff, 1'b0, 64'hffffffffffffffff);
         beat(64'h000000000000000f, 1'b1, 64'h000000000000000f);
+        // A beat before the last leaves whole with its data, only the last beat keeps its keep.
+        beat(64'h00000000ffff00ff, 1'b0, 64'hffffffffffffffff);
+        beat(64'h0000000000000000, 1'b0, 64'hffffffffffffffff);
+        beat(64'h00000000000000ff, 1'b1, 64'h00000000000000ff);
         // Frames of 60 and 62 bytes are unchanged.
         beat(64'h0fffffffffffffff, 1'b1, 64'h0fffffffffffffff);
         beat(64'h3fffffffffffffff, 1'b1, 64'h3fffffffffffffff);

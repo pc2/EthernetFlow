@@ -7,11 +7,13 @@
 
 // Verifies that frames up to the limit pass unchanged with the error mark of the application at their last beat,
 // that a longer frame ends at the limit with the error mark while its rest is dropped,
-// that the limit stays between one full beat and MAX_BEATS beats, that the guard holds the stream while the FIFO is full,
-// and that every frame whose source is not a set own address counts once.
+// that the largest limit of the register holds, that a limit below one beat stops after one full beat,
+// that the guard holds the stream while the FIFO is full, and that every frame whose source is not a set own address counts once.
 module ethernet_flow_tx_guard_tb();
     localparam real CLK_PERIOD_NS = 3.333;
-    localparam integer MAX_BEATS = 32;
+    // The largest limit of the 14 bit register ends in a beat of 63 bytes.
+    localparam integer LARGEST_LIMIT = 16383;
+    localparam integer LARGEST_BEATS = 256;
 
     reg clk = 1'b0;
     reg rst_n = 1'b0;
@@ -36,7 +38,7 @@ module ethernet_flow_tx_guard_tb();
 
     always #(CLK_PERIOD_NS / 2.0) clk = ~clk;
 
-    ethernet_flow_tx_guard #(.MAX_BEATS(MAX_BEATS)) dut (
+    ethernet_flow_tx_guard dut (
         .clk(clk),
         .rst_n(rst_n),
         .max_frame(max_frame),
@@ -164,13 +166,13 @@ module ethernet_flow_tx_guard_tb();
         send(64, 1'b0);
         expect_frame(7, 64, 1, 1'b0, 3);
 
-        // A limit above MAX_BEATS beats stops there with full beats.
-        max_frame = 14'd16383;
+        // The largest limit of the register cuts a longer frame there and passes a frame of its length.
+        max_frame = LARGEST_LIMIT;
         repeat (2) @(negedge clk);
-        send(MAX_BEATS * 64 + 100, 1'b0);
-        expect_frame(8, MAX_BEATS * 64, MAX_BEATS, 1'b1, 4);
-        send(MAX_BEATS * 64, 1'b0);
-        expect_frame(9, MAX_BEATS * 64, MAX_BEATS, 1'b0, 4);
+        send(LARGEST_LIMIT + 100, 1'b0);
+        expect_frame(8, LARGEST_LIMIT, LARGEST_BEATS, 1'b1, 4);
+        send(LARGEST_LIMIT, 1'b0);
+        expect_frame(9, LARGEST_LIMIT, LARGEST_BEATS, 1'b0, 4);
 
         // A limit below one beat stops after one full beat.
         max_frame = 14'd0;
@@ -186,7 +188,7 @@ module ethernet_flow_tx_guard_tb();
             send(200, 1'b0);
             begin
                 repeat (10) @(negedge clk);
-                if (out_beats !== 16 + 1 + 16 + 16 + 5 + 16 + 1 + MAX_BEATS + MAX_BEATS + 1 || tready !== 1'b0)
+                if (out_beats !== 16 + 1 + 16 + 16 + 5 + 16 + 1 + LARGEST_BEATS + LARGEST_BEATS + 1 || tready !== 1'b0)
                     $fatal(1, "a beat passed while the FIFO was full");
                 out_tready = 1'b1;
             end
