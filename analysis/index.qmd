@@ -1,29 +1,32 @@
-# Overview
+---
+title: EthernetFlow validation
+---
 
-The EthernetFlow validation measures the raw Ethernet path of Alveo U280 cards through the PC2 Ethernet switch.
-The send kernels on both QSFP ports of all three cards of one node send pattern frames with sequence numbers and the receive kernels check every frame, so each case reports loss, reordering, corruption and the throughput seen on the device.
-The latency cases send one frame or message at a time and time it until the receive kernel on the same card acknowledges its last frame.
-Every chapter loads the same CSV extracts collected from the pipeline and answers one question.
+The benchmarks measure frame delivery, throughput and latency on the raw Ethernet path of Alveo U280 cards.
 
 [Pipeline {{< env CI_PIPELINE_ID history >}}]({{< env CI_PIPELINE_URL https://git.uni-paderborn.de/pc2-ci/fpga/ethernetflow/-/pipelines >}})
 
-## Chapters
+## Benchmark setup
 
-| Chapter | Tests | Question |
-| ----- | --------- | -------- |
-| [Links](links.qmd) | Every hardware job | Do all links come up aligned and without faults? |
-| [Throughput comparison](throughput.qmd) | `unicast`, `bidir`, `incast`, `multicast` | How fast does every traffic pattern run? |
-| [Latency](latency.qmd) | `latency`, `messages` | How long does a frame or a message take? |
-| [Frame sizes](sizes.qmd) | `sizes`, `gaps` | Does every frame size arrive at its line rate? |
-| [Traffic patterns](patterns.qmd) | `unicast`, `bidir`, `multicast`, `groups` | Does every frame arrive once, in order and intact? |
-| [Incast and burst depth](incast.qmd) | `incast`, `depth` | How do pause and the switch buffers handle overload? |
-| [Flow control](flow.qmd) | `pause`, `pfc`, `nopause`, `pfc_incast`, `late_receiver` | Do pause frames hold the senders without loss? |
-| [Soak](soak.qmd) | `soak` | Does the path stay lossless for minutes? |
-| [Resources](resources.qmd) | Every hardware image | What does every compute unit use, and how much timing margin do the EthernetFlow cores keep? |
+The switch tests use both 100 Gbit/s QSFP ports of all three cards on one node through the PC2 Ethernet switch.
+The loopback tests use both ports of one card with each transceiver looped back into itself.
+One rank controls one card, each port has its own send and receive kernels.
+The senders generate frames with sequence numbers and patterned payloads, the receivers check their delivery, order and contents.
+
+One stream beat carries up to 64 bytes.
+Frame sizes include the Ethernet and benchmark headers and exclude the frame check sequence, message sizes count only payload bytes.
+Device throughput uses the received bytes and the time from the first to the last received beat.
+Host throughput includes kernel startup and any receiver delay.
+The line rate reference accounts for the preamble, frame gap and frame check sequence.
+
+A case is `ok` when every rank passes the benchmark checks.
+A false `ok` fails the job only when `strict` is true.
+The `nopause` and `sizes` tests use `strict=false`, because loss is expected without flow control and for frames above the transmit limit.
 
 ```{julia}
 #| output: false
 include("results.jl")
+include("plots.jl")
 result = load_results(ENV["ETHERNET_FLOW_RESULTS_FILE"])
 summary = case_summary(result.results)
 mkpath("data")
@@ -34,7 +37,29 @@ CSV.write("data/resources.csv", result.resources)
 CSV.write("data/sources.csv", result.sources)
 ```
 
-## Results at a glance
+{{< include links.qmd >}}
+
+{{< include patterns.qmd >}}
+
+{{< include latency.qmd >}}
+
+{{< include sizes.qmd >}}
+
+{{< include depth.qmd >}}
+
+{{< include flow.qmd >}}
+
+{{< include soak.qmd >}}
+
+{{< include resources.qmd >}}
+
+## Sources and downloads
+
+Every section uses the CSV extracts collected from the linked pipeline.
+The sources table lists each indexed matrix combination and its producing job.
+The state records whether the collect step staged a result.
+
+[Results CSV](data/results.csv), [Cases CSV](data/cases.csv), [Links CSV](data/links.csv), [Resources CSV](data/resources.csv), [Sources CSV](data/sources.csv).
 
 ```{julia}
 if nrow(summary) == 0
@@ -48,18 +73,13 @@ end
 
 ```{julia}
 if nrow(summary) > 0
-    glance = combine(groupby(summary, [:label, :topology, :ranks]), nrow => :cases, :not_received => sum => :not_received,
+    glance = combine(groupby(summary, [:label, :topology, :ranks, :strict]), nrow => :cases, :not_received => sum => :not_received,
                      :errors => sum => :errors, :bad_beats => sum => :bad_beats, :foreign => sum => :foreign,
                      :stale => sum => :stale, :pause_sent => sum => :pause_sent,
-                     :pause_received => sum => :pause_received, :ok => (ok -> count(.!ok)) => :failed)
-    table(sort(glance, [:label, :topology, :ranks]), "Tests", open=true)
+                     :pause_received => sum => :pause_received, :ok => (ok -> count(.!ok)) => :not_ok)
+    table(sort(glance, [:label, :topology, :ranks]), "Tests")
 end
 ```
-
-## Sources
-
-Every indexed combination of the matrix appears once.
-The state tells whether the collect step staged a result, the job column leads to the producing job.
 
 ```{julia}
 if nrow(result.sources) > 0
@@ -68,9 +88,10 @@ if nrow(result.sources) > 0
 end
 ```
 
-## Columns
+<details>
+<summary>Column definitions.</summary>
 
-The chapters summarize every case over all its ranks and ports with these columns.
+Case tables summarize all ranks and ports, the soak table lists each port separately.
 
 - `expected` counts the frames the receivers of a case should get, `received` the frames that reached them for their address.
 - `not_received` is the difference of both and also covers frames missing at the end of a burst.
@@ -81,13 +102,18 @@ The chapters summarize every case over all its ranks and ports with these column
 - `foreign` counts frames for another address or EtherType, `stale` counts frames left from the previous case.
 - `device_gbps` divides the received bytes by the time from the first to the last beat at the receive kernel.
 - `host_gbps` divides the received bytes by the host time from the start of the senders until all kernels finished, which includes the kernel start and any receiver delay.
+- A case row gives `device_gbps` and `host_gbps` of its slowest receiving port, `all_ports_gbps` adds up the device throughput of all receiving ports.
+- `timeouts` counts the kernels or acknowledgements that did not finish in time.
 - `stall_percent` is the largest share of cycles in which a sender had a beat that the MAC did not take.
 - `pause_sent` counts the pause frames the ports sent, `pause_received` those they received, both over global pause and priority flow control.
 - `paused_s` is the longest time the MAC of a sender was paused, `paused_percent` relates it to the active time of that sender.
+- `rx_interval` is the number of kernel cycles a receiver takes per beat, 1 keeps up with the line rate.
 - `pause_requests` counts how often an RX FIFO crossed its threshold, `inflight_kb` is the most data that still arrived above the threshold.
 - `dropped` counts frames the RX FIFO had no room for.
 - `bad_fcs` counts received frames with a bad checksum, `oversize` received frames above the MAC limit, `tx_oversize` frames the transmit guard cut at the limit.
 - `tx_foreign_source` counts transmitted frames whose source was not the own address of their port.
-- `line_rate` is the share of 100 Gbit/s that frames of one size carry after preamble, frame gap and checksum.
+- `line_rate` is the reference throughput in Gbit/s after preamble, frame gap and frame check sequence.
+- `ok` records whether every rank passed the benchmark checks, including delivery, data integrity, timeouts and any required pause activity.
+- `strict` makes a false `ok` fail the job, `not_ok` counts cases with a false `ok`, including cases with expected loss.
 
-[Results CSV](data/results.csv) · [Cases CSV](data/cases.csv) · [Links CSV](data/links.csv) · [Resources CSV](data/resources.csv) · [Sources CSV](data/sources.csv)
+</details>

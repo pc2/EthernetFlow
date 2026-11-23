@@ -1,0 +1,31 @@
+## Burst depth
+
+The `depth` test measures frame loss over bursts of one to a million frames from rank zero to rank one through the switch.
+
+```{julia}
+#| output: false
+depth = nrow(summary) == 0 ? summary : summary[summary.label .== "depth", :]
+```
+
+```{julia}
+if nrow(depth) == 0
+    println("No burst depth case was collected.")
+end
+```
+
+```{julia}
+#| fig-alt: "Lost frame share over the burst depth per frame size."
+if nrow(depth) > 0
+    plot_loss_over_depth(depth)
+end
+```
+
+```{julia}
+if nrow(depth) > 0
+    ordered = sort(depth, [:size, :packets])
+    rows = select(ordered, :ranks, :size, :packets, :iterations, :expected, :received, :not_received, :pause_sent,
+                  :pause_received, :device_gbps_min => ByRow(round3) => :device_gbps)
+    rows.not_received_percent = round1.(lost_percent(ordered))
+    table(rows, "Burst depth")
+end
+```

@@ -7,13 +7,11 @@ const MUTED = "#898781"
 const GRID = "#e1e0d9"
 # Only the tests that a plot colors by test take a slot.
 const TEST_SLOT = Dict("unicast" => 1, "bidir" => 2, "multicast" => 3, "incast" => 4, "groups" => 5)
-const RANK_SLOT = Dict(2 => 1, 3 => 2, 5 => 3, 6 => 4, 9 => 5)
 # The path of a frame on every topology, a plot that colors by topology takes the slot of its order.
 const TOPOLOGY_NAMES = Dict("switch" => "through the switch", "loopback" => "transceiver loopback",
                             "pair" => "between the ports of one card", "direct" => "point to point link")
 
 test_color(test) = SERIES[get(TEST_SLOT, test, length(SERIES))]
-rank_color(ranks) = SERIES[get(RANK_SLOT, ranks, length(SERIES))]
 topology_color(topology) = SERIES[something(findfirst(==(topology), TOPOLOGIES), length(SERIES))]
 
 function figure(xlabel, ylabel; xscale=identity, yscale=identity)
@@ -48,21 +46,6 @@ function plot_throughput_over_size(summary)
     fig
 end
 
-# Share of frames that never arrived over the frame size with one series per rank count.
-function plot_loss_over_size(summary)
-    fig, ax = figure("Frame size [bytes]", "Frames not received [%]", xscale=log2)
-    size_ticks!(ax)
-    ranks = sort(unique(summary.ranks))
-    for count in ranks
-        data = sort(summary[summary.ranks .== count, :], :size)
-        scatterlines!(ax, data.size, lost_percent(data), color=rank_color(count), linewidth=2,
-                      markersize=8, label="$count ranks")
-    end
-    ylims!(ax, 0, max(5, 1.1 * maximum(lost_percent(summary))))
-    length(ranks) > 1 && Legend(fig[1, 2], ax, framevisible=false)
-    fig
-end
-
 # Share of frames that never arrived over the burst depth with one series per frame size.
 function plot_loss_over_depth(summary)
     fig, ax = figure("Frames per burst", "Frames not received [%]", xscale=log10)
@@ -78,25 +61,8 @@ function plot_loss_over_depth(summary)
     fig
 end
 
-# Lowest receiver throughput of every traffic pattern per rank count.
-function plot_pattern_throughput(summary)
-    data = summary[isfinite.(summary.device_gbps_min), :]
-    fig, ax = figure("Ranks", "Receiver throughput [Gbit/s]")
-    tests = sort(unique(data.label))
-    ranks = sort(unique(data.ranks))
-    barplot!(ax, [findfirst(==(r), ranks) for r in data.ranks], data.device_gbps_min,
-             dodge=[findfirst(==(t), tests) for t in data.label], n_dodge=length(tests),
-             color=[test_color(t) for t in data.label], gap=0.25, dodge_gap=0.05,
-             strokecolor=:white, strokewidth=1)
-    ax.xticks = (1:length(ranks), string.(ranks))
-    ylims!(ax, 0, 105)
-    length(tests) > 1 && Legend(fig[1, 2], [PolyElement(color=test_color(t)) for t in tests], tests,
-                                 framevisible=false)
-    fig
-end
-
-# The patterns of the throughput comparison.
-const PATTERNS = ["unicast", "bidir", "incast", "multicast"]
+# The traffic patterns in the order of their plots.
+const PATTERNS = ["unicast", "bidir", "incast", "multicast", "groups"]
 
 # Lowest or summed receiver throughput of every pattern per frame size as grouped bars.
 # With line rate marks a short line over each group marks the line rate of one port.

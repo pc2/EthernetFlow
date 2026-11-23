@@ -95,7 +95,7 @@ STRICT=0
 FIXED_LINKS=1
 
 # Senders in both directions pause after every 16 frames, so the next frame starts into an empty TX FIFO.
-# Frames of two to seven beats are shorter than the eight beats the TX FIFO packet mode needs across clocks without its short packet option, 64, 449 and 1500 bytes are the controls.
+# The TX FIFO delays the count of a complete frame into the MAC clock, so frames of two to seven beats never start before their last beat, 64, 449 and 1500 bytes are the controls.
 TEST=gaps
 TOPOLOGY=switch
 RUN_RANKS=3

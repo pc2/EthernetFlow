@@ -31,7 +31,6 @@ const TOPOLOGIES = ["switch", "loopback", "pair", "direct"]
 const FLOW_TESTS = ["pause", "pfc", "nopause", "pfc_incast", "late_receiver"]
 # Preamble, start of frame, frame check sequence and the inter frame gap.
 const WIRE_OVERHEAD_BYTES = 24
-const FCS_BYTES = 4
 # The pause logic counts paused cycles on the transmit clock of the 100G CMAC.
 const CMAC_CLOCK_HZ = 322_265_625
 # The in flight counter counts beats of the 512 bit receive stream.
@@ -318,15 +317,6 @@ end
 
 # The kernel counts a lost frame only when a later frame arrives, so the share uses the frames that never arrived.
 lost_percent(summary) = 100 .* summary.not_received ./ max.(summary.expected, 1)
-
-# Bytes one switch port absorbed before it dropped frames, from the missing frames of a case where
-# every sender bursts at line rate into the same port.
-function absorbed_bytes(summary)
-    wire = summary.size .+ FCS_BYTES
-    excess = (summary.senders .- 1) .* summary.packets .* summary.iterations .* wire
-    missing_bytes = summary.not_received .* wire
-    [n > 0 ? Float64(max(e - m, 0)) : NaN for (n, e, m) in zip(summary.not_received, excess, missing_bytes)]
-end
 
 # Use of all compute units and of the EthernetFlow cores per image and resource against the resources left to the kernels.
 function resource_summary(resources)

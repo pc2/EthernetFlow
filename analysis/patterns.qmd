@@ -1,46 +1,54 @@
-# Traffic patterns
+## Traffic patterns
 
-| Test | Senders | Receivers | Pass condition |
-| ---- | --------- | ------- | --------- |
-| `unicast` | Rank zero sends to rank one. | Rank one. | Every frame arrives once, in order and intact. |
-| `bidir` | Every rank sends to its neighbour around the switch. | Every rank. | The same on every port. |
-| `multicast` | Rank zero sends to the group address. | Every other rank. | Every receiver gets every frame. |
+Every pattern runs through the switch on both ports of all three cards at the same time, so each port carries its own copy of the pattern.
+The cases run with `strict=true`.
+
+| Test | Senders | Receivers | Expected |
+| ---- | --------- | --------- | ----------- |
+| `unicast` | Rank zero sends to rank one. | Rank one. | The line rate of the frame size. |
+| `bidir` | Every rank sends to its neighbour. | Every rank. | The line rate on every port. |
+| `incast` | Both other ranks send to rank zero. | Rank zero, which is offered twice the line rate. | The line rate, priority flow control lets the switch pause the senders. |
+| `multicast` | Rank zero sends to the group address. | Both other ranks. | About half the line rate, the group frames of both ports reach every port. |
 | `groups` | Rank zero sends to a group that only some ranks join. | The members of the group. | The members get every frame, the other ranks get none. |
 
-The chapter shows the cases through the switch, these cases run strict, so a frame lost, reordered, corrupted or received out of its case fails the rank.
-Foreign frames are frames for another address that the switch flooded to a port, stale frames arrived after the previous kernel exited and were drained before the case.
+The first plot compares the slowest receiving port of every pattern with the line rate of its frame size, the second adds up all receiving ports of the node.
 
 ```{julia}
 #| output: false
-include("results.jl")
-include("plots.jl")
-result = load_results(ENV["ETHERNET_FLOW_RESULTS_FILE"])
-summary = case_summary(result.results)
-patterns = nrow(summary) == 0 ? summary : summary[in.(summary.label, Ref(["unicast", "bidir", "multicast", "groups"])) .& (summary.topology .== "switch"), :]
+patterns = nrow(summary) == 0 ? summary : summary[in.(summary.label, Ref(PATTERNS)) .& (summary.topology .== "switch"), :]
 ```
 
 ```{julia}
 if nrow(patterns) == 0
     println("No traffic pattern was collected.")
 else
-    failed = count(.!patterns.ok)
-    println("$(nrow(patterns)) cases, $failed failed.")
+    println("$(nrow(patterns)) cases, $(count(.!patterns.ok)) failed.")
 end
 ```
 
 ```{julia}
-#| fig-alt: "Lowest receiver throughput of unicast, bidir, multicast and groups per rank count."
+#| fig-alt: "Slowest receiving port of every traffic pattern per frame size against the line rate."
 if nrow(patterns) > 0
-    plot_pattern_throughput(patterns)
+    plot_pattern_comparison(patterns)
+end
+```
+
+```{julia}
+#| fig-alt: "Throughput of all receiving ports of the node together per traffic pattern and frame size."
+if nrow(patterns) > 0
+    plot_total_throughput(patterns)
 end
 ```
 
 ```{julia}
 if nrow(patterns) > 0
-    table(sort(select(patterns, :label, :ranks, :size, :packets, :iterations, :expected, :received,
-                      :not_received, :reordered, :errors, :bad_beats, :foreign, :stale, :pause_sent,
-                      :pause_received, :bad_fcs, :device_gbps_min => ByRow(round3) => :device_gbps_min,
-                      :device_gbps_max => ByRow(round3) => :device_gbps_max,
-                      :stall_percent => ByRow(round1) => :stall_percent, :ok), [:label, :ranks, :size]), "Cases")
+    rows = sort(select(patterns, :label, :ranks, :size, :packets, :iterations, :expected, :received, :not_received,
+                       :reordered, :errors, :bad_beats, :foreign, :stale, :bad_fcs, :pause_sent, :pause_received,
+                       :device_gbps_min => ByRow(round3) => :device_gbps,
+                       :device_gbps_total => ByRow(round3) => :all_ports_gbps,
+                       :host_gbps_min => ByRow(round3) => :host_gbps,
+                       :stall_percent => ByRow(round1) => :stall_percent, :ok), [:label, :ranks, :size])
+    rows.line_rate = round3.(line_rate.(rows.size))
+    table(rows, "Cases")
 end
 ```

@@ -137,7 +137,6 @@ end
         @test row.device_gbps_min == 98.4 && row.device_gbps_total == 98.4 && row.stall_percent == 50.0
         @test row.strict && row.ok
         @test lost_percent(summary) == [25.0]
-        @test absorbed_bytes(summary) == [1000 * 1504 - 500 * 1504]
     end
 end
 
@@ -158,13 +157,12 @@ end
     end
 end
 
-@testset "A lossless case reports no absorbed bytes and an empty table summarizes to nothing" begin
-    @test isnan(absorbed_bytes(DataFrame(senders=[2], packets=[10], iterations=[1], size=[64], not_received=[0]))[1])
+@testset "An empty result table summarizes to no cases" begin
     @test nrow(case_summary(DataFrame())) == 0
-    @test line_rate(1500) ≈ 98.425 atol=0.001
 end
 
-@testset "A frame below 60 bytes carries the line rate of its padded length" begin
+@testset "The line rate counts the wire overhead and pads a frame below 60 bytes" begin
+    @test line_rate(1500) ≈ 98.425 atol=0.001
     @test line_rate(32) == line_rate(60)
     @test line_rate(61) > line_rate(60)
 end

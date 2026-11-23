@@ -2,7 +2,7 @@
 
 A ready to link 100G Ethernet kernel for Xilinx Alveo cards with flow control, a receive address filter, monitoring and full software and hardware emulation.
 It works as a library in any Vitis project through Make or CMake and is validated by the layer 2 microbenchmarks in [`test/`](./test).
-The [CI evaluation](analysis/) renders the frame loss, throughput, latency, flow control, link state and resource usage of every validation run into a book.
+The [CI evaluation](https://pc2-ci.pages.git.uni-paderborn.de/fpga/ethernetflow) shows the frame loss, throughput, latency, flow control, link state, resource usage and timing of the latest validation run, [`analysis/`](analysis/) holds its sources.
 
 Tested on the Alveo U280 with XRT 2.16.
 
@@ -370,7 +370,7 @@ EthernetFlow/
 ├── cmake/, ethernet_flow.mk     CMake and Make integration
 ├── test/                        layer 2 microbenchmarks, see test/README.md
 ├── ci/                          CI command files and matrices
-├── analysis/                    Quarto book of the collected results
+├── analysis/                    Quarto page of the collected results
 └── images/                      block diagram, editable in draw.io
 ```
 
@@ -401,13 +401,13 @@ One CMAC IP and one kernel are built per QSFP port, because the MAC site and the
 - `check:host` builds the validation host, runs the C simulations of the kernels and the HLS helpers and the testbenches, compiles the switch and the sw_emu kernel and validates the scripts, matrices and the resource collector.
 - `emu-build` and `emu-run` build and run the emulation images, `hw-build` synthesizes the validation image and `hw-run` runs the hardware matrix.
 - Cases with `FIXED_LINKS=1` run on the node in `PC2_FIXED_LINKS_NODES` inside the reservation `PC2_FIXED_LINKS_RESERVATION`, one at a time.
-- `eval` renders the evaluation book into `public`, which `pages` publishes.
+- `eval` renders the evaluation page into `public`, which `pages` publishes.
 - `SKIP_HW=true` or `[skip hw]` skips the hardware stages, `SKIP_HW_RUN=true` or `[skip hw-run]` skips only the runs and the evaluation.
 
 **Evaluation** renders the collected results with Quarto and Julia.
-- The chapters in `analysis/*.qmd` load the collected results through `analysis/results.jl` and plot them through `analysis/plots.jl`.
-- They cover link state, throughput of the traffic patterns, latency of single frames and messages, frame sizes with short frames after gaps, traffic patterns per rank count, incast with burst depth, flow control, the soak, the resources of the compute units and the timing and clock domain crossings of the EthernetFlow cores.
+- `analysis/index.qmd` loads the collected results through `analysis/results.jl` and includes the benchmark sections from `analysis/*.qmd`, plots come from `analysis/plots.jl`.
+- The page covers link state, traffic patterns, frame and message latency, frame sizes, gaps between bursts, burst depth, flow control, the soak, resource usage, timing and clock domain crossings.
 - `ci/collect-resources.py` reads the routed utilization of every compute unit from the system metadata of each collected xclbin with `xclbinutil` and `parse-vitis-report` into `kernel-resources.json`.
 - The hardware link runs `test/tcl/report_cores.tcl` after routing, it reports every EthernetFlow core down to its submodules, the worst path per clock inside the core and through each interface, and the clock domain crossings.
 - The collector adds these reports of every core to `kernel-resources.json`, the findings of Warning and Critical crossings stay in the extracted reports of the hardware build.
-- `ci/render-analysis.sh` collects the resources, runs `analysis/test_results.jl` and renders the book, `ETHERNET_FLOW_RESULTS_FILE` selects a collected `hpc-ci-results.json`, `ETHERNET_FLOW_JULIA_DEPOT` the Julia depot and `ETHERNET_FLOW_UV_CACHE` the uv cache of the report parser.
+- `ci/render-analysis.sh` collects the resources, runs `analysis/test_results.jl` and renders the page, `ETHERNET_FLOW_RESULTS_FILE` selects a collected `hpc-ci-results.json`, `ETHERNET_FLOW_JULIA_DEPOT` the Julia depot and `ETHERNET_FLOW_UV_CACHE` the uv cache of the report parser.

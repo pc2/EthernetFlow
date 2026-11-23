@@ -1,22 +1,10 @@
 project:
-  type: book
+  type: default
   output-dir: _book
+  render:
+    - index.qmd
   resources:
     - data/
-
-book:
-  title: EthernetFlow validation
-  chapters:
-    - index.qmd
-    - links.qmd
-    - throughput.qmd
-    - latency.qmd
-    - sizes.qmd
-    - patterns.qmd
-    - incast.qmd
-    - flow.qmd
-    - soak.qmd
-    - resources.qmd
 
 engines: [julia]
 
@@ -24,6 +12,8 @@ format:
   html:
     theme: cosmo
     toc: true
+    toc-depth: 2
+    toc-location: left
     fig-format: svg
 
 execute:

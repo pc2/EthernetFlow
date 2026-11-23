@@ -1,4 +1,4 @@
-# Latency
+## Latency
 
 The latency cases send one frame or message at a time and wait until the receive kernel acknowledges its last frame before the next one.
 
@@ -9,29 +9,59 @@ The tests `latency` and `messages` run on two topologies.
 | `switch` | From one port of a card through its cable, the switch and the other cable to the other port of the same card. |
 | `loopback` | Back into the same port inside its transceiver. |
 
-The sender counts kernel cycles from the first beat of a frame or message to the acknowledgement of its last frame, which covers the serialization of all its frames, both MACs, the transceivers, the cables, the switch and the on chip stream back to the sender.
-The difference of the switch and the loopback cases is the path through the cables and the switch.
-Every port of every card measures at the same time, the mean weights the ports by their frames or messages, minimum and maximum are the extremes of all of them.
+The sender counts kernel cycles from the first beat of a frame or message to the acknowledgement of its last frame.
+The measurement includes serialization, the MACs, the selected network path and the on chip acknowledgement stream.
+All participating ports measure at the same time.
+The mean weights the ports by their acknowledged frames or messages, minimum and maximum are the extremes across ports.
 
 ```{julia}
 #| output: false
-include("results.jl")
-include("plots.jl")
-result = load_results(ENV["ETHERNET_FLOW_RESULTS_FILE"])
 latency = latency_summary(result.results)
 messages = message_summary(result.results)
 ```
 
-## Messages
+### Single frames
+
+```{julia}
+if nrow(latency) == 0
+    println("No single frame case was collected.")
+end
+```
+
+```{julia}
+#| fig-alt: "Mean latency of single frames over the frame size through the switch and through the transceiver loopback."
+if nrow(latency) > 0
+    plot_latency_over_size(latency)
+end
+```
+
+The `switch_us` column subtracts the mean loopback latency of the same frame size from the mean latency through the switch.
+
+```{julia}
+if nrow(latency) > 0
+    rows = sort(select(latency, :topology, :ranks, :size, :ports, :frames,
+                       :min_ns => ByRow(x -> round(x / 1000, digits=3)) => :min_us,
+                       :mean_ns => ByRow(x -> round(x / 1000, digits=3)) => :mean_us,
+                       :max_ns => ByRow(x -> round(x / 1000, digits=3)) => :max_us, :timeouts, :ok), [:topology, :size])
+    loopback = Dict(row.size => row.mean_us for row in eachrow(rows) if row.topology == "loopback")
+    rows.switch_us = [row.topology == "switch" && haskey(loopback, row.size) ? round(row.mean_us - loopback[row.size], digits=3) : NaN
+                      for row in eachrow(rows)]
+    table(rows, "Latency per frame size")
+end
+```
+
+### Messages
 
 The size of a message is its payload.
-Every frame carries the 14 byte Ethernet header and the 18 byte benchmark header in front of its share of the payload, so a frame of 1500 bytes carries 1468 payload bytes.
+Every frame carries a 14 byte Ethernet header and an 18 byte benchmark header, leaving 1468 payload bytes in a 1500 byte frame.
 A message takes as many frames of the frame size as its payload needs, the last frame carries the rest.
-A message that fits one frame is a single frame of its payload and the headers, so the series of the larger frame sizes coincide for small messages.
+A message that fits one frame uses only its payload and the headers.
 Every series is one frame size, the throughput divides the payload bits of a message by its mean latency.
 
 ```{julia}
-nrow(messages) == 0 && println("No message case was collected.")
+if nrow(messages) == 0
+    println("No message case was collected.")
+end
 ```
 
 ```{julia}
@@ -62,31 +92,3 @@ if nrow(messages) > 0
     table(rows, "Latency per frame size and message payload")
 end
 ```
-
-## Single frames
-
-```{julia}
-nrow(latency) == 0 && println("No single frame case was collected.")
-```
-
-```{julia}
-#| fig-alt: "Mean latency of single frames over the frame size through the switch and through the transceiver loopback."
-if nrow(latency) > 0
-    plot_latency_over_size(latency)
-end
-```
-
-```{julia}
-if nrow(latency) > 0
-    rows = sort(select(latency, :topology, :ranks, :size, :ports, :frames,
-                       :min_ns => ByRow(x -> round(x / 1000, digits=3)) => :min_us,
-                       :mean_ns => ByRow(x -> round(x / 1000, digits=3)) => :mean_us,
-                       :max_ns => ByRow(x -> round(x / 1000, digits=3)) => :max_us, :timeouts, :ok), [:topology, :size])
-    loopback = Dict(row.size => row.mean_us for row in eachrow(rows) if row.topology == "loopback")
-    rows.switch_us = [row.topology == "switch" && haskey(loopback, row.size) ? round(row.mean_us - loopback[row.size], digits=3) : NaN
-                      for row in eachrow(rows)]
-    table(rows, "Latency per frame size")
-end
-```
-
-The switch column subtracts the mean loopback latency of the same frame size from the mean latency through the switch.
