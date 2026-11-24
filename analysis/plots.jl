@@ -5,13 +5,10 @@ const SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300"
 const INK = "#52514e"
 const MUTED = "#898781"
 const GRID = "#e1e0d9"
-# Only the tests that a plot colors by test take a slot.
-const TEST_SLOT = Dict("unicast" => 1, "bidir" => 2, "multicast" => 3, "incast" => 4, "groups" => 5)
 # The path of a frame on every topology, a plot that colors by topology takes the slot of its order.
 const TOPOLOGY_NAMES = Dict("switch" => "through the switch", "loopback" => "transceiver loopback",
                             "pair" => "between the ports of one card", "direct" => "point to point link")
 
-test_color(test) = SERIES[get(TEST_SLOT, test, length(SERIES))]
 topology_color(topology) = SERIES[something(findfirst(==(topology), TOPOLOGIES), length(SERIES))]
 
 function figure(xlabel, ylabel; xscale=identity, yscale=identity)
@@ -25,25 +22,6 @@ end
 
 function size_ticks!(ax)
     ax.xticks = ([32, 64, 256, 1024, 4096, 16384], ["32", "64", "256", "1024", "4096", "16384"])
-end
-
-# Receiver throughput over the frame size with one series per topology against the line rate of that size.
-# Only cases whose frames all arrived intact carry a throughput, the tables list the others.
-function plot_throughput_over_size(summary)
-    fig, ax = figure("Frame size [bytes]", "Receiver throughput [Gbit/s]", xscale=log2)
-    size_ticks!(ax)
-    sizes = sort(unique(summary.size))
-    lines!(ax, sizes, line_rate.(sizes), color=MUTED, linewidth=1, label="line rate")
-    for topology in TOPOLOGIES
-        clean = (summary.topology .== topology) .& (summary.received .> 0) .& (summary.errors .== 0) .& (summary.bad_beats .== 0)
-        data = sort(summary[clean, :], :size)
-        nrow(data) == 0 && continue
-        scatterlines!(ax, data.size, data.device_gbps_min, color=topology_color(topology), linewidth=2,
-                      markersize=8, label=TOPOLOGY_NAMES[topology])
-    end
-    ylims!(ax, 0, 105)
-    Legend(fig[1, 2], ax, framevisible=false)
-    fig
 end
 
 # Share of frames that never arrived over the burst depth with one series per frame size.
@@ -61,48 +39,90 @@ function plot_loss_over_depth(summary)
     fig
 end
 
-# The traffic patterns in the order of their plots.
-const PATTERNS = ["unicast", "bidir", "incast", "multicast", "groups"]
-
-# Lowest or summed receiver throughput of every pattern per frame size as grouped bars.
-# With line rate marks a short line over each group marks the line rate of one port.
-function plot_pattern_bars(summary, column, ylabel; line_rate_marks=false)
-    data = summary[in.(summary.label, Ref(PATTERNS)) .& isfinite.(summary[!, column]), :]
-    data = combine(groupby(data, [:label, :size]), column => minimum => :value)
-    fig, ax = figure("Frame size [bytes]", ylabel)
-    sizes = sort(unique(data.size))
-    tests = [test for test in PATTERNS if test in data.label]
-    barplot!(ax, [findfirst(==(s), sizes) for s in data.size], data.value,
-             dodge=[findfirst(==(t), tests) for t in data.label], n_dodge=length(tests),
-             color=[test_color(t) for t in data.label], gap=0.25, dodge_gap=0.05,
-             strokecolor=:white, strokewidth=1)
-    elements = Any[PolyElement(color=test_color(t)) for t in tests]
-    names = copy(tests)
-    if line_rate_marks
-        for (index, size) in enumerate(sizes)
-            lines!(ax, [index - 0.4, index + 0.4], fill(line_rate(size), 2), color=MUTED, linewidth=2)
+# FEC rates compare different burst lengths using all observed codewords, including idle traffic.
+function plot_fec_over_depth(summary)
+    fig, ax = figure("Frames per burst", "FEC codewords [per million observed]", xscale=log10)
+    highest = 0.0
+    plotted = false
+    for (index, size) in enumerate(sort(unique(summary.size)))
+        data = sort(summary[summary.size .== size, :], :packets)
+        for (column, name, style, marker) in ((:fec_corrected, "corrected", :solid, :circle),
+                                            (:fec_uncorrectable, "uncorrectable", :dash, :xcross))
+            rates = codeword_ppm.(data[!, column], data.fec_codewords)
+            finite = filter(isfinite, rates)
+            isempty(finite) && continue
+            plotted = true
+            highest = max(highest, maximum(finite))
+            scatterlines!(ax, data.packets .* data.iterations, rates, color=SERIES[min(index, length(SERIES))],
+                          linewidth=2, markersize=8, linestyle=style, marker=marker, label="$size bytes, $name")
         end
-        push!(elements, LineElement(color=MUTED, linewidth=2))
-        push!(names, "line rate of one port")
     end
-    ax.xticks = (1:length(sizes), string.(sizes))
-    ylims!(ax, 0, nothing)
-    Legend(fig[1, 2], elements, names, framevisible=false)
+    ylims!(ax, 0, max(1, 1.1 * highest))
+    plotted && Legend(fig[1, 2], ax, framevisible=false)
     fig
 end
 
-plot_pattern_comparison(summary) =
-    plot_pattern_bars(summary, :device_gbps_min, "Slowest receiving port [Gbit/s]", line_rate_marks=true)
-plot_total_throughput(summary) = plot_pattern_bars(summary, :device_gbps_total, "All receiving ports together [Gbit/s]")
+# The traffic patterns in the order of their plots.
+const PATTERNS = ["unicast", "bidir", "incast", "multicast", "filter"]
 
-# Mean latency of single frames over the frame size with one series per topology.
+# Bars show minimum sender and receiver throughput per port and frame size across collected cases, including receivers with no frames.
+# Each card has two ports, their rank and port numbers fix the colors across patterns.
+function plot_pattern_ports(results, pattern)
+    patterns = results[in.(results.label, Ref(PATTERNS)) .& (results.topology .== "switch"), :]
+    patterns.send_gbps = sender_gbps.(eachrow(patterns))
+    rates = filter(isfinite, vcat(patterns.send_gbps, patterns.device_gbps))
+    ymax = max(105, 1.05 * maximum(rates; init=0.0))
+    data = patterns[(patterns.label .== pattern) .& (sender.(patterns.role) .| receiver.(patterns.role)), :]
+    fig = Figure(size=(850, 440), fontsize=14, backgroundcolor=:white)
+    sizes = sort(unique(data.size))
+    ports = sort(unique(collect(zip(data.ranks, data.rank, data.port))))
+    port_color(rank, port) = SERIES[mod1(2 * rank + port + 1, length(SERIES))]
+    for (index, (title, role, column)) in enumerate((("Sender", sender, :send_gbps), ("Receiver", receiver, :device_gbps)))
+        ax = Axis(fig[1, index]; title, xlabel="Frame size [bytes]", ylabel=index == 1 ? "Throughput [Gbit/s]" : "",
+                  xgridcolor=GRID, ygridcolor=GRID, xlabelcolor=INK, ylabelcolor=INK,
+                  xticklabelcolor=INK, yticklabelcolor=INK, topspinevisible=false, rightspinevisible=false,
+                  leftspinecolor=MUTED, bottomspinecolor=MUTED)
+        ylims!(ax, 0, ymax)
+        ax.xticks = (1:length(sizes), string.(sizes))
+        isempty(sizes) || xlims!(ax, 0.5, length(sizes) + 0.5)
+        side = data[role.(data.role), :]
+        if nrow(side) > 0
+            side = combine(groupby(side, [:ranks, :rank, :port, :size]), column => minimum => :gbps)
+            side = side[isfinite.(side.gbps), :]
+        end
+        if nrow(side) == 0
+            text!(ax, 0.5, 0.5; text="No measurements", space=:relative, align=(:center, :center), color=MUTED)
+        else
+            side_ports = sort(unique(collect(zip(side.ranks, side.rank, side.port))))
+            barplot!(ax, [findfirst(==(s), sizes) for s in side.size], side.gbps,
+                     dodge=[findfirst(==(port), side_ports) for port in zip(side.ranks, side.rank, side.port)],
+                     n_dodge=length(side_ports), color=[port_color(rank, port) for (rank, port) in zip(side.rank, side.port)],
+                     gap=0.25, dodge_gap=0.05, strokecolor=:white, strokewidth=1,
+                     bar_labels=[iszero(value) ? "0" : "" for value in side.gbps])
+        end
+        for (position, size) in enumerate(sizes)
+            lines!(ax, [position - 0.4, position + 0.4], fill(line_rate(size), 2), color=MUTED, linewidth=2)
+        end
+    end
+    elements = Any[PolyElement(color=port_color(rank, port)) for (_, rank, port) in ports]
+    names = [length(unique(data.ranks)) > 1 ? "$ranks ranks, rank $rank, port $port" : "Rank $rank, port $port"
+             for (ranks, rank, port) in ports]
+    push!(elements, LineElement(color=MUTED, linewidth=2))
+    push!(names, "Line rate")
+    Legend(fig[2, 1:2], elements, names, framevisible=false, orientation=:horizontal, nbanks=2)
+    fig
+end
+
+# Mean latency of single frames over the frame size, whiskers span the observed minimum and maximum across ports.
 function plot_latency_over_size(latency)
     fig, ax = figure("Frame size [bytes]", "Mean latency [µs]", xscale=log2)
     size_ticks!(ax)
     for topology in TOPOLOGIES
         data = sort(latency[latency.topology .== topology, :], :size)
         nrow(data) == 0 && continue
-        scatterlines!(ax, data.size, data.mean_ns ./ 1000, color=topology_color(topology), linewidth=2, markersize=8,
+        rangebars!(ax, data.size, data.min_ns ./ 1000, data.max_ns ./ 1000,
+                   color=topology_color(topology), linewidth=1.5, whiskerwidth=12)
+        scatterlines!(ax, data.size, data.mean_ns ./ 1000, color=topology_color(topology), linewidth=2, markersize=6,
                       label=TOPOLOGY_NAMES[topology])
     end
     ylims!(ax, 0, nothing)

@@ -85,6 +85,24 @@ end
     end
 end
 
+@testset "Filter results use one report label across case, link and source tables" begin
+    for label in ("groups", "filter")
+        mktempdir() do directory
+            path = write_collection(directory)
+            snapshot = read_json(path)
+            snapshot["results"][1]["matrix"]["TEST"] = label
+            write(path, JSON3.write(snapshot))
+            csv = joinpath(directory, "hw-run", "incast-3", "results.csv")
+            write(csv, replace(read(csv, String), "\nincast," => "\n$label,"))
+            result = load_results(path)
+            @test all(result.results.label .== "filter")
+            @test all(result.links.test .== "filter")
+            @test result.sources.test[1] == "filter"
+            @test all(case_summary(result.results).label .== "filter")
+        end
+    end
+end
+
 @testset "A result CSV without latency columns loads without acknowledgements and with the payload of one frame per message" begin
     mktempdir() do directory
         result = load_results(write_collection(directory))
@@ -154,6 +172,54 @@ end
         @test row.pause_sent == 5 && row.pause_received == 7
         @test row.paused_s ≈ 0.5 atol=1e-6
         @test row.paused_percent ≈ 60.0 atol=1e-3
+    end
+end
+
+@testset "Sender throughput counts complete frame bytes over the active interval including stalls" begin
+    row = (role="send", send_timeout=0, clock_hz=300_000_000, send_active_cycles=40_000,
+           sent_frames=1000, message_frames=1, message_bytes=1468, size=1500)
+    @test sender_gbps(row) == 90
+    @test sender_gbps(merge(row, (send_active_cycles=80_000,))) == 45
+    message = merge(row, (send_active_cycles=300, sent_frames=2, message_frames=2, message_bytes=2000))
+    @test sender_gbps(message) ≈ 16.512
+    @test sender_gbps(merge(message, (sent_frames=3,))) ≈ 28.512
+    @test sender_gbps(merge(row, (role="both",))) == 90
+    @test isnan(sender_gbps(merge(row, (role="recv",))))
+    @test isnan(sender_gbps(merge(row, (clock_hz=NaN,))))
+    @test isnan(sender_gbps(merge(row, (clock_hz=missing,))))
+    @test isnan(sender_gbps(merge(row, (clock_hz=0,))))
+    @test isnan(sender_gbps(merge(row, (send_active_cycles=0,))))
+    @test isnan(sender_gbps(merge(row, (send_timeout=1,))))
+    mktempdir() do directory
+        results = load_results(write_collection(directory)).results
+        @test all(isnan, results.send_gbps)
+        results.clock_hz .= 300_000_000
+        results.sent_frames = [0, 1000, 1000]
+        results.send_active_cycles = [0, 40_000, 80_000]
+        case = case_summary(results)[1, :]
+        @test case.send_gbps_min == 45 && case.send_gbps_max == 90 && case.send_gbps_total == 135
+    end
+end
+
+@testset "FEC totals include every monitored port and preserve unavailable counters" begin
+    mktempdir() do directory
+        results = load_results(write_collection(directory)).results
+        row = case_summary(results)[1, :]
+        @test all(ismissing, (row.fec_codewords, row.fec_corrected, row.fec_uncorrectable))
+        results.cmac_rsfec_codewords = [1_000_000, 3_000_000, 6_000_000]
+        results.cmac_rsfec_corrected = [1, 6, 3]
+        results.cmac_rsfec_uncorrected = [0, 1, 1]
+        row = case_summary(results)[1, :]
+        @test row.fec_codewords == 10_000_000
+        @test row.fec_corrected == 10 && row.fec_uncorrectable == 2
+        @test codeword_ppm(row.fec_corrected, row.fec_codewords) == 1
+        @test codeword_ppm(row.fec_uncorrectable, row.fec_codewords) == 0.2
+        allowmissing!(results, :cmac_rsfec_corrected)
+        results.cmac_rsfec_corrected[2] = missing
+        @test ismissing(case_summary(results)[1, :fec_corrected])
+        @test isnan(codeword_ppm(missing, 100))
+        @test isnan(codeword_ppm(0, missing))
+        @test isnan(codeword_ppm(0, 0))
     end
 end
 

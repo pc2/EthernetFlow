@@ -1,17 +1,10 @@
 ## Traffic patterns
 
-Every pattern runs through the switch on both ports of all three cards at the same time, so each port carries its own copy of the pattern.
-The cases run with `strict=true`.
+Bars show minimum sender and receiver frame throughput and expected througput per port.
 
-| Test | Senders | Receivers | Expected |
-| ---- | --------- | --------- | ----------- |
-| `unicast` | Rank zero sends to rank one. | Rank one. | The line rate of the frame size. |
-| `bidir` | Every rank sends to its neighbour. | Every rank. | The line rate on every port. |
-| `incast` | Both other ranks send to rank zero. | Rank zero, which is offered twice the line rate. | The line rate, priority flow control lets the switch pause the senders. |
-| `multicast` | Rank zero sends to the group address. | Both other ranks. | About half the line rate, the group frames of both ports reach every port. |
-| `groups` | Rank zero sends to a group that only some ranks join. | The members of the group. | The members get every frame, the other ranks get none. |
+The throughput includes the header, 24 Bytes are overhead: 8 for the preamble, 4 for FCS and 12 for the gap between frames.
 
-The first plot compares the slowest receiving port of every pattern with the line rate of its frame size, the second adds up all receiving ports of the node.
+This gives an expected throughput of `100 Gbit/s × F / (F + 24 B)`, where `F = max(frame size, 60 B)`, which is `72.73 Gbit/s` at `F = 64 B`.
 
 ```{julia}
 #| output: false
@@ -19,6 +12,7 @@ patterns = nrow(summary) == 0 ? summary : summary[in.(summary.label, Ref(PATTERN
 ```
 
 ```{julia}
+#| output: asis
 if nrow(patterns) == 0
     println("No traffic pattern was collected.")
 else
@@ -26,24 +20,97 @@ else
 end
 ```
 
+::: {.panel-tabset}
+
+### Unicast
+
 ```{julia}
-#| fig-alt: "Slowest receiving port of every traffic pattern per frame size against the line rate."
-if nrow(patterns) > 0
-    plot_pattern_comparison(patterns)
+#| fig-alt: "Unicast sender and receiver throughput per rank and port at each frame size against the line rate."
+if nrow(patterns) > 0 && "unicast" in patterns.label
+    plot_pattern_ports(result.results, "unicast")
+else
+    HTML("<p>No unicast case was collected.</p>")
 end
 ```
 
+### Bidirectional
+
 ```{julia}
-#| fig-alt: "Throughput of all receiving ports of the node together per traffic pattern and frame size."
-if nrow(patterns) > 0
-    plot_total_throughput(patterns)
+#| fig-alt: "Bidirectional sender and receiver throughput of all six ports at each frame size against the line rate."
+if nrow(patterns) > 0 && "bidir" in patterns.label
+    plot_pattern_ports(result.results, "bidir")
+else
+    HTML("<p>No bidirectional case was collected.</p>")
 end
 ```
+
+### Incast
+
+```{julia}
+#| fig-alt: "Incast throughput of sending ports on ranks one and two and receiving ports on rank zero at each frame size."
+if nrow(patterns) > 0 && "incast" in patterns.label
+    plot_pattern_ports(result.results, "incast")
+else
+    HTML("<p>No incast case was collected.</p>")
+end
+```
+
+### Multicast
+
+```{julia}
+#| fig-alt: "Multicast throughput of both sending ports and each receiving port at each frame size against the line rate."
+if nrow(patterns) > 0 && "multicast" in patterns.label
+    plot_pattern_ports(result.results, "multicast")
+else
+    HTML("<p>No multicast case was collected.</p>")
+end
+```
+
+### Filter
+
+```{julia}
+#| fig-alt: "Filter test sender and receiver throughput per rank and port, including nonmembers at zero, at each frame size."
+if nrow(patterns) > 0 && "filter" in patterns.label
+    plot_pattern_ports(result.results, "filter")
+else
+    HTML("<p>No filter case was collected.</p>")
+end
+```
+
+:::
+
+::: {.report-reference .pattern-definitions}
+
+```{julia}
+#| output: asis
+multicast = nrow(patterns) == 0 ? patterns : patterns[patterns.label .== "multicast", :]
+selective = nrow(multicast) == 0 ? Bool[] : [row.senders > 1 && row.expected == row.receivers * row.packets * row.iterations for row in eachrow(multicast)]
+multicast_result = if !isempty(selective) && all(selective)
+    "Each receiver accepts the matching stream and filters the other, yielding about half line rate."
+elseif any(selective)
+    "Collected cases accept one or both streams per receiver, expected counts identify the configuration."
+else
+    "Each receiver accepts all sender streams, together approaching line rate."
+end
+println("""
+| Pattern | Traffic through the switch | Expected result |
+| ---------- | ---------------------- | ------------------ |
+| Unicast | Rank 0 sends to rank 1 on matching ports. | Each receiver reaches line rate. |
+| Bidirectional | Every rank sends to its next neighbour. | All six receivers reach line rate. |
+| Incast | Ranks 1 and 2 send to rank 0. | Receivers reach line rate, priority flow control pauses senders. |
+| Multicast | Rank 0 sends one multicast stream per port, the switch forwards both to every port on ranks 1 and 2. | $multicast_result |
+| Filter | Rank 0 sends the same streams to every port on ranks 1 and 2. | Rank 1 accepts the matching stream and filters the other, rank 2 filters both. |
+""")
+```
+
+:::
 
 ```{julia}
 if nrow(patterns) > 0
     rows = sort(select(patterns, :label, :ranks, :size, :packets, :iterations, :expected, :received, :not_received,
                        :reordered, :errors, :bad_beats, :foreign, :stale, :bad_fcs, :pause_sent, :pause_received,
+                       :send_gbps_min => ByRow(round3) => :sender_gbps,
+                       :send_gbps_total => ByRow(round3) => :all_senders_gbps,
                        :device_gbps_min => ByRow(round3) => :device_gbps,
                        :device_gbps_total => ByRow(round3) => :all_ports_gbps,
                        :host_gbps_min => ByRow(round3) => :host_gbps,

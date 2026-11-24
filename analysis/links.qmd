@@ -1,8 +1,6 @@
 ## Links
 
-Every hardware job reads the CMAC link state of each card after the link wait and before any frame is sent.
-A link counts as up once it stays aligned without local or remote fault for half a second.
-The table lists the alignment and fault flags of each port after the wait.
+Every hardware job checks links before sending, a port must stay aligned without local or remote faults for half a second.
 
 ```{julia}
 #| output: false
@@ -10,6 +8,7 @@ links = result.links
 ```
 
 ```{julia}
+#| output: asis
 if nrow(links) == 0
     println("No link states were collected.")
 else

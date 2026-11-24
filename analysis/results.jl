@@ -22,6 +22,7 @@ const OPTIONAL_COLUMNS = [
     :clock_hz => NaN, :pause => "", :rx_interval => 1, :recv_marked => 0, :cmac_tx_oversize => 0,
     :cmac_tx_foreign_source => 0, :cmac_rx_dropped => 0, :cmac_tx_paused_cycles => 0, :cmac_pause_requests => 0,
     :cmac_pause_inflight_max => 0,
+    :cmac_rsfec_codewords => missing, :cmac_rsfec_corrected => missing, :cmac_rsfec_uncorrected => missing,
 ]
 # One case is one burst configuration of one test on one topology.
 const CASE = [:label, :topology, :ranks, :size, :message_bytes, :packets, :iterations]
@@ -41,6 +42,7 @@ const HEADER_BYTES = 32
 const RESOURCE_TYPES = ["LUT", "REG", "BRAM", "URAM", "DSP"]
 
 read_json(path) = JSON3.read(read(path, String), Dict{String, Any})
+test_label(label) = label == "groups" ? "filter" : label
 
 # The share of 100 Gbit/s that frames of one size can carry, a frame below 60 bytes travels and counts with its padding.
 function line_rate(size)
@@ -50,6 +52,16 @@ end
 
 receiver(role) = role in ("recv", "both")
 sender(role) = role in ("send", "both")
+
+# Sender timing spans the first through last accepted beat and includes stalls between them.
+# Complete messages include their shorter final frame, any remaining complete frames use the configured size.
+function sender_gbps(row)
+    (!sender(row.role) || row.send_timeout != 0 || ismissing(row.clock_hz) ||
+     !isfinite(row.clock_hz) || row.clock_hz <= 0 || row.send_active_cycles <= 0) && return NaN
+    messages, remaining = divrem(row.sent_frames, row.message_frames)
+    bytes = messages * (row.message_bytes + row.message_frames * HEADER_BYTES) + remaining * row.size
+    bytes * 8.0 * row.clock_hz / row.send_active_cycles / 1e9
+end
 
 # The pause setting of a rank is off, global or the priority of priority flow control.
 function pause_name(value)
@@ -96,6 +108,8 @@ function case_rows(path, matrix, url, key)
         hasproperty(data, column) || (data[!, column] = fill(value, nrow(data)))
     end
     hasproperty(data, :message_bytes) || (data.message_bytes = data.size .- HEADER_BYTES)
+    data.label = test_label.(data.label)
+    data.send_gbps = sender_gbps.(eachrow(data))
     data.topology .= matrix_value(matrix, "TOPOLOGY")
     data.strict .= matrix_value(matrix, "STRICT", "0") == "1"
     data.job_url .= url
@@ -108,7 +122,7 @@ function link_rows(path, matrix, url, key)
     absent = setdiff(LINK_COLUMNS, propertynames(data))
     isempty(absent) || error("Link CSV $path lacks $(join(absent, ", ")).")
     hasproperty(data, :port) || (data.port = zeros(Int, nrow(data)))
-    data.test .= matrix_value(matrix, "TEST")
+    data.test .= test_label(matrix_value(matrix, "TEST"))
     data.topology .= matrix_value(matrix, "TOPOLOGY")
     data.ranks .= parse(Int, matrix_value(matrix, "RUN_RANKS", "0"))
     data.job_url .= url
@@ -233,7 +247,7 @@ function load_results(path)
         has_results && append!(results, case_rows(result_file, matrix, url, key), cols=:union)
         has_links && append!(links, link_rows(link_file, matrix, url, key), cols=:union)
         push!(sources, (
-            kind=kind, test=matrix_value(matrix, kind == "hw-run" ? "TEST" : "MODE"), topology=matrix_value(matrix, "TOPOLOGY"),
+            kind=kind, test=test_label(matrix_value(matrix, kind == "hw-run" ? "TEST" : "MODE")), topology=matrix_value(matrix, "TOPOLOGY"),
             ranks=matrix_value(matrix, "RUN_RANKS"), sizes=matrix_value(matrix, "SIZES"),
             messages=matrix_value(matrix, "MESSAGES"), packets=matrix_value(matrix, "PKTS"), iterations=matrix_value(matrix, "ITERATIONS"),
             strict=matrix_value(matrix, "STRICT"), state=result_state(result),
@@ -253,6 +267,7 @@ function case_summary(results)
         rx = rows[receiver.(rows.role), :]
         active = rx[rx.recv_frames .> 0, :]
         tx = rows[sender.(rows.role) .& (rows.send_active_cycles .> 0), :]
+        send_rates = sender_gbps.(eachrow(tx))
         paused_s = tx.cmac_tx_paused_cycles ./ CMAC_CLOCK_HZ
         active_s = tx.send_active_cycles ./ tx.clock_hz
         (
@@ -266,6 +281,9 @@ function case_summary(results)
             device_gbps_min=nrow(active) == 0 ? NaN : minimum(active.device_gbps),
             device_gbps_max=nrow(active) == 0 ? NaN : maximum(active.device_gbps),
             device_gbps_total=nrow(active) == 0 ? NaN : sum(active.device_gbps),
+            send_gbps_min=isempty(send_rates) ? NaN : minimum(send_rates),
+            send_gbps_max=isempty(send_rates) ? NaN : maximum(send_rates),
+            send_gbps_total=isempty(send_rates) ? NaN : sum(send_rates),
             host_gbps_min=nrow(active) == 0 ? NaN : minimum(active.host_gbps),
             stall_percent=nrow(tx) == 0 ? NaN : maximum(100 .* tx.send_stall_cycles ./ tx.send_active_cycles),
             pause_mode=join(unique(pause_name.(rows.pause)), "+"), rx_interval=maximum(rows.rx_interval),
@@ -278,6 +296,8 @@ function case_summary(results)
             dropped=sum(rows.cmac_rx_dropped), bad_fcs=sum(rows.cmac_rx_bad_fcs),
             oversize=sum(rows.cmac_rx_oversize) + sum(rows.cmac_rx_toolong), tx_oversize=sum(rows.cmac_tx_oversize),
             tx_foreign_source=sum(rows.cmac_tx_foreign_source),
+            fec_codewords=sum(rows.cmac_rsfec_codewords), fec_corrected=sum(rows.cmac_rsfec_corrected),
+            fec_uncorrectable=sum(rows.cmac_rsfec_uncorrected),
             strict=any(rows.strict), ok=all(rows.ok .== 1), job_url=first(rows.job_url),
         )
     end
@@ -317,6 +337,22 @@ end
 
 # The kernel counts a lost frame only when a later frame arrives, so the share uses the frames that never arrived.
 lost_percent(summary) = 100 .* summary.not_received ./ max.(summary.expected, 1)
+
+# FEC counters include idle traffic, the denominator is codewords rather than Ethernet frames.
+codeword_ppm(count, total) = ismissing(count) || ismissing(total) || total == 0 ? NaN : 1e6 * count / total
+
+function integrity_text(summary)
+    frames = "**$(sum(summary.expected)) expected frames**, $(sum(summary.not_received)) not received, " *
+             "$(sum(summary.errors)) header or length errors, $(sum(summary.bad_beats)) bad payload beats, " *
+             "$(sum(summary.marked)) MAC marked frames and $(sum(summary.bad_fcs)) bad checksum frames."
+    codewords = sum(summary.fec_codewords)
+    corrected = sum(summary.fec_corrected)
+    uncorrectable = sum(summary.fec_uncorrectable)
+    fec = any(ismissing, (codewords, corrected, uncorrectable)) ?
+          "FEC counters are unavailable for some collected ports." :
+          "**$corrected corrected and $uncorrectable uncorrectable FEC codewords** out of $codewords observed."
+    frames * "\n\n" * fec
+end
 
 # Use of all compute units and of the EthernetFlow cores per image and resource against the resources left to the kernels.
 function resource_summary(resources)

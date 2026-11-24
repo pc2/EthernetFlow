@@ -11,6 +11,7 @@ engines: [julia]
 format:
   html:
     theme: cosmo
+    css: report.css
     toc: true
     toc-depth: 2
     toc-location: left

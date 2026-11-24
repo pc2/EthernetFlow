@@ -1,22 +1,21 @@
 ## Soak
 
-| Test | Traffic | Expected |
-| ---- | -------------- | -------- |
-| `soak` | Every port sends a thousand bursts of a million frames of 1500 bytes to the same port of its neighbour. | No frame lost or damaged at the line rate. |
-
-The soak measures frame delivery and throughput under sustained load for minutes.
+Every port sends a thousand bursts of a million frames of 1500 bytes to the same port of its neighbour, with no loss or corruption expected at the line rate.
 
 ```{julia}
 #| output: false
 soak = nrow(result.results) == 0 ? result.results : result.results[result.results.label .== "soak", :]
+soak_cases = nrow(summary) == 0 ? summary : summary[summary.label .== "soak", :]
 ```
 
 ```{julia}
+#| output: asis
 if nrow(soak) == 0
     println("No soak case was collected.")
 else
     seconds = round(maximum(soak.host_elapsed_s), digits=1)
     println("$(nrow(soak)) ports over $seconds s, $(count(soak.ok .== 0)) failed.")
+    println("\n", integrity_text(soak_cases))
 end
 ```
 
@@ -24,11 +23,22 @@ end
 if nrow(soak) > 0
     ports = transform(sort(soak, [:ranks, :rank, :port]),
                       [:header_errors, :length_errors] => (+) => :errors,
+                      [:expected_frames, :recv_frames] => (-) => :not_received,
                       [:cmac_tx_pause, :cmac_tx_user_pause] => (+) => :pause_sent,
                       [:cmac_rx_pause, :cmac_rx_user_pause] => (+) => :pause_received)
+    table(select(ports, :rank, :port, :not_received, :errors, :payload_errors => :bad_beats, :recv_marked => :marked,
+                 :cmac_rx_bad_fcs => :bad_fcs, :cmac_rsfec_corrected => :fec_corrected,
+                 :cmac_rsfec_uncorrected => :fec_uncorrectable), "Integrity per port", open=true)
+end
+```
+
+```{julia}
+if nrow(soak) > 0
     table(select(ports, :rank, :port, :role, :expected_frames => :expected, :recv_frames => :received, :lost, :reordered,
                  :errors, :payload_errors => :bad_beats, :foreign_frames => :foreign, :stale_frames => :stale,
-                 :cmac_rx_bad_fcs => :bad_fcs, :pause_sent, :pause_received,
+                 :cmac_rx_bad_fcs => :bad_fcs, :cmac_rsfec_codewords => :fec_codewords,
+                 :cmac_rsfec_corrected => :fec_corrected, :cmac_rsfec_uncorrected => :fec_uncorrectable,
+                 :pause_sent, :pause_received,
                  :host_elapsed_s => ByRow(round1) => :elapsed_s, :device_gbps => ByRow(round3) => :device_gbps,
                  :host_gbps => ByRow(round3) => :host_gbps, :ok => ByRow(==(1)) => :ok), "Ports")
 end

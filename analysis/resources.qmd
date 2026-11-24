@@ -1,9 +1,6 @@
 ## Resources
 
-Every hardware image records the routed utilization of its compute units, the eval job reads it from the system metadata of the xclbin.
-`ethernet_flow_0` and `ethernet_flow_1` are the EthernetFlow cores of both QSFP ports, `eth_send` and `eth_recv` are the test kernels.
-The shares relate the use to the resources the shell leaves to the kernels.
-The CMAC and the transceivers are hard blocks, only the logic around them counts.
+The hardware builds report routed utilization, timing and clock domain crossings of the EthernetFlow cores.
 
 ```{julia}
 #| output: false
@@ -13,7 +10,16 @@ timing = result.timing
 crossings = result.crossings
 ```
 
+::: {.panel-tabset}
+
+### Utilization
+
+The xclbin records routed utilization, shares use the resources the shell leaves to kernels.
+`ethernet_flow_0` and `ethernet_flow_1` serve the QSFP ports, `eth_send` and `eth_recv` are test kernels.
+The CMAC and transceivers are hard blocks, only their surrounding logic counts.
+
 ```{julia}
+#| output: asis
 if nrow(resources) == 0
     println("No resource usage was collected.")
 end
@@ -48,16 +54,19 @@ if nrow(resources) > 0
 end
 ```
 
-### EthernetFlow submodules
+### Submodules
 
-The implementation reports every EthernetFlow core down to its submodules.
-A row ending in `(own)` counts the logic of its level outside the submodules below it.
-The share relates a submodule to all of its core.
+Shares compare each submodule with its complete core, `(own)` counts logic outside child submodules.
 
 ```{julia}
+#| output: asis
 if nrow(submodules) == 0
     println("No submodule utilization was collected.")
-else
+end
+```
+
+```{julia}
+if nrow(submodules) > 0
     shown = submodules[submodules.depth .<= 2, :]
     totals = Dict((row.image, row.compute_unit) => row.LUT for row in eachrow(submodules) if row.depth == 0)
     shown.lut_percent = [round1(share(row.LUT, totals[(row.image, row.compute_unit)])) for row in eachrow(shown)]
@@ -68,17 +77,21 @@ else
 end
 ```
 
-### Timing of the EthernetFlow cores
+### Timing
 
-The implementation reports the worst setup and hold path of every clock inside each EthernetFlow core and through each of its interfaces.
-A positive slack is the margin of a path, `max_mhz` is the highest clock at which a path within one clock would still meet its requirement.
-Paths through `tx_axis`, `rx_axis`, `s_axi_control` and the reset run between the core and the platform or the application, so the logic on the other side shares their slack.
-The line rate fixes the MAC clocks, only the kernel clock depends on the application.
+Reports give the worst setup and hold paths per core clock and interface, positive slack is timing margin.
+`max_mhz` estimates the highest frequency for a path within one clock, interface paths share their slack with external logic.
+The line rate fixes the MAC clocks, the application chooses the kernel clock.
 
 ```{julia}
+#| output: asis
 if nrow(timing) == 0
     println("No core timing was collected.")
-else
+end
+```
+
+```{julia}
+if nrow(timing) > 0
     setup = sort(timing[timing.check .== "setup", :], [:image, :compute_unit, :slack_ns])
     table(select(setup, :image, :compute_unit, :scope, :end_clock, :start_clock, :slack_ns => ByRow(round3) => :slack_ns,
                  :max_mhz => ByRow(round1) => :max_mhz, :logic_levels), "Worst setup paths")
@@ -94,13 +107,20 @@ end
 
 ### Clock domain crossings
 
-Vivado sorts every crossing of a core by its structure, Info marks a crossing through a synchronizer it recognizes, Warning and Critical mark crossings it cannot prove safe.
-The findings report of every hardware build lists each endpoint of a Warning or Critical crossing.
+Info marks recognized synchronizers, Warning and Critical mark crossings Vivado cannot prove safe.
+The hardware build findings list the endpoints of Warning and Critical crossings.
 
 ```{julia}
+#| output: asis
 if nrow(crossings) == 0
     println("No clock domain crossing summary was collected.")
-else
+end
+```
+
+```{julia}
+if nrow(crossings) > 0
     table(sort(crossings, [:image, :compute_unit, :severity, :source_clock, :destination_clock]), "Clock domain crossings")
 end
 ```
+
+:::

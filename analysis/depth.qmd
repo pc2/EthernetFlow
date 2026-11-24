@@ -1,6 +1,6 @@
 ## Burst depth
 
-The `depth` test measures frame loss over bursts of one to a million frames from rank zero to rank one through the switch.
+The `depth` test checks delivery and corruption over bursts of one to a million frames from rank zero to rank one through the switch.
 
 ```{julia}
 #| output: false
@@ -8,10 +8,17 @@ depth = nrow(summary) == 0 ? summary : summary[summary.label .== "depth", :]
 ```
 
 ```{julia}
+#| output: asis
 if nrow(depth) == 0
     println("No burst depth case was collected.")
+else
+    println(integrity_text(depth))
 end
 ```
+
+::: {.panel-tabset}
+
+### Frame loss
 
 ```{julia}
 #| fig-alt: "Lost frame share over the burst depth per frame size."
@@ -20,10 +27,27 @@ if nrow(depth) > 0
 end
 ```
 
+### FEC
+
+The rate divides corrected or uncorrectable codewords by all observed codewords, counts remain in the burst table.
+
+```{julia}
+#| fig-alt: "Corrected and uncorrectable FEC codewords per million observed codewords over burst depth for each frame size."
+if nrow(depth) > 0 && (any(isfinite, codeword_ppm.(depth.fec_corrected, depth.fec_codewords)) ||
+                      any(isfinite, codeword_ppm.(depth.fec_uncorrectable, depth.fec_codewords)))
+    plot_fec_over_depth(depth)
+else
+    HTML("<p>No FEC codewords were observed or the counters were not collected.</p>")
+end
+```
+
+:::
+
 ```{julia}
 if nrow(depth) > 0
     ordered = sort(depth, [:size, :packets])
-    rows = select(ordered, :ranks, :size, :packets, :iterations, :expected, :received, :not_received, :pause_sent,
+    rows = select(ordered, :ranks, :size, :packets, :iterations, :expected, :received, :not_received,
+                  :errors, :bad_beats, :marked, :bad_fcs, :fec_codewords, :fec_corrected, :fec_uncorrectable, :pause_sent,
                   :pause_received, :device_gbps_min => ByRow(round3) => :device_gbps)
     rows.not_received_percent = round1.(lost_percent(ordered))
     table(rows, "Burst depth")

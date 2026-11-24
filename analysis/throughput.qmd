@@ -1,0 +1,54 @@
+## Throughput
+
+Message payload counts benchmark data, excluding the 32 B of headers and alignment per frame, each series uses one frame size.
+Throughput divides message data bits by the mean time from its first beat to acknowledgement of its last frame, using the same paths as [single frame latency](#latency).
+
+```{julia}
+#| output: false
+messages = message_summary(result.results)
+```
+
+```{julia}
+#| output: asis
+if nrow(messages) == 0
+    println("No message case was collected.")
+end
+```
+
+::: {.panel-tabset}
+
+### Message throughput
+
+```{julia}
+#| fig-alt: "Benchmark data throughput of acknowledged messages over message payload with one series per frame size, through the switch and through the transceiver loopback."
+if nrow(messages) > 0
+    for topology in TOPOLOGIES
+        topology in messages.topology && display(plot_message_throughput(messages, topology))
+    end
+end
+```
+
+### Message latency reference
+
+```{julia}
+#| fig-alt: "Mean acknowledgement latency underlying the message throughput, over message payload with one series per frame size, through the switch and through the transceiver loopback."
+if nrow(messages) > 0
+    for topology in TOPOLOGIES
+        topology in messages.topology && display(plot_message_latency(messages, topology))
+    end
+end
+```
+
+:::
+
+```{julia}
+if nrow(messages) > 0
+    rows = sort(select(messages, :topology, :ranks, :size, :message_bytes, :message_frames, :ports, :messages,
+                       :gbps => ByRow(round2) => :gbps,
+                       :min_ns => ByRow(x -> round(x / 1000, digits=3)) => :min_us,
+                       :mean_ns => ByRow(x -> round(x / 1000, digits=3)) => :mean_us,
+                       :max_ns => ByRow(x -> round(x / 1000, digits=3)) => :max_us,
+                       :timeouts, :ok), [:topology, :size, :message_bytes])
+    table(rows, "Messages per frame size and payload")
+end
+```

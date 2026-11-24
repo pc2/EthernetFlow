@@ -1,41 +1,29 @@
 ## Latency
 
-The latency cases send one frame or message at a time and wait until the receive kernel acknowledges its last frame before the next one.
-
-The tests `latency` and `messages` run on two topologies.
-
-| Topology | Path of a frame or message |
-| ---- | ------------------ |
-| `switch` | From one port of a card through its cable, the switch and the other cable to the other port of the same card. |
-| `loopback` | Back into the same port inside its transceiver. |
-
-The sender counts kernel cycles from the first beat of a frame or message to the acknowledgement of its last frame.
-The measurement includes serialization, the MACs, the selected network path and the on chip acknowledgement stream.
-All participating ports measure at the same time.
-The mean weights the ports by their acknowledged frames or messages, minimum and maximum are the extremes across ports.
+Each port times one frame from its first beat to its acknowledgement, including serialization, MACs and the acknowledgement stream.
+The switch path connects both ports of the same card through the switch, loopback returns inside the same transceiver.
+All ports run together.
 
 ```{julia}
 #| output: false
 latency = latency_summary(result.results)
-messages = message_summary(result.results)
 ```
 
-### Single frames
+Points show the mean, whiskers span observed minima and maxima across ports and frames.
 
 ```{julia}
+#| output: asis
 if nrow(latency) == 0
     println("No single frame case was collected.")
 end
 ```
 
 ```{julia}
-#| fig-alt: "Mean latency of single frames over the frame size through the switch and through the transceiver loopback."
+#| fig-alt: "Mean latency of single frames over frame size through the switch and transceiver loopback, with whiskers spanning the observed minimum and maximum across all ports."
 if nrow(latency) > 0
     plot_latency_over_size(latency)
 end
 ```
-
-The `switch_us` column subtracts the mean loopback latency of the same frame size from the mean latency through the switch.
 
 ```{julia}
 if nrow(latency) > 0
@@ -47,48 +35,5 @@ if nrow(latency) > 0
     rows.switch_us = [row.topology == "switch" && haskey(loopback, row.size) ? round(row.mean_us - loopback[row.size], digits=3) : NaN
                       for row in eachrow(rows)]
     table(rows, "Latency per frame size")
-end
-```
-
-### Messages
-
-The size of a message is its payload.
-Every frame carries a 14 byte Ethernet header and an 18 byte benchmark header, leaving 1468 payload bytes in a 1500 byte frame.
-A message takes as many frames of the frame size as its payload needs, the last frame carries the rest.
-A message that fits one frame uses only its payload and the headers.
-Every series is one frame size, the throughput divides the payload bits of a message by its mean latency.
-
-```{julia}
-if nrow(messages) == 0
-    println("No message case was collected.")
-end
-```
-
-```{julia}
-#| fig-alt: "Mean latency of acknowledged messages over the message payload with one series per frame size, through the switch and through the transceiver loopback."
-if nrow(messages) > 0
-    for topology in TOPOLOGIES
-        topology in messages.topology && display(plot_message_latency(messages, topology))
-    end
-end
-```
-
-```{julia}
-#| fig-alt: "Payload throughput of acknowledged messages over the message payload with one series per frame size, through the switch and through the transceiver loopback."
-if nrow(messages) > 0
-    for topology in TOPOLOGIES
-        topology in messages.topology && display(plot_message_throughput(messages, topology))
-    end
-end
-```
-
-```{julia}
-if nrow(messages) > 0
-    rows = sort(select(messages, :topology, :ranks, :size, :message_bytes, :message_frames, :ports, :messages,
-                       :min_ns => ByRow(x -> round(x / 1000, digits=3)) => :min_us,
-                       :mean_ns => ByRow(x -> round(x / 1000, digits=3)) => :mean_us,
-                       :max_ns => ByRow(x -> round(x / 1000, digits=3)) => :max_us,
-                       :gbps => ByRow(round2) => :gbps, :timeouts, :ok), [:topology, :size, :message_bytes])
-    table(rows, "Latency per frame size and message payload")
 end
 ```

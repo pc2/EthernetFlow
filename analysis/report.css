@@ -1,0 +1,62 @@
+main.content {
+  line-height: 1.45;
+}
+
+#title-block-header {
+  margin-bottom: 1rem;
+}
+
+main h2 {
+  margin-top: 1.5rem;
+}
+
+main p,
+main .cell-output-display {
+  margin-bottom: 0.65rem;
+}
+
+main details {
+  margin-block: 0.4rem;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 0.25rem;
+}
+
+main summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+
+main details[open] > summary {
+  margin-bottom: 0.65rem;
+}
+
+main details table {
+  font-size: 0.85rem;
+}
+
+main .panel-tabset .nav-link {
+  padding: 0.4rem 0.75rem;
+}
+
+main .panel-tabset .tab-content {
+  padding: 0.75rem 0;
+  border: 0;
+}
+
+main .report-reference {
+  overflow-x: auto;
+}
+
+main .report-reference table {
+  width: 100%;
+  font-size: 0.85rem;
+  line-height: 1.35;
+}
+
+main .report-reference th,
+main .report-reference td {
+  padding: 0.3rem 0.45rem;
+  vertical-align: top;
+}
+

@@ -2,26 +2,7 @@
 title: EthernetFlow validation
 ---
 
-The benchmarks measure frame delivery, throughput and latency on the raw Ethernet path of Alveo U280 cards.
-
 [Pipeline {{< env CI_PIPELINE_ID history >}}]({{< env CI_PIPELINE_URL https://git.uni-paderborn.de/pc2-ci/fpga/ethernetflow/-/pipelines >}})
-
-## Benchmark setup
-
-The switch tests use both 100 Gbit/s QSFP ports of all three cards on one node through the PC2 Ethernet switch.
-The loopback tests use both ports of one card with each transceiver looped back into itself.
-One rank controls one card, each port has its own send and receive kernels.
-The senders generate frames with sequence numbers and patterned payloads, the receivers check their delivery, order and contents.
-
-One stream beat carries up to 64 bytes.
-Frame sizes include the Ethernet and benchmark headers and exclude the frame check sequence, message sizes count only payload bytes.
-Device throughput uses the received bytes and the time from the first to the last received beat.
-Host throughput includes kernel startup and any receiver delay.
-The line rate reference accounts for the preamble, frame gap and frame check sequence.
-
-A case is `ok` when every rank passes the benchmark checks.
-A false `ok` fails the job only when `strict` is true.
-The `nopause` and `sizes` tests use `strict=false`, because loss is expected without flow control and for frames above the transmit limit.
 
 ```{julia}
 #| output: false
@@ -37,37 +18,14 @@ CSV.write("data/resources.csv", result.resources)
 CSV.write("data/sources.csv", result.sources)
 ```
 
-{{< include links.qmd >}}
-
-{{< include patterns.qmd >}}
-
-{{< include latency.qmd >}}
-
-{{< include sizes.qmd >}}
-
-{{< include depth.qmd >}}
-
-{{< include flow.qmd >}}
-
-{{< include soak.qmd >}}
-
-{{< include resources.qmd >}}
-
-## Sources and downloads
-
-Every section uses the CSV extracts collected from the linked pipeline.
-The sources table lists each indexed matrix combination and its producing job.
-The state records whether the collect step staged a result.
-
-[Results CSV](data/results.csv), [Cases CSV](data/cases.csv), [Links CSV](data/links.csv), [Resources CSV](data/resources.csv), [Sources CSV](data/sources.csv).
-
 ```{julia}
+#| output: asis
 if nrow(summary) == 0
     println("No hardware results were collected.")
 else
     strict = summary[summary.strict, :]
     jobs = length(unique(result.results.content_key))
-    println("$(nrow(summary)) cases from $jobs jobs, $(count(.!strict.ok)) of $(nrow(strict)) strict cases failed.")
+    println("**$(nrow(summary)) cases** from **$jobs jobs**, **$(count(.!strict.ok)) of $(nrow(strict)) strict cases failed**.")
 end
 ```
 
@@ -81,6 +39,30 @@ if nrow(summary) > 0
 end
 ```
 
+{{< include patterns.qmd >}}
+
+{{< include throughput.qmd >}}
+
+{{< include latency.qmd >}}
+
+{{< include sizes.qmd >}}
+
+{{< include depth.qmd >}}
+
+{{< include flow.qmd >}}
+
+{{< include soak.qmd >}}
+
+{{< include links.qmd >}}
+
+{{< include resources.qmd >}}
+
+## Sources and downloads
+
+Sources link each matrix combination to its producing job and collection state.
+
+[Results CSV](data/results.csv), [Cases CSV](data/cases.csv), [Links CSV](data/links.csv), [Resources CSV](data/resources.csv), [Sources CSV](data/sources.csv).
+
 ```{julia}
 if nrow(result.sources) > 0
     table(sort(select(result.sources, :kind, :test, :topology, :ranks, :sizes, :messages, :packets, :iterations, :strict,
@@ -88,32 +70,47 @@ if nrow(result.sources) > 0
 end
 ```
 
-<details>
-<summary>Column definitions.</summary>
+### Column definitions
 
 Case tables summarize all ranks and ports, the soak table lists each port separately.
 
-- `expected` counts the frames the receivers of a case should get, `received` the frames that reached them for their address.
-- `not_received` is the difference of both and also covers frames missing at the end of a burst.
-- `lost` adds up the gaps in the sequence numbers of every sender, a gap only counts once a later frame of that sender arrives.
-- `reordered` counts frames older than the next expected frame of their sender.
-- `errors` counts frames with a wrong benchmark header or a wrong length, `bad_beats` counts beats whose payload differs from the pattern.
-- `marked` counts frames that reached the receive kernel with the error mark of the MAC.
-- `foreign` counts frames for another address or EtherType, `stale` counts frames left from the previous case.
-- `device_gbps` divides the received bytes by the time from the first to the last beat at the receive kernel.
-- `host_gbps` divides the received bytes by the host time from the start of the senders until all kernels finished, which includes the kernel start and any receiver delay.
-- A case row gives `device_gbps` and `host_gbps` of its slowest receiving port, `all_ports_gbps` adds up the device throughput of all receiving ports.
-- `timeouts` counts the kernels or acknowledgements that did not finish in time.
-- `stall_percent` is the largest share of cycles in which a sender had a beat that the MAC did not take.
-- `pause_sent` counts the pause frames the ports sent, `pause_received` those they received, both over global pause and priority flow control.
-- `paused_s` is the longest time the MAC of a sender was paused, `paused_percent` relates it to the active time of that sender.
-- `rx_interval` is the number of kernel cycles a receiver takes per beat, 1 keeps up with the line rate.
-- `pause_requests` counts how often an RX FIFO crossed its threshold, `inflight_kb` is the most data that still arrived above the threshold.
-- `dropped` counts frames the RX FIFO had no room for.
-- `bad_fcs` counts received frames with a bad checksum, `oversize` received frames above the MAC limit, `tx_oversize` frames the transmit guard cut at the limit.
-- `tx_foreign_source` counts transmitted frames whose source was not the own address of their port.
-- `line_rate` is the reference throughput in Gbit/s after preamble, frame gap and frame check sequence.
-- `ok` records whether every rank passed the benchmark checks, including delivery, data integrity, timeouts and any required pause activity.
-- `strict` makes a false `ok` fail the job, `not_ok` counts cases with a false `ok`, including cases with expected loss.
+::: {.report-reference .column-definitions}
 
-</details>
+| Column | Meaning |
+| -------------- | ------------------------------------ |
+| `rank`, `port` | Each rank controls one Alveo U280 card, its two 100 Gbit/s ports generate and check traffic independently. |
+| `topology` | Switch tests use three cards, loopback tests use both transceivers of one card. |
+| `size`, `message_bytes` | Frame size includes 14 B Ethernet header, 2 B alignment padding and 16 B benchmark metadata but excludes FCS, message size counts benchmark data only. |
+| `expected`, `received` | These count intended frames and frames delivered to their receiving address. |
+| `not_received` | This is expected minus received frames, including frames missing at the end of a burst. |
+| `lost` | This counts sequence gaps, detected only when a later frame from the same sender arrives. |
+| `reordered` | This counts frames older than the next expected frame from their sender. |
+| `errors`, `bad_beats` | These count frames with wrong headers or lengths, and beats with wrong payloads, respectively. |
+| `marked` | This counts frames delivered with a MAC error mark. |
+| `foreign`, `stale` | These count frames for another address or EtherType, and frames left from the previous case, respectively. |
+| `device_gbps` | This measures received bytes from the first to the last receive kernel beat, case rows use the slowest receiving port. |
+| `send_gbps` | This measures sent bytes from the first to the last accepted send kernel beat, including stalls but excluding wire overhead and padding. |
+| `sender_gbps`, `all_senders_gbps` | These give the slowest sender and the sum of sender rates, buffering can briefly raise rates above the physical line rate. |
+| `host_gbps` | This measures received bytes from sender startup until all kernels finish, including receiver delays, case rows use the slowest receiving port. |
+| `all_ports_gbps` | This sums device throughput across receiving ports. |
+| `line_rate` | The [frame throughput reference](#traffic-patterns) accounts for 8 B preamble and delimiter, 4 B FCS and 12 B frame gap per frame. |
+| `min_us`, `mean_us`, `max_us` | These give observed latency extrema across ports and the mean weighted by acknowledgement counts. |
+| `switch_us` | This subtracts mean loopback latency from mean switch latency at the same frame size. |
+| `timeouts` | This counts kernels or acknowledgements that did not finish in time. |
+| `stall_percent` | This is the largest share of cycles in which a sender offered a beat the MAC did not take. |
+| `pause_sent`, `pause_received` | These count pause frames across global pause and priority flow control. |
+| `paused_s`, `paused_percent` | These give the longest sender pause and its share of that sender's active time. |
+| `rx_interval` | This is receiver cycles per beat, 1 keeps up with line rate. |
+| `pause_requests`, `inflight_kb` | These count RX FIFO threshold crossings and the most data arriving above the threshold. |
+| `dropped` | This counts frames dropped because the RX FIFO was full. |
+| `bad_fcs` | This counts received frames with a bad checksum. |
+| `oversize`, `tx_oversize` | These count received frames above the MAC limit and transmitted frames cut at that limit. |
+| `fec_codewords`, `fec_corrected`, `fec_uncorrectable` | These count observed, corrected and uncorrectable codewords across monitored ports, including idle traffic. |
+| `tx_foreign_source` | This counts transmitted frames whose source differs from their port's address. |
+| `ok` | This requires every rank to pass delivery, integrity, timeout and required pause checks. |
+| `strict`, `not_ok` | Strict failures fail the job, `not_ok` counts failed cases including expected loss in `sizes` and `nopause`. |
+
+:::
+
+Corruption counters can overlap and use different units, their sum is not a count of distinct corrupted frames.
+Missing FEC counters mean unavailable measurements, zero observed codewords provide no FEC rate.

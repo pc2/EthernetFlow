@@ -1,15 +1,7 @@
-## Frame sizes
+## Frame validation
 
-| Test | Traffic | Frame sizes |
-| ---- | ------------ | ----------- |
-| `sizes` | Rank zero sends to rank one through the switch. | 32 to 9600 bytes around every power of two and the Ethernet limits. |
-| `gaps` | Every rank sends to its neighbour through the switch and waits after every 16 frames. | Selected sizes spanning two to seven beats, with 64, 449 and 1500 bytes as controls. |
-
-The plot compares receiver throughput with the line rate reference for each frame size.
-It includes cases with received frames and no header, length or payload errors, the table lists every case.
-A frame below 60 bytes leaves the sender padded to 60 bytes, the receiver counts the padding in its throughput.
-A size above the transmit limit of 9216 bytes leaves the sender cut at the limit with the error mark and counts in `tx_oversize`.
-Frames above the transmit limit are expected to be dropped by the switch for their bad checksum.
+Rank zero sends 32 to 9600 byte frames to rank one through the switch, covering powers of two and Ethernet limits.
+Frames below 60 bytes are padded, frames above 9216 bytes are cut, marked and expected to be dropped by the switch for a bad checksum.
 
 ```{julia}
 #| output: false
@@ -18,15 +10,9 @@ gaps = nrow(summary) == 0 ? summary : summary[summary.label .== "gaps", :]
 ```
 
 ```{julia}
+#| output: asis
 if nrow(sweep) == 0
     println("No size sweep was collected.")
-end
-```
-
-```{julia}
-#| fig-alt: "Receiver throughput over the frame size for every topology of the size sweep against the line rate."
-if nrow(sweep) > 0
-    plot_throughput_over_size(sweep)
 end
 ```
 
@@ -40,13 +26,12 @@ if nrow(sweep) > 0
 end
 ```
 
-### Gaps between bursts
-
-Every sender of the gaps case waits 64 kernel cycles after every 16 frames, so the next frame starts into an empty TX FIFO.
-The TX FIFO must wait until a complete frame is readable in the MAC clock before transmission starts.
-The test checks short frames after idle periods for underflow and corruption.
+The `gaps` test sends frames spanning two to seven 64 byte beats to each rank's neighbour, waiting 64 cycles after every 16 frames.
+The controls use 64, 449 and 1500 byte frames.
+It checks that the TX FIFO buffers a complete frame before restarting, without underflow or corruption.
 
 ```{julia}
+#| output: asis
 if nrow(gaps) == 0
     println("No gaps case was collected.")
 end
