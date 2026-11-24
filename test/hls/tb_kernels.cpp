@@ -16,7 +16,8 @@ void eth_recv(hls::stream<axis_word_t> &rx_axis, data_t *capture_mem, unsigned *
               unsigned local_mac_lo, unsigned group_mac_hi, unsigned group_mac_lo, unsigned ethertype,
               unsigned packet_size, unsigned expected_frames, unsigned capture_beats, unsigned idle_timeout_cycles,
               unsigned pattern_seed, unsigned read_interval, unsigned ack_mode, unsigned message_frames,
-              unsigned last_frame_bytes, hls::stream<ack_word_t> &loopback_ack, hls::stream<ack_word_t> &pair_ack);
+              unsigned last_frame_bytes, hls::stream<ack_word_t> &loopback_ack, hls::stream<ack_word_t> &pair_ack,
+              unsigned second_group_mac_hi, unsigned second_group_mac_lo);
 }
 
 using namespace ethernet_flow_test;
@@ -93,7 +94,7 @@ struct Received {
 
 Received receive_acknowledging(const std::vector<Frame> &frames, unsigned size, unsigned expected,
                                unsigned read_interval, unsigned ack_mode, unsigned message_frames = 1,
-                               unsigned last_bytes = 0) {
+                               unsigned last_bytes = 0, unsigned second_group_hi = 0, unsigned second_group_lo = 0) {
   hls::stream<axis_word_t> stream;
   hls::stream<ack_word_t> loopback_ack, pair_ack;
   for (const Frame &frame : frames)
@@ -102,15 +103,17 @@ Received receive_acknowledging(const std::vector<Frame> &frames, unsigned size, 
   Received received;
   eth_recv(stream, capture, received.status.data(), LOCAL_HI, LOCAL_LO, GROUP_HI, GROUP_LO, ETHERTYPE, size,
            expected, 8, IDLE, SEED, read_interval, ack_mode, message_frames, last_bytes ? last_bytes : size,
-           loopback_ack, pair_ack);
+           loopback_ack, pair_ack, second_group_hi, second_group_lo);
   for (; !loopback_ack.empty(); loopback_ack.read()) received.loopback_acks++;
   for (; !pair_ack.empty(); pair_ack.read()) received.pair_acks++;
   return received;
 }
 
 std::array<unsigned, RX_WORDS> receive(const std::vector<Frame> &frames, unsigned size, unsigned expected,
-                                       unsigned read_interval = 1) {
-  Received received = receive_acknowledging(frames, size, expected, read_interval, ACK_NONE);
+                                       unsigned read_interval = 1, unsigned second_group_hi = 0,
+                                       unsigned second_group_lo = 0) {
+  Received received = receive_acknowledging(frames, size, expected, read_interval, ACK_NONE, 1, 0,
+                                            second_group_hi, second_group_lo);
   check(received.loopback_acks == 0 && received.pair_acks == 0, "receive", "acknowledgements without acknowledged mode");
   return received.status;
 }
@@ -259,6 +262,45 @@ void interleaved_sources_keep_separate_sequences() {
   check(rx[RX_SOURCES] == 0x6 && rx[RX_PAYLOAD_ERRORS] == 0, test, "source bits");
 }
 
+void configured_multicast_groups_are_checked_per_source() {
+  const char *test = __func__;
+  for (unsigned size : {64u, 1500u}) {
+    auto first = send(size, 5, 0, GROUP_HI, GROUP_LO);
+    auto second = send(size, 5, 1, GROUP_HI, GROUP_LO | 0x100);
+    auto other = send(size, 5, 2, GROUP_HI, GROUP_LO | 0x200);
+    std::vector<Frame> frames;
+    for (unsigned i = 0; i < 5; i++) {
+      frames.push_back(other[i]);
+      frames.push_back(second[i]);
+      frames.push_back(first[i]);
+    }
+    auto rx = receive(frames, size, 10, 1, GROUP_HI, GROUP_LO | 0x100);
+    check(rx[RX_FRAMES] == 10 && rx[RX_FOREIGN] == 5 && rx[RX_SOURCES] == 3, test, "two groups and one foreign group");
+    check(rx[RX_LOST] == 0 && rx[RX_REORDERED] == 0 && rx[RX_HEADER_ERRORS] == 0, test, "independent sequences");
+    check(rx[RX_PAYLOAD_ERRORS] == 0 && rx[RX_LENGTH_ERRORS] == 0 && rx[RX_IDLE_TIMEOUT] == 0, test, "intact complete burst");
+    rx = receive(frames, size, 5);
+    check(rx[RX_FRAMES] == 5 && rx[RX_FOREIGN] == 10 && rx[RX_SOURCES] == 1, test, "one configured group");
+    check(rx[RX_LOST] == 0 && rx[RX_REORDERED] == 0 && rx[RX_PAYLOAD_ERRORS] == 0, test, "filtered streams do not affect sequences");
+  }
+}
+
+void loss_and_corruption_are_detected_in_each_multicast_stream() {
+  const char *test = __func__;
+  for (unsigned damaged = 0; damaged < 2; damaged++) {
+    std::vector<Frame> streams[2] = {send(1500, 5, 0, GROUP_HI, GROUP_LO),
+                                    send(1500, 5, 1, GROUP_HI, GROUP_LO | 0x100)};
+    streams[damaged][3][1].data.bit(100) = !streams[damaged][3][1].data.bit(100);
+    std::vector<Frame> frames;
+    for (unsigned i = 0; i < 5; i++)
+      for (unsigned source = 0; source < 2; source++)
+        if (source != damaged || i != 1) frames.push_back(streams[source][i]);
+    auto rx = receive(frames, 1500, 10, 1, GROUP_HI, GROUP_LO | 0x100);
+    check(rx[RX_FRAMES] == 9 && rx[RX_SOURCES] == 3 && rx[RX_FOREIGN] == 0, test, "both sources remain visible");
+    check(rx[RX_LOST] == 1 && rx[RX_FIRST_LOST] == 1 && rx[RX_REORDERED] == 0, test, "one missing sequence");
+    check(rx[RX_PAYLOAD_ERRORS] == 1 && rx[RX_IDLE_TIMEOUT] == 1, test, "corruption and incomplete burst");
+  }
+}
+
 void swapped_frames_count_one_loss_and_one_reordering() {
   const char *test = __func__;
   auto frames = send(1500, 10, 0);
@@ -373,6 +415,8 @@ int main() {
   frames_for_other_destinations_are_foreign();
   group_and_broadcast_destinations_are_accepted();
   interleaved_sources_keep_separate_sequences();
+  configured_multicast_groups_are_checked_per_source();
+  loss_and_corruption_are_detected_in_each_multicast_stream();
   swapped_frames_count_one_loss_and_one_reordering();
   frames_with_the_error_mark_are_counted_as_marked();
   listening_receiver_ends_on_idle_timeout();

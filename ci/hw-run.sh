@@ -39,7 +39,7 @@ case "$TEST" in
     if [[ "$fec" == none ]]; then host_args+=(--tolerate-link-errors); fi ;;
   incast) mode=incast ;;
   multicast) mode=multicast ;;
-  groups) mode=multicast; host_args+=(--group-members "$(( (RUN_RANKS - 1) / 2 ))") ;;
+  filter) mode=multicast; host_args+=(--group-members "$(( (RUN_RANKS - 1) / 2 ))") ;;
   pause) mode=unicast; host_args+=(--pause global "${slow_receiver[@]}" --expect-pause "$slow_expect") ;;
   pfc) mode=unicast; host_args+=(--pause "$pfc_priority" "${slow_receiver[@]}" --expect-pause "$slow_expect") ;;
   nopause) mode=unicast; host_args+=(--pause off "${slow_receiver[@]}") ;;

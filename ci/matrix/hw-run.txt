@@ -26,8 +26,8 @@ ITERATIONS=10
 STRICT=1
 FIXED_LINKS=1
 
-# One of the two receivers joins the multicast group, the other must receive nothing.
-TEST=groups
+# Each port on rank one accepts its matching group, rank two filters both groups.
+TEST=filter
 TOPOLOGY=switch
 RUN_RANKS=3
 PORTS=0+1
@@ -256,7 +256,7 @@ FIXED_LINKS=1
 # ITERATIONS=1
 # STRICT=0
 #
-# TEST=groups
+# TEST=filter
 # TOPOLOGY=switch
 # RUN_RANKS=9
 # SIZES=64+1500+9000

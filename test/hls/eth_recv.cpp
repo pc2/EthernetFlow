@@ -67,11 +67,13 @@ extern "C" {
 // Every message_frames accepted frames form a message whose last frame carries last_frame_bytes, the others packet_size bytes.
 // ack_mode loopback or pair acknowledges the last frame of every message to the send kernel of the same or the other port.
 // Accepted frames with the error mark of EthernetFlow at their last beat count as marked.
+// A nonzero second group address accepts another multicast stream with its own source sequence.
 void eth_recv(hls::stream<axis_word_t> &rx_axis, data_t *capture_mem, unsigned *status, unsigned local_mac_hi,
               unsigned local_mac_lo, unsigned group_mac_hi, unsigned group_mac_lo, unsigned ethertype,
               unsigned packet_size, unsigned expected_frames, unsigned capture_beats, unsigned idle_timeout_cycles,
               unsigned pattern_seed, unsigned read_interval, unsigned ack_mode, unsigned message_frames,
-              unsigned last_frame_bytes, hls::stream<ack_word_t> &loopback_ack, hls::stream<ack_word_t> &pair_ack) {
+              unsigned last_frame_bytes, hls::stream<ack_word_t> &loopback_ack, hls::stream<ack_word_t> &pair_ack,
+              unsigned second_group_mac_hi, unsigned second_group_mac_lo) {
 #pragma HLS INTERFACE axis port = rx_axis
 #pragma HLS INTERFACE m_axi port = capture_mem offset = slave bundle = gmem0
 #pragma HLS INTERFACE m_axi port = status offset = slave bundle = gmem1
@@ -91,6 +93,8 @@ void eth_recv(hls::stream<axis_word_t> &rx_axis, data_t *capture_mem, unsigned *
 #pragma HLS INTERFACE s_axilite port = last_frame_bytes
 #pragma HLS INTERFACE axis port = loopback_ack
 #pragma HLS INTERFACE axis port = pair_ack
+#pragma HLS INTERFACE s_axilite port = second_group_mac_hi
+#pragma HLS INTERFACE s_axilite port = second_group_mac_lo
 #pragma HLS INTERFACE s_axilite port = return
 
   // A frame below 60 bytes arrives padded to 60 bytes.
@@ -104,6 +108,7 @@ void eth_recv(hls::stream<axis_word_t> &rx_axis, data_t *capture_mem, unsigned *
   const keep_t full_keep = ~keep_t(0);
   const ap_uint<48> local_mac = mac_address(local_mac_hi, local_mac_lo);
   const ap_uint<48> group_mac = mac_address(group_mac_hi, group_mac_lo);
+  const ap_uint<48> second_group_mac = mac_address(second_group_mac_hi, second_group_mac_lo);
   const ap_uint<48> broadcast_mac = ~ap_uint<48>(0);
   // The first beat carries the Ethernet and benchmark headers in front of the pattern, the padding of a short frame is no pattern.
   // One mask serves both frame sizes of a message, so it ends at the shorter one.
@@ -166,7 +171,8 @@ recv_loop:
         unsigned sequence = frame_sequence, source = frame_source;
         if (beat_in_frame == 0) {
           const ap_uint<48> dst = ethernet_flow::get_destination(word.data);
-          accepted = (dst == local_mac || dst == group_mac || dst == broadcast_mac) &&
+          accepted = (dst == local_mac || dst == group_mac || dst == broadcast_mac ||
+                      (second_group_mac != 0 && dst == second_group_mac)) &&
                      ethernet_flow::get_ethertype(word.data) == ap_uint<16>(ethertype);
           sequence = get_lane(word.data, HDR_SEQUENCE);
           source = get_lane(word.data, HDR_SOURCE);

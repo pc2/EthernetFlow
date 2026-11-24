@@ -50,7 +50,7 @@ int local_rank_in_node() {
   return local_rank;
 }
 
-// The traffic pattern of a rank, the same in every plane, the destination port follows from the source port.
+// The traffic role, receive membership and destination of one rank.
 struct Roles {
   bool send = false;
   bool recv = false;
@@ -60,7 +60,7 @@ struct Roles {
   uint32_t sources = 1;
 };
 
-// A multicast receiver outside the configured members joins nothing and expects nothing.
+// A multicast receiver outside the configured members accepts nothing and expects nothing.
 // Latency frames stay on the own card, every rank sends to itself like a looped rank.
 Roles assign_roles(const std::string &mode, int rank, int world, bool loopback, uint32_t group_members) {
   Roles roles;
@@ -108,6 +108,7 @@ struct PortCase {
   bool recv = false;
   bool member = true;
   uint32_t expected = 0;
+  MacAddress second_group;
 };
 
 struct Benchmark {
@@ -177,14 +178,16 @@ struct Benchmark {
                              c.member ? MacAddress::group(c.port->index) : MacAddress::other_group(c.port->index),
                              config.ethertype, message.frame_bytes, c.expected, config.capture_beats,
                              cycles(config.idle_timeout_ms), PATTERN_SEED, records[i].read_interval, ack_mode,
-                             message.frames, message.last_bytes);
+                             message.frames, message.last_bytes, c.second_group);
       }
     };
+    // Multicast sources identify ports because both streams originate on rank zero.
     auto start_senders = [&] {
       for (PortCase &c : cases)
         if (c.send)
           c.port->send.start(c.dst, MacAddress::unicast(rank, c.port->index), config.ethertype, message.frame_bytes,
-                             frames, uint32_t(rank), PATTERN_SEED, measured ? config.gap_frames : 0, config.gap_cycles,
+                             frames, measured && config.mode == "multicast" ? c.port->index : uint32_t(rank),
+                             PATTERN_SEED, measured ? config.gap_frames : 0, config.gap_cycles,
                              ack_mode, cycles(config.idle_timeout_ms), message.frames, message.last_bytes);
     };
     // A delayed receiver starts after the senders, so the frames wait until flow control holds the senders.
@@ -278,12 +281,16 @@ int main(int argc, char *argv[]) {
   // Every port starts from the build defaults, configure applies the FEC and the loopback with one core reset and then the own address.
   // The own address becomes the pause source and restarts the link, so the link wait follows it.
   // Flow control holds for the warmup and every case, a switch with priority flow control needs its lossless priority.
-  // The filter passes the own address, the warmup broadcasts and the test group of its plane for members, nothing else.
+  // The filter passes the own address, warmup broadcasts and configured multicast groups.
   const Roles roles = assign_roles(config.mode, rank, world, loopback, config.group_members);
+  const bool multicast_all_ports = config.mode == "multicast" && config.group_members == 0 && !loopback;
   for (auto &port : ports) {
     ethernet_flow::Settings settings;
     settings.address = MacAddress::unicast(uint32_t(rank), port->index).value();
-    if (roles.member) settings.groups.push_back(MacAddress::group(port->index).value());
+    if (roles.member)
+      for (uint32_t group_port : config.ports)
+        if (multicast_all_ports || group_port == port->index)
+          settings.groups.push_back(MacAddress::group(group_port).value());
     settings.filter = config.rx_filter;
     settings.loopback = config.pma_loopback;
     settings.fec = config.fec;
@@ -396,14 +403,21 @@ int main(int argc, char *argv[]) {
   for (uint32_t size : config.sizes) {
     for (const Message &message : config.messages_for(size)) {
       for (uint32_t packets : config.packets) {
-        const uint32_t expected =
-            roles.recv && roles.member ? packets * config.iterations * message.frames * roles.sources : 0;
+        const uint32_t sources = multicast_all_ports ? uint32_t(config.ports.size()) : roles.sources;
+        const uint64_t expected =
+            roles.recv && roles.member ? uint64_t(packets) * config.iterations * message.frames * sources : 0;
+        if (expected > 0xffffffffull) {
+          std::cerr << "the expected receive frame count must fit 32 bits" << std::endl;
+          MPI_Abort(MPI_COMM_WORLD, EXIT_FAILURE);
+        }
         std::vector<PortCase> cases;
         for (auto &port : ports) {
           const uint32_t dst_port = config.cross_ports ? 1 - port->index : port->index;
           const MacAddress dst =
               roles.group ? MacAddress::group(dst_port) : MacAddress::unicast(roles.dst_rank, dst_port);
-          cases.push_back({port.get(), dst, roles.send, roles.recv, roles.member, expected});
+          const MacAddress second_group = multicast_all_ports && roles.member && config.ports.size() == 2
+                                              ? MacAddress::group(1 - port->index) : MacAddress{};
+          cases.push_back({port.get(), dst, roles.send, roles.recv, roles.member, uint32_t(expected), second_group});
         }
         std::vector<RankRecord> records = benchmark.run_case(cases, size, message, packets, config.iterations, true);
         for (const RankRecord &record : records) print_summary(std::cout, config.label, record);

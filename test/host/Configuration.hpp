@@ -18,7 +18,7 @@ struct MacAddress {
   uint32_t hi = 0; // bytes zero and one
   uint32_t lo = 0; // bytes two to five
 
-  // Every port forms its own plane, byte four carries the port, so the planes never share an address.
+  // Byte four identifies the port in each unicast and multicast address.
   static MacAddress unicast(uint32_t rank, uint32_t port = 0) { return {0x0200u, port << 8 | rank}; }
   static MacAddress group(uint32_t port = 0) { return {0x0300u, port << 8 | 1u}; }
   // Ranks outside the multicast group listen for this one, so a frame of the test group is foreign to them.
@@ -106,7 +106,7 @@ public:
   uint32_t gap_cycles = 64;
   uint32_t expect_pause = 0;
   bool rx_filter = true;
-  uint32_t group_members = 0; // ranks one to N join the multicast group, zero lets every receiver join.
+  uint32_t group_members = 0; // Ranks one to N accept their port's group, zero accepts all sender groups on every receiver.
   std::vector<uint32_t> ports{0};
   bool cross_ports = false;
   bool tolerate_link_errors = false;
@@ -169,11 +169,11 @@ public:
          cxxopts::value<uint32_t>()->default_value("0"))
         ("expect-pause", "Rows fail without pause frames: receivers, senders or both, receivers must have sent them and senders must have been paused",
          cxxopts::value<std::string>()->default_value(""))
-        ("rx-filter", "Receive address filter: on accepts the own address, broadcast and the joined group, off passes every frame",
+        ("rx-filter", "Receive address filter, on accepts the own address, broadcast and configured groups, off passes every frame",
          cxxopts::value<std::string>()->default_value("on"))
-        ("group-members", "In multicast mode only ranks one to N join the group, the others must receive nothing, zero lets every receiver join",
+        ("group-members", "In multicast mode ranks one to N accept only their matching port's group, the others receive nothing, zero accepts every sender group on each receiving port",
          cxxopts::value<uint32_t>()->default_value("0"))
-        ("ports", "Comma separated QSFP ports that carry the traffic at the same time, every port forms its own plane",
+        ("ports", "Comma separated QSFP ports that carry traffic together, multicast without group-members shares all streams across receiving ports",
          cxxopts::value<std::string>()->default_value("0"))
         ("cross-ports", "Frames from port p go to port 1 - p of the destination, which needs both ports",
          cxxopts::value<bool>()->default_value("false"))

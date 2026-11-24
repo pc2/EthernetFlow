@@ -90,7 +90,8 @@ public:
   // Every message_frames frames form a message whose last frame carries last_bytes, zero keeps it at size.
   void start(MacAddress local, MacAddress group, uint32_t ethertype, uint32_t size, uint32_t expected_frames,
              uint32_t capture_beats, uint32_t idle_timeout_cycles, uint32_t seed, uint32_t read_interval = 1,
-             uint32_t ack_mode = ethernet_flow_test::ACK_NONE, uint32_t message_frames = 1, uint32_t last_bytes = 0) {
+             uint32_t ack_mode = ethernet_flow_test::ACK_NONE, uint32_t message_frames = 1, uint32_t last_bytes = 0,
+             MacAddress second_group = {}) {
     run = xrt::run(kernel);
     run.set_arg(1, capture_bo);
     run.set_arg(2, status_bo);
@@ -108,6 +109,8 @@ public:
     run.set_arg(14, ack_mode);
     run.set_arg(15, message_frames);
     run.set_arg(16, last_bytes ? last_bytes : size);
+    run.set_arg(19, second_group.hi);
+    run.set_arg(20, second_group.lo);
     run.start();
   }
 

@@ -3,10 +3,10 @@ import itertools
 import sys
 from pathlib import Path
 
-TESTS = {'check_link', 'unicast', 'bidir', 'incast', 'multicast', 'groups', 'sizes', 'depth', 'soak', 'gaps',
+TESTS = {'check_link', 'unicast', 'bidir', 'incast', 'multicast', 'filter', 'sizes', 'depth', 'soak', 'gaps',
          'latency', 'messages', 'pause', 'pfc', 'nopause', 'pfc_incast', 'late_receiver'}
 # Several senders or receivers share a port only through the switch.
-SWITCH_TESTS = {'incast', 'multicast', 'groups', 'pfc_incast'}
+SWITCH_TESTS = {'incast', 'multicast', 'filter', 'pfc_incast'}
 # Latency frames return to the own card, through the switch, the pair link or a looped port.
 RETURN_TESTS = {'latency', 'messages'}
 MESSAGE_TESTS = {'messages'}
@@ -106,8 +106,8 @@ def main(directory):
             raise ValueError('{} sends from one port of a card to its other port, so it needs both ports'.format(test))
         if test == 'pfc_incast' and ranks < 3:
             raise ValueError('incast through the switch needs at least two senders')
-        if test == 'groups' and ranks < 3:
-            raise ValueError('groups need a sender, a member and a non-member')
+        if test == 'filter' and ranks < 3:
+            raise ValueError('filter needs a sender, a member and a nonmember')
         if combination['STRICT'] not in ('0', '1'):
             raise ValueError('STRICT must be 0 or 1')
         count += 1

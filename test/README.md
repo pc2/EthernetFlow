@@ -9,10 +9,11 @@ All commands run from the repository root.
 
 Two HLS kernels sit next to the EthernetFlow kernel, `eth_send` drives its transmit stream and `eth_recv` drains its receive stream.
 The sender writes complete Ethernet frames with a 14 byte header, a 16 byte benchmark header at byte 16 and a deterministic payload pattern from byte 32.
-The benchmark header carries a magic word, a sequence number per sender, the frame size and the sender rank.
+The benchmark header carries a magic word, a sequence number per sender, the frame size and a source ID.
+Multicast identifies sources by sender port, other modes use the sender rank.
 Every payload lane is a function of the sequence number, the beat index and the lane, so no memory is read while sending and every received byte is checked in the kernel.
 
-The receiver accepts frames for its own MAC, the group MAC and broadcast with the benchmark ethertype and counts everything else as foreign.
+The receiver accepts frames for its own MAC, up to two configured group MACs and broadcast with the benchmark ethertype and counts everything else as foreign.
 Before every case the receiver drains frames that arrived after the previous kernel exited and reports them as stale frames.
 It keeps one expected sequence number per source, so losses, reorderings and the first lost sequence are counted per sender in incast and multicast traffic.
 It also counts header, payload and length errors, frames with the error mark of EthernetFlow, bytes and beats, cycles from the first to the last beat and total cycles, and copies the first beats into a capture buffer.
@@ -34,7 +35,7 @@ Rank zero gathers all records and writes one CSV row per rank and case, the thro
 | --- | --- | --- |
 | `unicast` | Rank zero sends to rank one. | Rank one. |
 | `bidir` | Every rank sends to the next rank. | Every rank. |
-| `multicast` | Rank zero sends to the group MAC. | Every other rank. |
+| `multicast` | Rank zero sends one multicast stream per active port. | Every port on the other ranks accepts all sender streams. |
 | `incast` | Every other rank sends to rank zero. | Rank zero expects the sum of all senders. |
 | `latency` | Every rank sends one frame or message at a time to its own card, from port p to port 1 - p with `--cross-ports`, otherwise back to the looped port. | The same rank, which acknowledges every frame or the last frame of every message to its sender. |
 
@@ -46,16 +47,17 @@ With one rank the sender feeds its own receiver.
 
 ## Receive Filter
 
-Every rank sets its own address, accepts broadcast for the warmup and joins the test group before the warmup, `--rx-filter off` passes every frame instead.
+Every port sets its own address and accepts broadcast for the warmup, multicast receivers accept all configured sender groups, `--rx-filter off` passes every frame instead.
 The own address is also the source of the pause frames, the host sets it before waiting for the link, because the MAC takes it in a reset.
-With `--group-members N` only ranks one to N join the group in multicast mode, the other receivers expect nothing and fail on any frame of the group, which the switch or their filter must keep away.
+With `--group-members N` each port on ranks one to N accepts only its matching sender group, the other receivers expect nothing and fail if any test frame passes their filter.
 A flooded unicast frame of the warmup counts as filtered on a third rank, so the warmup repeats until no rank filtered or received a foreign frame.
 
 ## Two Ports
 
 `--ports 0,1` drives both QSFP ports at the same time, every port with its own sender, receiver and MAC.
-Every port forms its own plane, port p of rank r has the address `02:00:00:00:0p:rr` and the test group `03:00:00:00:0p:01`, so the traffic of the two planes never mixes, even behind one switch.
-The traffic pattern is the same in both planes, `--cross-ports` sends from port p to port 1 - p of the destination instead.
+Port p of rank r has the address `02:00:00:00:0p:rr` and the test group `03:00:00:00:0p:01`.
+Multicast through the switch accepts both sender streams on every receiving port, their combined expected frame count and separate source IDs check delivery and ordering independently.
+Other modes and multicast with `--group-members` keep traffic on matching ports, `--cross-ports` sends from port p to port 1 - p of the destination instead.
 The ports warm up one after another, the measured cases run on both ports together, and the CSV files carry a `port` column.
 `run_emu.sh` takes the number of ports the topology connects from `LINKS_PER_FPGA`, the `pair` topology connects port 0 with port 1 of every rank, so one rank with `--ports 0,1 --cross-ports` tests both ports of a single card.
 
@@ -145,8 +147,8 @@ A sending row fails when the transmit limit cut its frames, the summary line cou
 | `sizes` | All | Frame sizes from 32 to 9600 bytes, frames below 60 bytes arrive padded, 9600 bytes exceed the transmit limit of 9216 bytes and leave cut and marked. |
 | `depth` | All | Bursts from one to a million frames into one receiver to find where loss starts. |
 | `incast` | `switch` | Two to eight senders into one port. |
-| `multicast` | `switch` | One sender replicated to two to eight ports. |
-| `groups` | `switch` | Half of the receivers join the group, the others must receive nothing, at least three ranks, strict. |
+| `multicast` | `switch` | Every receiving port accepts all streams from rank zero, checking lossless multicast delivery. |
+| `filter` | `switch` | Ports on half of the receiving ranks accept their matching stream and filter the other, remaining ranks filter both, at least three ranks, strict. |
 | `soak` | All | A thousand bursts of a million frames in both directions, which tolerates link errors without FEC. |
 | `gaps` | All | Both directions with a pause after every 16 frames, so frames of every size start into an empty TX FIFO. |
 | `pause` | All | A receiver reading one beat in four cycles with global pause, which must stay lossless and send pause frames, without the switch its sender must also be paused, strict. |
