@@ -57,6 +57,21 @@ proc same_net {first second} {
     set b [get_bd_nets -of_objects [get_bd_pins $second]]
     if {[llength $a] != 1 || $a ne $b} {error "The GT control connection is incorrect: $first and $second."}
 }
+foreach core [get_bd_cells -hier -filter {VLNV =~ xilinx.com:ip:dcmac:*}] {
+    set parent [file dirname $core]
+    if {[get_property VLNV $core] eq "xilinx.com:ip:dcmac:3.0"} {
+        foreach {parameter expected} {IS_GT_WIZ_OLD 1 USE_AXIS_ALMOSTFULL_INDICATION 0 ENABLE_ALL_PORTS 0} {
+            if {[get_property CONFIG.$parameter $core] != $expected} {error "The DCMAC setting $parameter is incorrect."}
+        }
+        same_net $core/gt_reset_all_in $parent/concat_rst_axis/dout
+        for {set bit 0} {$bit < 6} {incr bit} {
+            same_net $parent/concat_rst_axis/In$bit $parent/proc_sys_reset/peripheral_reset
+        }
+    } else {
+        same_net $core/gt_reset_all_in $parent/proc_sys_reset/peripheral_reset
+    }
+    puts "DCMAC core $core uses [get_property VLNV $core]."
+}
 for {set physical 0} {$physical < $count} {incr physical} {
     set core [expr {$physical / 2}]
     set native [expr {$physical < 2 ? $physical * 2 : (3 - $physical) * 2}]

@@ -12,6 +12,11 @@ if [[ -z ${SLURM_JOB_ID:-} ]]; then
 fi
 source_root=$(cd -- "${1:?Specify the EthernetFlow source directory.}" && pwd)
 tapasco_source=$(cd -- "${2:?Specify the patched TaPaSCo source directory.}" && pwd)
+toolchain=${3:-2024.2}
+if (( $# > 3 )) || [[ "$toolchain" != 2024.2 && "$toolchain" != 2025.1 ]]; then
+    echo "Choose Vivado 2024.2 or 2025.1 as the optional third argument." >&2
+    exit 1
+fi
 work="$source_root/build/tapasco-benchmark-$SLURM_JOB_ID"
 if [[ -e "$work" ]]; then
     echo "The build directory already exists: $work" >&2
@@ -29,6 +34,7 @@ if ! type module >/dev/null 2>&1; then
 fi
 module reset
 module load fpga/tapasco/v80_tapasco_2026-08-31_a6263a01ba53
+module load "fpga/xilinx/vitis/${toolchain#20}"
 export XILINX_LOCAL_USER_DATA=no
 export TAPASCO_HOME_TCL="$work/vivado"
 export TAPASCO_WORK_DIR="$work"
@@ -36,6 +42,12 @@ export MYVIVADO="$TAPASCO_HOME_TCL/common"
 export XILINX_PATH="$TAPASCO_HOME_TCL/common"
 
 printf 'TaPaSCo module: %s\nWork directory: %s\n' "$TAPASCO_VERSION" "$work"
+vivado -version > toolchain.txt 2>&1
+if ! rg -qi "^Vivado v${toolchain//./\\.}([ .]|$)" toolchain.txt; then
+    echo "The loaded Vivado version does not match $toolchain, inspect $work/toolchain.txt." >&2
+    exit 1
+fi
+cat toolchain.txt
 tclsh "$work/source/integrations/tapasco/prepare_benchmark.tcl" "$work"
 bash "$work/source/test/scripts/check_kernels.sh" "$work/kernel-csim"
 for kernel in eth_send_1024 eth_recv_1024; do

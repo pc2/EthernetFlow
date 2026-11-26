@@ -1,6 +1,4 @@
-use crate::{
-    check_fcs, identify, invalid, Registers, Result, CONTROL, COUNTER_LAYOUT, RESET, STATUS,
-};
+use crate::{identify, invalid, Registers, Result, CONTROL, COUNTER_LAYOUT, RESET, STATUS};
 use crate::{settings, Fec, Settings};
 use std::collections::BTreeMap;
 use std::sync::atomic::{fence, Ordering};
@@ -74,6 +72,36 @@ fn stop(common: &mut impl Registers) -> Result<()> {
     Ok(())
 }
 
+pub fn prepare_core(device: &Device, port: u8) -> Result<()> {
+    let (core, threshold) = with_port(device, port, |common, native, _| {
+        Ok((
+            identify(common)?.0,
+            native.read(settings::AXIS_TAF_BP_THRESH)?,
+        ))
+    })?;
+    if threshold == 0 {
+        return Ok(());
+    }
+    let mut ports = Vec::new();
+    for name in device.get_available_platform_components() {
+        if name.starts_with("PLATFORM_COMPONENT_ETHERNETFLOW") {
+            // Each platform component has a distinct register aperture.
+            let common = Mmio(unsafe { device.get_platform_component_memory(&name)? });
+            if identify(&common)?.0 == core {
+                ports.push(common);
+            }
+        }
+    }
+    // The native aperture is distinct from every common port aperture.
+    let mut native = Mmio(unsafe {
+        device.get_platform_component_memory(&format!("PLATFORM_COMPONENT_DCMAC{core}"))?
+    });
+    if let Some(previous) = settings::prepare_core(&mut native, &ports)? {
+        eprintln!("dcmac={core} axis_taf_bp_thresh={previous:#010x}->0x00000000");
+    }
+    Ok(())
+}
+
 pub fn initialize(
     device: &Device,
     port: u8,
@@ -132,7 +160,7 @@ pub fn initialize_settings(
             Ok(())
         };
         observe("before", common, native)?;
-        check_fcs(native, base)?;
+        settings::check_native(native, base)?;
         if common.read(RESET)? != 0 || native.read(0x0f0)? & 1 != 0 || native.read(0x0f8)? & 1 != 0
         {
             return Err(invalid(
@@ -221,6 +249,7 @@ pub fn prepare_traffic(
 pub fn prepare_settings(device: &Device, port: u8, settings: &Settings) -> Result<()> {
     with_port(device, port, |common, native, base| {
         settings.validate(settings::group_count(common)?)?;
+        settings::check_native(native, base)?;
         let current = settings::read(common, native, base)?;
         if current.address != settings.address
             || current.fec != settings.fec
@@ -232,7 +261,6 @@ pub fn prepare_settings(device: &Device, port: u8, settings: &Settings) -> Resul
             return Err(invalid("Link reuse requires matching addresses, FEC, timing and frame limits, initialize the ports first."));
         }
         require_gt(common)?;
-        check_fcs(native, base)?;
         let own = u64::from(common.read(0x104)?) | (u64::from(common.read(0x108)?) << 32);
         if own != settings.address
             || common.read(RESET)? != 0
@@ -777,6 +805,7 @@ pub fn diagnostic_registers(device: &Device, port: u8) -> Result<Vec<(&'static s
             ("global_mode", 0x004),
             ("clock_disable", 0x010),
             ("block_disable", 0x014),
+            ("axis_taf_bp_thresh", settings::AXIS_TAF_BP_THRESH),
             ("rx_core_control", 0x0f0),
             ("tx_core_control", 0x0f8),
         ] {

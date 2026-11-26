@@ -238,8 +238,23 @@ namespace eval ::platform::ethernetflow {
         puts "EthernetFlow system top: [get_property top [get_filesets sources_1]]"
         return
     }
+
+    proc configure_backpressure {} {
+        set cores [get_cells -hier -filter {REF_NAME == DCMAC}]
+        if {![llength $cores]} {error "The EthernetFlow image has no native DCMAC cells."}
+        foreach core $cores {
+            # The hard core attribute initializes shared register 0x034 for immediate TREADY backpressure.
+            set_property CTL_RSVD7 32'h00000000 $core
+            if {[string tolower [get_property CTL_RSVD7 $core]] ne "32'h00000000"} {
+                error "The DCMAC backpressure attribute could not be set to zero: $core."
+            }
+            puts "EthernetFlow TREADY backpressure: $core CTL_RSVD7=[get_property CTL_RSVD7 $core]."
+        }
+        return
+    }
 }
 ::tapasco::register_plugin ::platform::ethernetflow::prepare pre-arch
 ::tapasco::register_plugin ::platform::ethernetflow::connect_control pre-wiring
 ::tapasco::register_plugin ::platform::ethernetflow::addressmap post-address-map
 ::tapasco::register_plugin ::platform::ethernetflow::select_top post-wrapper
+::tapasco::register_plugin ::platform::ethernetflow::configure_backpressure post-impl

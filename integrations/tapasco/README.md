@@ -1,7 +1,9 @@
 # TaPaSCo V80 integration
 
 This plugin connects EthernetFlow to the TaPaSCo V80 platform.
-The validated toolchain uses DCMAC 2.5 with Vivado 2024.2.2.
+The validated toolchains use DCMAC 2.5 with Vivado 2024.2.2 and DCMAC 3.0 with Vivado 2025.1.
+Vivado 2025.1 block design validation covers one, two and four ports.
+Before image generation, the plugin sets the hard DCMAC attribute `CTL_RSVD7` to zero for immediate TREADY backpressure.
 The [main README](../../README.md#dcmac-design) defines the DCMAC datapath, framing, buffering, flow control and runtime constraints.
 The [host guide](control/README.md) covers Rust configuration and diagnostics, the [benchmark guide](benchmarks.md) covers image builds and direct cable tests.
 
@@ -36,6 +38,7 @@ SFPPLUS {
 ## Clocks and resets
 
 The plugin uses the TaPaSCo V80 transceiver, clock and reset infrastructure.
+The wiring requires legacy GT block automation, DCMAC 3.0 explicitly selects `IS_GT_WIZ_OLD=1`.
 The application clock also drives native DCMAC and GT management, its supported range is 100 to 300 MHz.
 TaPaSCo generates the MAC clocks from that clock and supplies the resets for each domain.
 The MAC AXI clock is approximately 390.75 MHz, the DCMAC core clock is approximately 781.5 MHz.
@@ -44,6 +47,7 @@ The benchmark image uses a 250 MHz application clock.
 Stream registers and FIFO behavior follow the [DCMAC design](../../README.md#dcmac-design).
 
 The host GT receive reset request is combined with the platform startup reset.
+The platform startup reset drives all six bits of the DCMAC 3.0 GT reset input, DCMAC 2.5 uses its scalar input.
 Transmit reset and clock generation retain the TaPaSCo wiring.
 GT reset status crosses into the application clock through two synchronizer stages.
 Runtime reset sequencing follows the [common DCMAC initialization contract](../../README.md#initialization-and-resets).

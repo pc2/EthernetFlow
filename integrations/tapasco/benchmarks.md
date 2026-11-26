@@ -25,6 +25,14 @@ Submit from the EthernetFlow repository and supply absolute paths to both source
 sbatch integrations/tapasco/build_benchmark.sh /path/to/ethernetflow /path/to/tapasco-v80
 ```
 
+The optional third argument selects Vivado and Vitis 2024.2 or 2025.1, the default is 2024.2.
+The script loads the selected Vitis module after the TaPaSCo module and records the verified Vivado version in `toolchain.txt`.
+Use 2025.1 for the DCMAC 3.0 build.
+
+```fish
+sbatch integrations/tapasco/build_benchmark.sh /path/to/ethernetflow /path/to/tapasco-v80 2025.1
+```
+
 The requested allocation is eight CPUs, 128 GiB of memory and eight hours in the normal partition with account hpc-prf-devccl.
 Outputs remain in build/tapasco-benchmark-JOBID, build.log records the complete run and artifacts.txt lists the final reports and image paths on success.
 The status core publishes identifier 3001 + 2p for the sender and 3002 + 2p for the receiver of physical port p.
@@ -39,6 +47,10 @@ The current XRT benchmark host cannot execute these PEs.
 ## Running traffic
 
 Build both Rust host programs with the [host build script](control/README.md#build).
+Before port initialization, the runner prepares each selected DCMAC core for TREADY backpressure.
+A nonzero native threshold is corrected only when every transmitter sharing that core is disabled and stopped.
+This includes ports outside the selected cable pair, an already correct threshold is left unchanged.
+The reuse links mode never changes this shared setting.
 The runner initializes every selected transmitter before recovering receivers with lost alignment.
 Recovery resets the affected GT receive datapaths, waits for all four lanes to finish reset, then resets reception on the associated DCMAC cores.
 The runner checks receive alignment for 500 ms and clears the common counters before each case.
@@ -58,6 +70,7 @@ Message traffic supports unicast, bidir and latency modes.
 The CSV reports message payload throughput and completed messages per second separately from frame throughput.
 Payload throughput excludes the benchmark header, Ethernet overhead and padding.
 The runner checks frame and byte counts, payload errors, source identity, reordering, acknowledgements and FIFO drops.
+Each invocation records the embedded image timestamp and tool versions.
 The expect loss option requires loss with pause disabled, corrupt or reordered frames still fail.
 The expect pause option requires receiver pause requests and honored pauses at the sender.
 CSV files include kernel results and common counters for each port, receive throughput counts frame bytes excluding FCS over the receiver active cycles.

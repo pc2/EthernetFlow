@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use tapasco::tlkm::{tlkm_access, TLKM};
 
 fn usage() {
+    println!("ethernetflow-ctl DEVICE PORT prepare-core");
     println!("ethernetflow-ctl list\nethernetflow-ctl DEVICE PORT status\nethernetflow-ctl DEVICE PORT diagnose\nethernetflow-ctl DEVICE PORT init MAC [global|0..7]\nethernetflow-ctl DEVICE PORT trace-init MAC [global|0..7]\nethernetflow-ctl DEVICE PORT recover-link\nethernetflow-ctl DEVICE PORT recover-rx\nethernetflow-ctl DEVICE PORT reset-rx-core\nethernetflow-ctl DEVICE PORT disable\nethernetflow-ctl DEVICE PORT clear-counters");
     println!("ethernetflow-ctl DEVICE PORT settings\nethernetflow-ctl DEVICE PORT configure MAC [OPTIONS]\nethernetflow-ctl DEVICE PORT set SETTING VALUE\nethernetflow-ctl DEVICE PORT join-group MAC\nethernetflow-ctl DEVICE PORT leave-group MAC\nOptions and settings:\n  --address MAC --fec rs544|none --pause off|global|0..7\n  --rx-pause on|off --tx-pause on|off\n  --pause-quanta 65535 --pause-refresh 32767\n  --max-frame 9216 --rx-max-frame 9600\n  --filter on|off --broadcast on|off --all-groups on|off\n  --groups MAC,...|none\nUse setting names without -- for set.\nStop application and peer traffic before configuration changes.\nSet FEC on both cable ends, then check alignment.");
 }
@@ -74,8 +75,8 @@ fn run() -> Result<()> {
                 }
             }
         }
-        "settings" | "status" | "diagnose" | "recover-link" | "recover-rx" | "reset-rx-core"
-        | "disable" | "clear-counters"
+        "settings" | "status" | "diagnose" | "prepare-core" | "recover-link" | "recover-rx"
+        | "reset-rx-core" | "disable" | "clear-counters"
             if args.len() == 3 => {}
         _ => {
             return Err(invalid(
@@ -89,6 +90,7 @@ fn run() -> Result<()> {
         device.change_access(tlkm_access::TlkmAccessExclusive)?;
     }
     match command {
+        "prepare-core" => hardware::prepare_core(&device, port)?,
         "settings" => println!("{:#?}", hardware::read_settings(&device, port)?),
         "configure" => {
             hardware::initialize_settings(&device, port, requested.as_ref().unwrap(), false)?
@@ -124,6 +126,11 @@ fn run() -> Result<()> {
                 println!("{name}={value}");
             }
             if command == "diagnose" {
+                println!(
+                    "image_timestamp={} image_versions={:?}",
+                    device.status().timestamp,
+                    device.status().versions
+                );
                 for (name, value) in hardware::diagnostic_registers(&device, port)? {
                     println!("{name}={value:#010x}");
                 }

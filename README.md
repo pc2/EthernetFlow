@@ -8,11 +8,13 @@ The [CI evaluation](https://pc2-ci.pages.git.uni-paderborn.de/fpga/ethernetflow)
 | Integration | MAC | Application stream | Host and validation |
 | --- | --- | --- | --- |
 | Alveo U280 with Vitis | CMAC at 100G per port. | 512 bits. | C++ with XRT 2.16, hardware, hw_emu and sw_emu. |
-| Alveo V80 with TaPaSCo | DCMAC 2.5 at 200G per port. | 1024 bits. | Rust with TaPaSCo, hardware with Vivado 2024.2.2 and standalone Xsim. |
+| Alveo V80 with TaPaSCo | DCMAC 2.5 or 3.0 at 200G per port. | 1024 bits. | Rust with TaPaSCo and standalone Xsim, hardware validated with Vivado 2024.2.2 and 2025.1. |
 
-The V80 image has passed routed timing and direct cable traffic, flow control, recovery and soak tests on all four ports.
+The DCMAC 2.5 V80 image has passed routed timing and direct cable traffic, flow control, recovery and soak tests on all four ports.
 The native FEC disabled configuration and the complete runtime settings sweep still require hardware validation.
-Vivado 2025.1 compatibility for DCMAC is not yet validated, the CMAC environment remains on XRT 2.16.
+DCMAC 3.0 passes block design validation, standalone Xsim, full implementation and the direct cable benchmark suite with Vivado 2025.1.
+The extended suite and soak remain unvalidated with DCMAC 3.0.
+The CMAC environment remains on XRT 2.16.
 
 ![Block diagram](./images/block_diagram.drawio.svg)
 
@@ -442,15 +444,25 @@ Native PCS, FEC and MAC statistics remain in the separate DCMAC aperture.
 
 ## DCMAC design
 
+### IP versions
+
+The integration supports DCMAC 2.5 with Vivado 2024.2 and DCMAC 3.0 with Vivado 2025.1.
+Both use the same coupled 200G framing, FEC configuration and native register workbook.
+The transmitter requires immediate `tready` backpressure and a zero `AXIS_TAF_BP_THRESH` value at native register 0x034.
+For DCMAC 3.0, `USE_AXIS_ALMOSTFULL_INDICATION` is zero and `ENABLE_ALL_PORTS` is zero.
+The host checks the native threshold before stopping or resetting a port.
+Shared core initialization can set this threshold to zero only when every mapped transmitter on the core is disabled and has stopped at a frame boundary.
+It verifies the register readback and leaves port configuration and resets unchanged.
+
 ### Stream conversion
 
-The adapters support coupled, nonchannelized 200G ports of DCMAC 2.5.
+The adapters support coupled, nonchannelized 200G ports of DCMAC 2.5 and 3.0.
 The native interface carries four 128 bit segments per MAC cycle, the ordinary AXI stream carries 1024 bits.
 Both adapters run in the MAC AXI clock, packet FIFOs cross to the application clock.
 Frames exclude FCS and carry their error mark on the final segment or beat.
 Channelized operation and 400G ports are outside this interface contract.
 
-PG369 version 2.5, pages 114 to 118 and 124 to 127, defines the legal framing patterns.
+The transmit and receive segmented AXI sections of PG369 versions 2.5 and 3.0 define the legal framing patterns.
 A fresh frame starts in segment zero, another start within a cycle immediately follows an end.
 Frames occupy at least four segments, so a cycle contains at most one start and one end.
 Enabled segments have no gaps, unused trailing segments follow a frame end.
@@ -503,7 +515,7 @@ FIFO depths and occupancy thresholds are synthesis parameters.
 The application supplies ordinary Ethernet headers, changing the own address does not rewrite transmitted headers.
 
 Native TX and RX FEC mode registers support RS544 and disabled FEC for this integration.
-PG369 version 2.5, pages 19 to 21, requires a port reset after changing FEC.
+The Port FEC Modes section of PG369 versions 2.5 and 3.0 requires a port reset after changing FEC.
 The common FEC register reports only the build default and does not configure the native MAC.
 Disabled FEC still requires PCS alignment and packet integrity checks, FEC codeword statistics are inactive.
 Link compatibility without FEC on the current 200G transceiver configuration remains unvalidated.
@@ -516,7 +528,7 @@ Native pause quanta, refresh and source addresses must stay consistent with the 
 
 Pause packets use destination 01:80:c2:00:00:01 and the configured local source address in separate native global and priority pause registers.
 Both control and pause classifiers require that destination, EtherType 0x8808 and opcode 0x0001 for global pause or 0x0101 for PFC.
-Recognized control packets terminate inside DCMAC, as described in PG369 version 2.5, pages 144 to 147.
+Recognized control packets terminate inside DCMAC, as described in the Pause Operation section of PG369 versions 2.5 and 3.0.
 Direct writes to the common pause timing register alone do not reconfigure native timers.
 
 ### Initialization and resets
@@ -525,7 +537,7 @@ Native register accesses must be serialized across ports sharing a DCMAC, shared
 Port configuration requires stopped application and peer traffic and flushes the selected EthernetFlow FIFOs.
 Both native channels of a 200G port remain flushed and held in TX and RX SerDes reset during configuration.
 TX SerDes reset releases first, TX_INIT must assert within one second before channel flush releases, RX SerDes reset releases last.
-This sequence follows PG369 version 2.5, pages 109 to 111 and 162 to 163.
+This sequence follows the Reset Port Description and Startup Procedures sections of PG369 versions 2.5 and 3.0.
 Initialization programs native pause classification, source addresses, timers and acknowledgement processing.
 The host verifies native FEC, every pause quanta field and both pause source addresses against the requested settings.
 

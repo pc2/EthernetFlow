@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Gerrit Pape.
 // SPDX-License-Identifier: MIT
 
-use crate::{check_fcs, configure, invalid, Registers, Result, CONTROL, RESET};
+use crate::{check_fcs, configure, identify, invalid, Registers, Result, CONTROL, RESET, STATUS};
 use std::fmt;
 use std::str::FromStr;
 
 pub const RX_RESERVE: u32 = 9600;
 pub const MAX_FRAME: u32 = RX_RESERVE - 4;
+pub const AXIS_TAF_BP_THRESH: usize = 0x034;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fec {
@@ -184,6 +185,54 @@ pub fn group_count(common: &impl Registers) -> Result<usize> {
 }
 
 pub fn check_native(native: &impl Registers, base: usize) -> Result<()> {
+    check_backpressure(native)?;
+    check_port(native, base)
+}
+
+fn check_backpressure(native: &impl Registers) -> Result<()> {
+    let threshold = native.read(AXIS_TAF_BP_THRESH)?;
+    if threshold != 0 {
+        return Err(invalid(&format!(
+            "Native AXIS_TAF_BP_THRESH at 0x034 is {threshold:#010x}, TREADY requires zero. Stop every transmitter on this DCMAC and run prepare-core."
+        )));
+    }
+    Ok(())
+}
+
+// The caller supplies every EthernetFlow port on this core under exclusive device access.
+pub fn prepare_core(native: &mut impl Registers, ports: &[impl Registers]) -> Result<Option<u32>> {
+    let previous = native.read(AXIS_TAF_BP_THRESH)?;
+    if previous == 0 {
+        return Ok(None);
+    }
+    let first = ports
+        .first()
+        .ok_or_else(|| invalid("The DCMAC has no mapped EthernetFlow ports."))?;
+    let core = identify(first)?.0;
+    for common in ports {
+        let (mapped_core, base) = identify(common)?;
+        if mapped_core != core {
+            return Err(invalid(
+                "Shared core configuration requires ports on the same DCMAC.",
+            ));
+        }
+        check_port(native, base)?;
+        if common.read(CONTROL)? & 1 != 0
+            || common.read(STATUS)? & ((1 << 18) | (1 << 14)) != 1 << 18
+        {
+            return Err(invalid(
+                "Stop every EthernetFlow transmitter on this DCMAC before running prepare-core.",
+            ));
+        }
+    }
+    // The serializers are stopped, allow the native transmit pipeline to drain.
+    std::thread::sleep(std::time::Duration::from_millis(1));
+    native.write(AXIS_TAF_BP_THRESH, 0)?;
+    check_backpressure(native)?;
+    Ok(Some(previous))
+}
+
+fn check_port(native: &impl Registers, base: usize) -> Result<()> {
     if !matches!(base, 0x1000 | 0x3000) {
         return Err(invalid("The image exposes native 200G ports zero and two."));
     }
@@ -212,6 +261,7 @@ mod tests {
     struct Memory {
         words: BTreeMap<usize, u32>,
         writes: Vec<(usize, u32)>,
+        ignore_writes: bool,
     }
 
     impl Registers for Memory {
@@ -219,7 +269,9 @@ mod tests {
             Ok(*self.words.get(&offset).unwrap_or(&0))
         }
         fn write(&mut self, offset: usize, value: u32) -> Result<()> {
-            self.words.insert(offset, value);
+            if !self.ignore_writes {
+                self.words.insert(offset, value);
+            }
             self.writes.push((offset, value));
             Ok(())
         }
@@ -227,6 +279,11 @@ mod tests {
 
     fn registers(base: usize) -> (Memory, Memory) {
         let mut common = Memory::default();
+        common.words.insert(0, 0x4546_4c57);
+        common.words.insert(4, 2);
+        common.words.insert(8, 0x0480_0c82);
+        common.words.insert(0xc, 0x0020_0000);
+        common.words.insert(0x48, (base / 0x1000 - 1) as u32);
         common.words.insert(RESET, 1);
         common.words.insert(0x18, 32 << 17);
         let mut native = Memory::default();
@@ -239,6 +296,51 @@ mod tests {
             native.words.insert(channel + 0xf8, 2);
         }
         (common, native)
+    }
+
+    #[test]
+    fn shared_core_configuration_requires_every_transmitter_to_be_stopped() {
+        let (first, mut native) = registers(0x1000);
+        let (second, other) = registers(0x3000);
+        native.words.extend(other.words);
+        native.words.insert(AXIS_TAF_BP_THRESH, 0x3f);
+        let mut ports = [first, second];
+        for common in &mut ports {
+            common.words.insert(RESET, 0);
+            common.words.insert(STATUS, 1 << 18);
+        }
+        for index in 0..ports.len() {
+            for (control, status) in [(1, 1 << 18), (0, 0), (0, (1 << 18) | (1 << 14))] {
+                ports[index].words.insert(CONTROL, control);
+                ports[index].words.insert(STATUS, status);
+                assert!(prepare_core(&mut native, &ports).is_err());
+                assert!(native.writes.is_empty());
+            }
+            ports[index].words.insert(CONTROL, 0);
+            ports[index].words.insert(STATUS, 1 << 18);
+        }
+        assert_eq!(prepare_core(&mut native, &ports).unwrap(), Some(0x3f));
+        assert_eq!(native.writes, [(AXIS_TAF_BP_THRESH, 0)]);
+        for common in &mut ports {
+            common.words.insert(CONTROL, 1);
+        }
+        assert_eq!(prepare_core(&mut native, &ports).unwrap(), None);
+        assert_eq!(native.writes.len(), 1);
+        assert!(ports.iter().all(|common| common.writes.is_empty()));
+    }
+
+    #[test]
+    fn shared_core_configuration_checks_native_readback() {
+        let (mut common, mut native) = registers(0x1000);
+        common.words.insert(RESET, 0);
+        common.words.insert(STATUS, 1 << 18);
+        native.words.insert(AXIS_TAF_BP_THRESH, 0x3f);
+        native.ignore_writes = true;
+        let error = prepare_core(&mut native, &[common])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("0x0000003f"));
+        assert_eq!(native.writes, [(AXIS_TAF_BP_THRESH, 0)]);
     }
 
     #[test]
@@ -291,6 +393,9 @@ mod tests {
         assert!(write(&mut common, &mut native, base, &settings).is_err());
         settings.groups.clear();
         common.words.insert(RESET, 0);
+        assert!(write(&mut common, &mut native, base, &settings).is_err());
+        common.words.insert(RESET, 1);
+        native.words.insert(0x34, 0x3f);
         assert!(write(&mut common, &mut native, base, &settings).is_err());
         assert!(common.writes.is_empty());
         assert!(native.writes.is_empty());

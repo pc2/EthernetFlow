@@ -217,6 +217,11 @@ fn initialize(device: &Device, config: &Config) -> Result<()> {
     for &port in &config.ports {
         hardware::require_gt_control(device, port)?;
     }
+    if !config.reuse_links {
+        for &port in &config.ports {
+            hardware::prepare_core(device, port)?;
+        }
+    }
     for &port in &config.ports {
         let settings = config.port_settings(port);
         if config.reuse_links {
@@ -592,6 +597,11 @@ fn run() -> Result<bool> {
     eprintln!(
         "device={} ports={:?} application_clock_hz={hz:.0}",
         config.device, config.ports
+    );
+    eprintln!(
+        "image_timestamp={} image_versions={:?}",
+        device.status().timestamp,
+        device.status().versions
     );
     if config.check_link {
         initialize(&device, &config)?;

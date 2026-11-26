@@ -27,7 +27,15 @@ build/tapasco-control/debug/ethernetflow-ctl list
 ```
 
 Commands require exclusive TaPaSCo device access.
+Run `prepare-core` once per DCMAC before port initialization when its native backpressure threshold is nonzero.
+The physical port selects the core, every EthernetFlow transmitter on that core must be disabled and stopped.
+The operation sets the shared threshold to zero and verifies readback, it does nothing if the value is already zero.
+It leaves port controls and resets unchanged and refuses to modify a core with an enabled transmitter.
 Initialize both ends of each cable before starting traffic.
+
+```fish
+build/tapasco-control/debug/ethernetflow-ctl 0 0 prepare-core
+```
 
 ```fish
 build/tapasco-control/debug/ethernetflow-ctl 0 0 init 02:00:00:00:00:01 3
@@ -47,6 +55,7 @@ Settings cover the own address, multicast memberships, filter controls, native F
 
 | Operation | Functions |
 | --- | --- |
+| Shared core initialization | `prepare_core`. |
 | Configuration | `initialize_settings`, `read_settings`, `update_settings`. |
 | Address and FEC | `set_address`, `set_fec`. |
 | Pause | `set_rx_pause`, `set_tx_pause`, `set_pause_priority`, `set_pause_timing`. |
