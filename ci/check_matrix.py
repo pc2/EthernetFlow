@@ -4,13 +4,12 @@ import sys
 from pathlib import Path
 
 TESTS = {'check_link', 'unicast', 'bidir', 'incast', 'multicast', 'filter', 'sizes', 'depth', 'soak', 'gaps',
-         'latency', 'messages', 'pause', 'pfc', 'nopause', 'pfc_incast', 'late_receiver'}
+         'latency', 'messages', 'message_throughput', 'pfc', 'pfc_incast', 'late_receiver'}
 # Several senders or receivers share a port only through the switch.
 SWITCH_TESTS = {'incast', 'multicast', 'filter', 'pfc_incast'}
 # Latency frames return to the own card, through the switch, the pair link or a looped port.
 RETURN_TESTS = {'latency', 'messages'}
-MESSAGE_TESTS = {'messages'}
-PAUSE_VALUES = {'off', 'global'} | {str(priority) for priority in range(8)}
+MESSAGE_TESTS = {'messages', 'message_throughput'}
 MODES = {'unicast', 'bidir', 'multicast', 'incast', 'latency'}
 TARGETS = {'sw_emu', 'hw_emu'}
 TOPOLOGIES = {'loopback', 'direct', 'switch', 'pair'}
@@ -81,7 +80,7 @@ def main(directory):
     count = 0
     for combination in groups(directory / 'hw-run.txt'):
         check_run(combination, {'TEST', 'TOPOLOGY', 'RUN_RANKS', 'SIZES', 'PKTS', 'ITERATIONS', 'STRICT'},
-                  {'PORTS', 'FIXED_LINKS', 'MESSAGES'})
+                  {'PORTS', 'FIXED_LINKS', 'MESSAGES', 'MAX_FRAME', 'PAUSE'})
         test, topology, ranks = combination['TEST'], combination['TOPOLOGY'], int(combination['RUN_RANKS'])
         ports = combination.get('PORTS', '0').split('+')
         if test not in TESTS:
@@ -108,6 +107,12 @@ def main(directory):
             raise ValueError('incast through the switch needs at least two senders')
         if test == 'filter' and ranks < 3:
             raise ValueError('filter needs a sender, a member and a nonmember')
+        if 'MAX_FRAME' in combination:
+            numbers(combination['MAX_FRAME'], 'maximum frame size', 64, 9596)
+            if topology == 'switch' and int(combination['MAX_FRAME']) > 9216:
+                raise ValueError('the switch limits frames to 9216 bytes')
+        if combination.get('PAUSE', '3') != '3':
+            raise ValueError('hardware sweeps use PFC priority 3')
         if combination['STRICT'] not in ('0', '1'):
             raise ValueError('STRICT must be 0 or 1')
         count += 1
@@ -119,8 +124,8 @@ def main(directory):
         topology, ranks = combination['TOPOLOGY'], int(combination['RUN_RANKS'])
         if 'MESSAGES' in combination and combination['MODE'] != 'latency':
             raise ValueError('MESSAGES needs the latency mode')
-        if combination.get('PAUSE', 'global') not in PAUSE_VALUES:
-            raise ValueError('PAUSE must be off, global or a priority from 0 to 7')
+        if combination.get('PAUSE', '3') != '3':
+            raise ValueError('emulation sweeps use PFC priority 3')
         numbers(combination.get('RX_INTERVAL', '1'), 'read interval', 1, 1024)
         if combination.get('EXPECT_PAUSE', 'receivers') not in ('receivers', 'senders', 'both'):
             raise ValueError('EXPECT_PAUSE must be receivers, senders or both')
@@ -154,6 +159,25 @@ def main(directory):
         if set(combination) != {'TARGET'} or combination['TARGET'] not in TARGETS:
             raise ValueError('unexpected emulation build combination {}'.format(sorted(combination.items())))
     print('emu-build: {} jobs'.format(len(builds)))
+    builds = list(groups(directory / 'dcmac-build.txt'))
+    versions = {('2024.2', '2.5'), ('2025.1', '3.0')}
+    for combination in builds:
+        if set(combination) != {'TOOLCHAIN', 'DCMAC', 'BUILD_CPUS'}:
+            raise ValueError('unexpected DCMAC build keys')
+        if (combination['TOOLCHAIN'], combination['DCMAC']) not in versions or combination['BUILD_CPUS'] != '8':
+            raise ValueError('unsupported DCMAC build configuration')
+    runs = list(groups(directory / 'dcmac-run.txt'))
+    for combination in runs:
+        build = {key: combination[key] for key in ('TOOLCHAIN', 'DCMAC', 'BUILD_CPUS')}
+        if build not in builds or set(combination) != set(build) | {'PROFILE', 'PAUSE', 'FPGA_NODE'}:
+            raise ValueError('DCMAC runs must resolve to exactly one declared build')
+        if combination['PROFILE'] not in {'functional', 'performance', 'continuous'}:
+            raise ValueError('unknown DCMAC profile')
+        if combination['DCMAC'] == '2.5' and combination['PROFILE'] != 'functional':
+            raise ValueError('DCMAC 2.5 runs functional coverage only')
+        if combination['FPGA_NODE'] != 'fpga1607' or combination['PAUSE'] != '3':
+            raise ValueError('DCMAC uses the cabled V80 with PFC priority 3')
+    print('dcmac-build: {} jobs, dcmac-run: {} jobs'.format(len(builds), len(runs)))
 
 
 if __name__ == '__main__':

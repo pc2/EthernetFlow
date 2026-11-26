@@ -1,0 +1,107 @@
+## DCMAC on V80
+
+The V80 runs four 200 Gbit/s ports with 1024 bit application streams at 250 MHz.
+Direct cables connect physical ports 0 and 2, and ports 1 and 3.
+DCMAC 2.5 uses Vivado 2024.2 and runs functional coverage.
+DCMAC 3.0 uses Vivado 2025.1 and also runs the latency, message throughput and continuous transfer measurements.
+Every configuration uses RS544 FEC with PFC priority 3 enabled.
+FEC disabled operation is excluded because receive alignment failed on the current link configuration.
+
+The functional cases cover delivery, padding, beat boundaries, oversize handling, burst depth, transmit gaps, both cable pairs, address filtering, reset recovery, receiver backpressure, delayed receivers and runtime settings.
+The continuous transfer sends 4,294,967,295 frames of 9596 bytes from each port in one kernel invocation.
+Frames exclude the four byte FCS, the native receive limit is 9600 bytes and the FIFO admission reserve is sized for that limit.
+The continuous transfer does not reset the links between frames and reports FEC corrections throughout the run.
+
+```{julia}
+include("dcmac.jl")
+dcmac = load_dcmac_results(ENV["ETHERNET_FLOW_RESULTS_FILE"])
+dcmac_cases = dcmac_summary(dcmac.results)
+CSV.write("data/dcmac-results.csv", dcmac.results)
+CSV.write("data/dcmac-cases.csv", dcmac_cases)
+CSV.write("data/dcmac-status.csv", dcmac.statuses)
+CSV.write("data/dcmac-resources.csv", dcmac.resources)
+CSV.write("data/dcmac-timing.csv", dcmac.timing)
+CSV.write("data/dcmac-sources.csv", dcmac.sources)
+if nrow(dcmac.sources) == 0
+    println("No DCMAC results were collected.")
+else
+    table(dcmac.sources, "DCMAC jobs")
+end
+```
+
+Failed jobs retain their completed measurements and command exit statuses.
+Unavailable jobs have no measurements and are never counted as passing tests.
+Expected drops and marked oversize frames are judged by each benchmark's explicit expectation.
+
+```{julia}
+if nrow(dcmac.statuses) > 0
+    table(dcmac.statuses, "DCMAC command results")
+end
+if nrow(dcmac_cases) > 0
+    table(dcmac_cases, "DCMAC cases")
+end
+```
+
+```{julia}
+if nrow(dcmac_cases) > 0
+    frames = dcmac_cases[(endswith.(dcmac_cases.test, "/bidir") .| endswith.(dcmac_cases.test, "/maximum_frames")) .&
+        (dcmac_cases.failed .== 0) .& (dcmac_cases.state .== "success"), :]
+    if nrow(frames) > 0
+        fig, ax = figure("Frame size [bytes]", "Minimum receiver throughput [Gbit/s]", xscale=log2)
+        sizes = sort(unique(frames.size))
+        lines!(ax, sizes, 200 .* sizes ./ (sizes .+ WIRE_OVERHEAD_BYTES), color=MUTED, label="200 Gbit/s wire limit")
+        for (index, series) in enumerate(groupby(frames, [:dcmac, :pause]))
+            data = sort(combine(groupby(series, :size), :minimum_gbps => minimum => :gbps), :size)
+            scatterlines!(ax, data.size, data.gbps, color=SERIES[index], label="DCMAC $(series.dcmac[1]), pause $(series.pause[1])")
+        end
+        Legend(fig[1, 2], ax, framevisible=false)
+        display(fig)
+    end
+end
+```
+
+### Message performance
+
+Payload throughput excludes the Ethernet and benchmark headers.
+It is defined for message tests, frame tests report frame throughput separately.
+Latency measures a message and its acknowledgement between the paired ports.
+
+```{julia}
+if nrow(dcmac.results) > 0
+    dcmac_messages = dcmac.results[(dcmac.results.message_bytes .> 0) .& dcmac.results.passed .&
+                             (dcmac.results.state .== "success"), :]
+    if nrow(dcmac_messages) > 0
+        dcmac_message_rates = combine(groupby(dcmac_messages, [:dcmac, :mode, :pause, :size, :message_bytes]),
+            :rx_payload_gbps => minimum => :minimum_payload_gbps,
+            :rx_messages_per_second => minimum => :minimum_messages_per_second,
+            :latency_mean_ns => maximum => :maximum_mean_latency_ns)
+        table(dcmac_message_rates, "DCMAC message performance")
+    end
+end
+```
+
+### Continuous transfer and FEC
+
+```{julia}
+if nrow(dcmac_cases) > 0
+    continuous = dcmac_cases[dcmac_cases.profile .== "continuous", :]
+    nrow(continuous) > 0 && table(continuous, "DCMAC continuous transfer")
+end
+```
+
+### V80 resource use
+
+These totals include the TaPaSCo platform, both DCMAC instances and all eight benchmark kernels.
+They use device capacity as the denominator, the U280 tables report kernel use within the XRT shell instead.
+The collected build reports retain detailed timing and utilization results.
+
+```{julia}
+if nrow(dcmac.resources) > 0
+    table(dcmac.resources, "V80 routed resources")
+end
+if nrow(dcmac.timing) > 0
+    table(dcmac.timing, "V80 routed timing")
+end
+```
+
+[DCMAC measurements](data/dcmac-results.csv), [DCMAC cases](data/dcmac-cases.csv), [DCMAC command status](data/dcmac-status.csv), [DCMAC resources](data/dcmac-resources.csv), [DCMAC timing](data/dcmac-timing.csv), [DCMAC sources](data/dcmac-sources.csv).

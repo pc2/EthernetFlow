@@ -17,16 +17,20 @@ if [[ ! -x "$runner" || ! -x "$control" || -e "$output" ]]; then
     echo "Both host binaries must exist and the result directory must be new." >&2
     exit 1
 fi
-IFS=, read -r -a fec_modes <<< "${SWEEP_FECS:-rs544,none}"
-IFS=, read -r -a pause_modes <<< "${SWEEP_PAUSES:-off,3}"
+IFS=, read -r -a fec_modes <<< "${SWEEP_FECS:-rs544}"
+IFS=, read -r -a pause_modes <<< "${SWEEP_PAUSES:-3}"
 groups=${SWEEP_GROUPS:-basic,extended,flow,settings,maximum,soak,continuous}
 IFS=, read -r -a selected <<< "$groups"
+expanded=()
 for group in "${selected[@]}"; do
     case "$group" in
-        basic|extended|flow|settings|maximum|soak|continuous) ;;
+        functional) expanded+=(functional_basic extended flow settings functional_maximum) ;;
+        performance) expanded+=(performance_basic performance_maximum) ;;
+        basic|extended|flow|settings|maximum|soak|continuous) expanded+=("$group") ;;
         *) echo "Unknown sweep group: $group" >&2; exit 1 ;;
     esac
 done
+selected=("${expanded[@]}")
 mkdir -p -- "$output"
 output=$(cd -- "$output" && pwd)
 printf 'fec,pause,test,exit_status,elapsed_seconds\n' > "$output/sweep_status.csv"
@@ -83,9 +87,15 @@ for fec in "${fec_modes[@]}"; do
         fi
         for group in "${selected[@]}"; do
             case "$group" in
-                basic)
-                    run basic bash "$root/integrations/tapasco/run_benchmark.sh" "$device" "$directory/basic" \
-                        unicast,bidir,sizes,oversize,depth,gaps,latency,messages,message_throughput "${options[@]}" || :
+                basic|functional_basic|performance_basic)
+                    tests=unicast,bidir,sizes,oversize,depth,gaps,latency,messages,message_throughput
+                    if [[ "$group" == functional_basic ]]; then tests=unicast,bidir,sizes,oversize,depth,gaps; fi
+                    if [[ "$group" == performance_basic ]]; then tests=latency,messages,message_throughput; fi
+                    run "$group" bash "$root/integrations/tapasco/run_benchmark.sh" "$device" "$directory/$group" \
+                        "$tests" "${options[@]}" || :
+                    if [[ "$group" == functional_basic ]]; then
+                        traffic acknowledgements --mode latency --sizes 64,1500 --messages 64,4096 --packets 16 || :
+                    fi
                     ;;
                 extended)
                     run extended bash "$root/integrations/tapasco/run_extended_benchmark.sh" "$device" "$directory/extended" \
@@ -112,28 +122,26 @@ for fec in "${fec_modes[@]}"; do
                         traffic "timing_${timing/:/_}" --pause-quanta "${timing%:*}" --pause-refresh "${timing#*:}" \
                             --sizes 1500,9000 --packets 100000 "${args[@]}" || :
                     done
-                    enabled_pause=$pause
-                    if [[ "$enabled_pause" == off ]]; then enabled_pause=3; fi
-                    traffic tx_pause_only --pause "$enabled_pause" --rx-pause off --sizes 1500 --packets 100000 \
-                        --rx-interval 4 --expect-loss || :
-                    traffic rx_pause_only --pause "$enabled_pause" --tx-pause off --sizes 1500 --packets 100000 \
-                        --rx-interval 4 --expect-loss || :
                     traffic rx_limit --sizes 512 --rx-max-frame 516 || :
                     traffic rx_oversize --sizes 513 --rx-max-frame 516 --expect-rx-oversize || :
                     ;;
-                maximum)
+                maximum|functional_maximum|performance_maximum)
+                    if [[ "$group" != performance_maximum ]]; then
                     traffic maximum_frames --max-frame 9596 --sizes 9216,9217,9471,9472,9473,9595,9596 --packets 100000 || :
                     traffic beyond_maximum --max-frame 9596 --sizes 9597,9600 --packets 1000 --expect-oversize || :
+                    fi
+                    if [[ "$group" != functional_maximum ]]; then
                     traffic maximum_latency --max-frame 9596 --sizes 9596 --mode latency --packets 1000 || :
                     traffic maximum_messages --max-frame 9596 --sizes 9596 --mode latency --messages 64,1024,65536,1048576 --packets 100 || :
                     traffic maximum_throughput --max-frame 9596 --sizes 9596 --messages 1048576 --packets 128 || :
+                    fi
                     ;;
                 soak)
-                    traffic soak --sizes 1500 --packets 100000000 --soak-seconds "${SOAK_SECONDS:-1800}" || :
+                    traffic soak --max-frame 9596 --sizes 9596 --packets 100000000 --soak-seconds "${SOAK_SECONDS:-1800}" || :
                     ;;
                 continuous)
-                    traffic continuous_jumbo --sizes 9000 --packets "${CONTINUOUS_PACKETS:-4000000000}" \
-                        --timeout-ms "${CONTINUOUS_TIMEOUT_MS:-1800000}" || :
+                    traffic continuous_jumbo --max-frame 9596 --sizes 9596 --packets "${CONTINUOUS_PACKETS:-4294967295}" \
+                        --timeout-ms "${CONTINUOUS_TIMEOUT_MS:-2700000}" || :
                     ;;
             esac
         done

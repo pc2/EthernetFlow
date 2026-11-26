@@ -17,7 +17,8 @@ if (( $# > 3 )) || [[ "$toolchain" != 2024.2 && "$toolchain" != 2025.1 ]]; then
     echo "Choose Vivado 2024.2 or 2025.1 as the optional third argument." >&2
     exit 1
 fi
-work="$source_root/build/tapasco-benchmark-$SLURM_JOB_ID"
+work=${ETHERNETFLOW_BUILD_DIR:-"$source_root/build/tapasco-benchmark-$SLURM_JOB_ID"}
+work=$(realpath -m -- "$work")
 if [[ -e "$work" ]]; then
     echo "The build directory already exists: $work" >&2
     exit 1

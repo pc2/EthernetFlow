@@ -52,3 +52,26 @@ if nrow(messages) > 0
     table(rows, "Messages per frame size and payload")
 end
 ```
+
+### Streaming messages
+
+The message throughput cases send without waiting for acknowledgements.
+Payload throughput excludes the Ethernet and benchmark headers and uses the receiver's active cycle count.
+Only complete messages from passing receivers contribute to these measurements.
+
+```{julia}
+if nrow(result.results) > 0
+    streaming = result.results[(result.results.label .== "message_throughput") .&
+        receiver.(result.results.role) .& (result.results.ok .== 1) .& (result.results.recv_bytes .> 0), :]
+    if nrow(streaming) > 0
+        streaming.payload_gbps = streaming.device_gbps .* streaming.message_bytes .* streaming.recv_frames ./
+            streaming.message_frames ./ streaming.recv_bytes
+        streaming.messages_per_second = streaming.payload_gbps .* 1e9 ./ (8 .* streaming.message_bytes)
+        rates = combine(groupby(streaming, [:topology, :size, :message_bytes]),
+            :payload_gbps => minimum => :minimum_payload_gbps,
+            :messages_per_second => minimum => :minimum_messages_per_second)
+        table(rates, "CMAC streaming messages")
+        CSV.write("data/cmac-message-throughput.csv", rates)
+    end
+end
+```

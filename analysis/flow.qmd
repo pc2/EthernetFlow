@@ -5,9 +5,7 @@ Loopback pauses its own sender, switched traffic pauses the switch and then the 
 
 | Test | Load and expected result |
 | ---- | ---- |
-| `pause` | Global pause keeps slow loopback receivers lossless. |
 | `pfc` | Priority 3 keeps slow loopback and switch receivers lossless. |
-| `nopause` | Slow loopback receivers lose frames without flow control. |
 | `pfc_incast` | Priority 3 keeps two switch senders into one full speed receiver lossless. |
 | `late_receiver` | Priority 3 keeps loopback and switch receivers lossless during the delayed start. |
 

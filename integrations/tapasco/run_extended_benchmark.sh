@@ -123,7 +123,7 @@ for test in "${selected[@]}"; do
             done
             ;;
         continuous)
-            traffic continuous_jumbo --sizes 9000 --packets 4000000000 --timeout-ms 1800000
+            traffic continuous_jumbo --max-frame 9596 --sizes 9596 --packets 4294967295 --timeout-ms 2700000
             ;;
         *) echo "Unknown extended cable test: $test" >&2; exit 1 ;;
     esac

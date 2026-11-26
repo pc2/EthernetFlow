@@ -1,0 +1,14 @@
+# Both versions run the functional cases with PFC priority three enabled.
+TOOLCHAIN=2024.2
+DCMAC=2.5
+BUILD_CPUS=8
+PROFILE=functional
+PAUSE=3
+FPGA_NODE=fpga1607
+
+TOOLCHAIN=2025.1
+DCMAC=3.0
+BUILD_CPUS=8
+PROFILE=functional,performance,continuous
+PAUSE=3
+FPGA_NODE=fpga1607

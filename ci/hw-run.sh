@@ -30,11 +30,11 @@ if [[ "$TOPOLOGY" == switch ]]; then slow_expect=receivers; fi
 case "$TEST" in
   check_link) mode=unicast; host_args+=(--check-link) ;;
   unicast|sizes|depth) mode=unicast ;;
-  bidir) mode=bidir ;;
+  bidir|message_throughput) mode=bidir ;;
   # A pause of 64 kernel cycles after every 16 frames lets the TX FIFO run empty.
   gaps) mode=bidir; host_args+=(--gap-frames 16 --gap-cycles 64) ;;
   soak)
-    mode=bidir; timeout_ms=1800000; wall=55m
+    mode=bidir; timeout_ms=5400000; wall=100m
     # Without FEC a link damages a few frames in a billion, the soak passes them when the MAC flagged them.
     if [[ "$fec" == none ]]; then host_args+=(--tolerate-link-errors); fi ;;
   incast) mode=incast ;;
@@ -60,6 +60,8 @@ ports=1
 if [[ "$port_list" == *1* ]]; then ports=2; fi
 if [[ "${STRICT:-0}" == 1 ]]; then host_args+=(--strict); fi
 host_args+=(--fec "$fec")
+if [[ -n ${MAX_FRAME:-} ]]; then host_args+=(--max-frame "$MAX_FRAME"); fi
+if [[ -n ${PAUSE:-} ]]; then host_args+=(--pause "$PAUSE"); fi
 
 # A card that does not come back from the reset keeps xbutil retrying, so the reset step is bounded.
 timeout --signal=TERM --kill-after=30s 5m "${mpi[@]}" bash "$CI_PROJECT_DIR/test/scripts/rank.sh" reset 2>&1 | tee reset.log

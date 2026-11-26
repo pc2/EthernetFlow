@@ -20,9 +20,9 @@ make -C "$CI_PROJECT_DIR" -n ethernet_hw ethernet_hw_emu ethernet_sw_emu BUILD_D
 make -n -f "$CI_PROJECT_DIR/ethernet_flow.mk" ETHERNET_FLOW_DIR="$CI_PROJECT_DIR" ethernet_flow_hw MAKE=true 2>&1 | tee -a library.log
 # The testbenches run in xsim from the job directory, the define file comes from the build directory.
 make -f "$CI_PROJECT_DIR/Makefile" BUILD_DIR="$PWD/ethernet-flow" \
-  run_control_s_axi_tb run_padding_tb run_pause_tb run_filter_tb run_tx_guard_tb run_register_slice_tb run_link_tb run_drp_tb run_hw_emu_tb 2>&1 | tee testbench.log
-# xsim exits with status zero after $fatal, so the log decides, each of the nine testbenches prints one PASS line.
-if grep -q '^Fatal:' testbench.log || [[ "$(grep -c '^PASS: ' testbench.log)" -ne 9 ]]; then
+  run_control_s_axi_tb run_padding_tb run_pause_tb run_filter_tb run_tx_guard_tb run_register_slice_tb run_link_tb run_drp_tb run_hw_emu_tb run_io_tb 2>&1 | tee testbench.log
+# Each testbench must print its PASS line, Xsim can return zero after a fatal error.
+if grep -q '^Fatal:' testbench.log || [[ "$(grep -c '^PASS: ' testbench.log)" -ne 10 ]]; then
   echo "a testbench failed, see testbench.log" >&2
   exit 1
 fi

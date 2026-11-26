@@ -1,4 +1,4 @@
-# EthernetFlow: library checks and the validation on FPGAs (Xilinx U280, Vitis/XRT 2.16).
+# EthernetFlow validates CMAC on Noctua2 and DCMAC on Otus.
 stages:
   - check
   - emu-build
@@ -29,6 +29,12 @@ variables:
   HPC_CI_ON_REMEMBERED_FAILURE: "retry"
   HPC_CI_STORAGE_DIR: "/scratch/hpc-prf-devccl/router/ethernet/storage"
 
+  OTUS_ACCOUNT: "hpc-prf-devccl"
+  HPC_CI_STORAGE_DIR_DCMAC_CHECK: "/scratch/hpc-prf-devccl/ethernet/storage"
+  HPC_CI_STORAGE_DIR_DCMAC_HOST: "/scratch/hpc-prf-devccl/ethernet/storage"
+  HPC_CI_STORAGE_DIR_DCMAC_BUILD: "/scratch/hpc-prf-devccl/ethernet/storage"
+  HPC_CI_STORAGE_DIR_DCMAC_RUN: "/scratch/hpc-prf-devccl/ethernet/storage"
+
   GIT_SUBMODULE_STRATEGY: none
 
 default:
@@ -37,13 +43,13 @@ default:
       aud: https://git.uni-paderborn.de
 
 include:
-  - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/matrix-step@main
+  - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/matrix-step@ed6f5350c02757102843133cb941a882119847ec
     inputs:
       job_name: "check:host"
       stage: "check"
       command_files: "ci/check-host.sh"
       source_paths: >-
-        .gitlab-ci.yml Makefile ethernet_flow.mk boards cmake include hls rtl tcl tools test ci
+        Makefile ethernet_flow.mk boards cmake include hls rtl tcl tools test ci
       env_file: "$PC2_VITIS_ENV"
       precheck_runner_tag: "$PC2_LOCAL_RUNNER_TAG"
       slurm_runner_tag: "$PC2_LOCAL_RUNNER_TAG"
@@ -52,7 +58,7 @@ include:
       extract_paths: "host-build.log kernel-csim.log testbench.log matrix.log"
       failure_paths: "*.log"
 
-  - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/matrix-step@main
+  - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/matrix-step@ed6f5350c02757102843133cb941a882119847ec
     inputs:
       job_name: "emu-build"
       stage: "emu-build"
@@ -69,7 +75,7 @@ include:
       publish_paths: "ethernet_flow_test_*.xclbin emconfig.json ethernet_switch"
       failure_paths: "*.log"
 
-  - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/matrix-step@main
+  - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/matrix-step@ed6f5350c02757102843133cb941a882119847ec
     inputs:
       job_name: "emu-run"
       stage: "emu-run"
@@ -88,7 +94,7 @@ include:
       extract_paths: "results.csv"
       failure_paths: "*.log *.csv run/switch.log"
 
-  - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/matrix-step@main
+  - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/matrix-step@ed6f5350c02757102843133cb941a882119847ec
     inputs:
       job_name: "hw-build"
       stage: "hw-build"
@@ -105,7 +111,7 @@ include:
       extract_paths: "_x_link/**/*timing_summary*.rpt _x_link/**/*_util_routed.rpt _x_link/**/*_timing_routed.tsv _x_link/**/*_cdc*_routed.rpt"
       failure_paths: "*.log *.jou"
 
-  - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/matrix-step@main
+  - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/matrix-step@ed6f5350c02757102843133cb941a882119847ec
     inputs:
       job_name: "hw-run"
       stage: "hw-run"
@@ -124,10 +130,73 @@ include:
       extract_paths: "*.csv"
       failure_paths: "*.log *.csv"
 
-  - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/collect@main
+  - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/matrix-step@ed6f5350c02757102843133cb941a882119847ec
+    inputs:
+      job_name: "dcmac-check"
+      stage: "check"
+      command_files: "ci/dcmac-check.sh"
+      failure_policy: "fail"
+      env_file: "ci/tapasco-env.sh"
+      precheck_runner_tag: "otus-shell"
+      matrix_file: "ci/matrix/dcmac-build.txt"
+      source_paths: "Makefile boards include/EthernetFlowFrame.hpp rtl tcl test/hls test/scripts/check_kernels.sh integrations/tapasco/ethernetflow.tcl integrations/tapasco/check_bd.tcl integrations/tapasco/prepare_toolflow.sh integrations/tapasco/patches"
+      slurm_runner_tag: "otus-slurm"
+      slurm_parameters: "-A $OTUS_ACCOUNT -p normal -t 00:30:00 -n 1 --cpus-per-task=8 --mem=32G"
+      publish_paths: "*.log"
+      extract_paths: "*.log"
+      failure_paths: "*.log bd-check/**/*.log"
+
+  - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/matrix-step@ed6f5350c02757102843133cb941a882119847ec
+    inputs:
+      job_name: "dcmac-host"
+      stage: "check"
+      command_files: "ci/dcmac-host.sh"
+      failure_policy: "fail"
+      env_file: "ci/tapasco-env.sh"
+      precheck_runner_tag: "otus-shell"
+      source_paths: "integrations/tapasco/control integrations/tapasco/run_benchmark.sh integrations/tapasco/run_extended_benchmark.sh integrations/tapasco/run_sweep.sh test/scripts/check_tapasco_sweep.sh ci/check_matrix.py ci/matrix"
+      slurm_runner_tag: "otus-shell"
+      publish_paths: "bin *.log"
+      extract_paths: "*.log"
+      failure_paths: "*.log"
+
+  - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/matrix-step@ed6f5350c02757102843133cb941a882119847ec
+    inputs:
+      job_name: "dcmac-build"
+      stage: "hw-build"
+      command_files: "ci/dcmac-build.sh"
+      failure_policy: "fail"
+      env_file: "ci/tapasco-env.sh"
+      precheck_runner_tag: "otus-shell"
+      matrix_file: "ci/matrix/dcmac-build.txt"
+      source_paths: "rtl/core rtl/mac/dcmac include/EthernetFlowFrame.hpp test/hls test/scripts/check_kernels.sh integrations/tapasco/ethernetflow.tcl integrations/tapasco/benchmark.tcl integrations/tapasco/prepare_benchmark.tcl integrations/tapasco/build_benchmark.sh integrations/tapasco/prepare_toolflow.sh integrations/tapasco/patches"
+      slurm_runner_tag: "otus-slurm"
+      slurm_parameters: "-A $OTUS_ACCOUNT -p normal -t 08:00:00 -n 1 --cpus-per-task={BUILD_CPUS} --mem=128G"
+      publish_paths: "ethernetflow.pdi image-status.json image.sha256 toolchain.txt reports"
+      extract_paths: "image-status.json image.sha256 toolchain.txt reports/*"
+      failure_paths: "synthesis/**/*.log synthesis/**/*.jou synthesis/**/*.rpt synthesis/toolchain.txt"
+
+  - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/matrix-step@ed6f5350c02757102843133cb941a882119847ec
+    inputs:
+      job_name: "dcmac-run"
+      stage: "hw-run"
+      command_files: "ci/dcmac-run.sh"
+      failure_policy: "fail"
+      env_file: "ci/tapasco-env.sh"
+      precheck_runner_tag: "otus-shell"
+      matrix_file: "ci/matrix/dcmac-run.txt"
+      source_paths: "integrations/tapasco/run_sweep.sh integrations/tapasco/run_benchmark.sh integrations/tapasco/run_extended_benchmark.sh"
+      slurm_runner_tag: "otus-slurm"
+      upstream_inputs: "dcmac-build,paths=ethernetflow.pdi image-status.json image.sha256,dest=image;dcmac-host,paths=bin,dest=host"
+      slurm_parameters: "-A $OTUS_ACCOUNT -p fpga -w {FPGA_NODE} --constraint=v80_tapasco_2026-08-31_a6263a01ba53 --exclusive -N 1 -n 1 --cpus-per-task=8 --mem=32G -t 01:30:00"
+      publish_paths: "results *.log"
+      extract_paths: "results/**/*.csv results/**/*.txt *.log"
+      failure_paths: "results *.log"
+
+  - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/collect@ed6f5350c02757102843133cb941a882119847ec
     inputs:
       base_job_name: ".ethernet-flow-results"
-      index_glob: "hw-build-index.json hw-run-index.json emu-run-index.json"
+      index_glob: "hw-build-index.json hw-run-index.json emu-run-index.json dcmac-check-index.json dcmac-host-index.json dcmac-build-index.json dcmac-run-index.json"
       mode: "both"
       staging_dir: "collected"
       include_failed: true
@@ -207,11 +276,65 @@ hw-run:
     - job: hw-run-precheck
       artifacts: true
 
+.otus_storage:
+  variables:
+    HPC_CI_STORAGE_DIR: "/scratch/hpc-prf-devccl/ethernet/storage"
+
+dcmac-check-precheck:
+  extends: [.branch_pipeline_only, .otus_storage]
+  needs: []
+
+dcmac-check:
+  extends: [.branch_pipeline_only, .otus_storage]
+
+dcmac-host-precheck:
+  extends: [.branch_pipeline_only, .otus_storage]
+  needs: []
+
+dcmac-host:
+  extends: [.branch_pipeline_only, .otus_storage]
+
+dcmac-build-precheck:
+  extends: [.hw_only, .otus_storage]
+  needs: ["dcmac-check", "dcmac-host"]
+
+dcmac-build:
+  extends: [.hw_only, .otus_storage]
+
+dcmac-run-precheck:
+  extends: [.hw_run_only, .otus_storage]
+  needs:
+    - job: dcmac-build-precheck
+      artifacts: true
+    - job: dcmac-build
+      artifacts: false
+    - job: dcmac-host-precheck
+      artifacts: true
+    - job: dcmac-host
+      artifacts: false
+
+dcmac-run:
+  extends: [.hw_run_only, .otus_storage]
+
 eval:
   extends: [.ethernet-flow-results, .hw_run_only]
+  rules: &report_rules
+    - if: '$CI_COMMIT_TAG || $SKIP_HW == "true" || $SKIP_HW_RUN == "true"'
+      when: never
+    - if: '$CI_COMMIT_MESSAGE =~ /\[skip hw\]/ || $CI_COMMIT_MESSAGE =~ /\[skip hw-run\]/'
+      when: never
+    - when: always
   stage: eval
-  tags: [$PC2_LOCAL_RUNNER_TAG]
+  tags: [otus-shell]
+  variables:
+    HPC_CI_STORAGE_DIR: "/scratch-n2/hpc-prf-devccl/router/ethernet/storage"
+    HPC_CI_STORAGE_DIR_EXTRACTS: "/scratch/hpc-prf-devccl/ethernet/storage:/scratch-n2/hpc-prf-devccl/router/ethernet/storage"
+    ETHERNET_FLOW_ANALYSIS_CACHE: "/scratch/hpc-prf-devccl/ethernet/storage/analysis"
   dependencies:
+    - dcmac-check-precheck
+    - dcmac-host-precheck
+    - dcmac-build-precheck
+    - dcmac-run-precheck
     - hw-build-precheck
     - emu-run-precheck
     - hw-run-precheck
@@ -226,16 +349,18 @@ eval:
       - collected/**/*
     exclude:
       - collected/**/*.xclbin
+      - collected/**/*.pdi
     when: on_success
     expire_in: 1 month
 
 pages:
   extends: .hw_run_only
+  rules: *report_rules
   stage: eval
   needs:
     - job: eval
       artifacts: true
-  tags: [$PC2_LOCAL_RUNNER_TAG]
+  tags: [otus-shell]
   script:
     - test -d public
   artifacts:

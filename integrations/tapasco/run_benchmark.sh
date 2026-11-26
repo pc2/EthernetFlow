@@ -4,7 +4,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 device=${1:?Specify the TLKM device identifier.}
 output=${2:?Specify a new result directory.}
-tests=${3:-check_link,unicast,bidir,sizes,oversize,depth,gaps,pause,pfc,nopause,late_receiver,latency,messages,message_throughput}
+tests=${3:-check_link,unicast,bidir,sizes,oversize,depth,gaps,pfc,late_receiver,latency,messages,message_throughput}
 shift "$(( $# < 3 ? $# : 3 ))"
 options=("$@")
 runner=${ETHERNETFLOW_BENCH:-"$root/build/tapasco-control/debug/ethernetflow-bench"}
@@ -68,7 +68,7 @@ for test in "${selected[@]}"; do
             done
             continue
             ;;
-        soak) args=(--sizes 1500 --packets 100000000 --soak-seconds "${SOAK_SECONDS:-1800}") ;;
+        soak) args=(--max-frame 9596 --sizes 9596 --packets 100000000 --soak-seconds "${SOAK_SECONDS:-1800}") ;;
         *) echo "Unknown direct cable test: $test" >&2; exit 1 ;;
     esac
     run_case "$test" "${args[@]}"

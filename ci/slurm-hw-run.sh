@@ -26,7 +26,7 @@ tasks_per_node=$((RUN_RANKS < 3 ? RUN_RANKS : 3))
 nodes=$(((RUN_RANKS + 2) / 3))
 allocation_tasks=$((nodes * tasks_per_node))
 walltime=00:30:00
-if [[ "$TEST" == soak ]]; then walltime=01:00:00; fi
+if [[ "$TEST" == soak ]]; then walltime=02:00:00; fi
 # The fpga partition allocates whole nodes, so the fixed links jobs on one node run one at a time.
 # Jacamar sets the job name itself and rejects -J.
 printf '{"args":"-A %s -p fpga -t %s -N %s -n %s --ntasks-per-node=%s --distribution=plane=%s --constraint=xilinx_u280_xrt2.16 %s","skip":false}\n' \

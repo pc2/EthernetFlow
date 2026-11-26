@@ -83,3 +83,11 @@ vivado -mode batch -source integrations/tapasco/check_bd.tcl -tclargs /path/to/t
 
 The [benchmark build](benchmarks.md#image-build) performs full implementation and retains timing, clock, CDC and utilization reports.
 Block design validation and behavioral simulation do not establish routed timing or physical link behavior for a new application.
+
+## CI toolflow preparation
+
+CI uses the installed `v80_tapasco_2026-08-31_a6263a01ba53` module and its matching runtime.
+`prepare_toolflow.sh` copies its Vivado toolflow into a new workspace, applies the versioned patch and installs the plugin loader.
+The patch targets TaPaSCo commit `a6263a01ba537245d0fc14308bba3cf56aa11b97`, a mismatch fails preparation.
+The module installation is never modified.
+The [general CI description](../../README.md#repository-testbenches-and-ci) covers the hardware matrix and combined report.

@@ -25,7 +25,7 @@ const OPTIONAL_COLUMNS = [
     :cmac_rsfec_codewords => missing, :cmac_rsfec_corrected => missing, :cmac_rsfec_uncorrected => missing,
 ]
 # One case is one burst configuration of one test on one topology.
-const CASE = [:label, :topology, :ranks, :size, :message_bytes, :packets, :iterations]
+const CASE = [:label, :topology, :ranks, :size, :message_bytes, :packets, :iterations, :pause]
 # The topologies of the matrix in the order of the plots and tables.
 const TOPOLOGIES = ["switch", "loopback", "pair", "direct"]
 # The flow control tests in the order of their chapter, slow or late receivers with and without pause.
@@ -70,10 +70,11 @@ function pause_name(value)
 end
 
 # A result directory must stay inside the collection.
-function result_directory(root, result)
+function result_directory(root, result; include_failed=false)
     local_result = get(result, "local", nothing)
     local_result isa AbstractDict || return nothing
-    get(local_result, "kind", "") == "success" || return nothing
+    state = get(local_result, "kind", "")
+    (state == "success" || (include_failed && state == "failure")) || return nothing
     path = get(local_result, "result_path", nothing)
     isnothing(path) && return nothing
     directory = realpath(joinpath(root, path))

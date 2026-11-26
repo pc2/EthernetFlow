@@ -2,7 +2,7 @@
 
 The commands in this guide run from the EthernetFlow repository.
 They require the [TaPaSCo plugin](README.md), its four port image and exclusive access to one allocated FPGA.
-The runtime sweep uses PFC priority three or pause disabled by default.
+The runtime sweep uses PFC priority three enabled by default.
 
 ## Image build
 
@@ -80,7 +80,7 @@ Host completion polling has a deadline, an active kernel after a timeout require
 
 ## Direct cable suite
 
-The direct cable suite covers link checks, unicast, bidirectional traffic, frame sizes, oversized frames, burst depths, gaps, global pause, priority pause, expected congestion loss, delayed receivers, frame latency, message latency and message throughput.
+The default direct cable suite covers link checks, unicast, bidirectional traffic, frame sizes, oversized frames, burst depths, gaps, priority pause, delayed receivers, frame latency, message latency and message throughput.
 It needs one allocated FPGA and no Ethernet switch or MPI.
 It stops on the first failed case and retains its CSV and log, suite_status.csv records each completed case and its exit status.
 The optional third argument selects comma separated cases, soak is available separately.
@@ -98,7 +98,7 @@ The suite makes no minimum frame rate assertion.
 
 ## Soak
 
-The soak case defaults to 1800 seconds and repeats bursts of 100 million 1500 byte frames in both directions on both cable pairs.
+The soak case defaults to 1800 seconds and repeats bursts of 100 million 9596 byte frames in both directions on both cable pairs.
 It initializes the links once and preserves link state between bursts, with brief gaps while the host prepares the next burst.
 The final burst may extend the requested duration by up to one host timeout.
 SOAK_SECONDS overrides the duration in seconds.
@@ -141,26 +141,26 @@ The suite records commands, CSV results, logs and device diagnostics, and stops 
 | pairs | Each cable pair separately and both pairs together. |
 | filters | Broadcast acceptance and rejection, wrong destination rejection, promiscuous acceptance and multicast membership. |
 | recovery | Three deliberate receive reset and recovery cycles per physical port, followed by traffic on all four ports. |
-| continuous | One invocation per kernel sending four billion 9000 byte frames per port. |
+| continuous | One invocation per kernel sending 4,294,967,295 frames of 9596 bytes per port. |
 
 Filter rejection requires the exact number of hardware filtered frames and no application receive beats, the receiver ends through its expected idle timeout.
 Multicast membership checks use table entries zero, fifteen and thirty one, including removal and acceptance of all group addresses.
 Recovery tests hold one GT receiver in reset for 50 milliseconds while traffic is stopped, check that other receivers remain aligned, then reset the associated DCMAC receive core and verify every link before sending traffic.
 The shared receive core reset affects both ports on that core, fault history is cleared after this deliberate recovery.
 These resets test software recovery and do not emulate cable removal or physical bit errors.
-The continuous case takes approximately 24 minutes at the measured jumbo throughput, with a 30 minute host deadline.
+The continuous case takes approximately 28 minutes at the measured jumbo throughput, with a 45 minute host deadline.
 It starts each kernel once and samples FEC while traffic runs, progress is logged every 30 seconds.
-The frame count remains below the existing 32 bit kernel limit, the kernels use 64 bit beat, byte and cycle counters.
+The frame count reaches the unsigned 32 bit kernel limit, the kernels use 64 bit beat, byte and cycle counters.
 
 ## Runtime sweep
 
-The default cable sweep runs RS544 and disabled FEC against pause disabled and PFC priority three enabled, giving four configurations.
-The independent receive and transmit pause checks also use PFC priority three by default.
-Global pause and other PFC priorities remain available through an explicit `SWEEP_PAUSES` selection.
-It includes the existing frame, message, latency, throughput, filter, recovery and boundary tests, independent pause enables, timing changes, MAC changes, maximum frames and both truncation paths.
-Congestion tests require lossless delivery with pause enabled and observable frame loss with pause disabled.
+The default cable sweep runs RS544 with PFC priority three enabled.
+Disabled FEC remains selectable through `SWEEP_FECS`, receive alignment on the current links is not validated in that mode.
+Disabled pause, global pause and other PFC priorities remain available through an explicit `SWEEP_PAUSES` selection.
+It includes frame, message, latency, throughput, filter, recovery and boundary tests, pause timing changes, MAC changes, maximum frames and both truncation paths.
+The default congestion tests require pause activity and lossless delivery with slow and delayed receivers.
 Each configuration also runs the burst soak and continuous jumbo benchmarks.
-The defaults include four thirty minute soaks and four continuous runs, approximately three hours and thirty six minutes plus the remaining tests.
+The defaults include one thirty minute soak and one continuous run, approximately one hour plus the remaining tests.
 
 ```fish
 bash integrations/tapasco/run_sweep.sh 0 build/runtime-sweep
@@ -181,7 +181,8 @@ Dry runs validate plans without opening a device and identify themselves in the 
 The script `test/scripts/check_tapasco_sweep.sh` checks failure reporting and abort behavior with simulated process results and a new result directory supplied as its argument.
 
 `SWEEP_FECS` and `SWEEP_PAUSES` select comma separated matrix values.
-`SWEEP_GROUPS` selects any of `basic,extended,flow,settings,maximum,soak,continuous`.
+`SWEEP_GROUPS` selects any of `basic,extended,flow,settings,maximum,soak,continuous`, or the CI profiles `functional` and `performance`.
+The functional profile includes short acknowledgement checks, the performance profile runs the full latency and message measurements.
 `SOAK_SECONDS`, `CONTINUOUS_PACKETS` and `CONTINUOUS_TIMEOUT_MS` adjust the long tests.
 `ETHERNETFLOW_BENCH` and `ETHERNETFLOW_CTL` select host binaries.
 The basic and extended runners also accept benchmark options after their test selection, case specific options take precedence.

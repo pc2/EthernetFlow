@@ -84,7 +84,7 @@ public:
   std::string csv_path = "results.csv";
   std::string link_csv_path = "link.csv";
   std::vector<uint32_t> sizes{1500};
-  std::vector<uint32_t> messages; // Payload bytes of the messages of the latency mode, empty sends single frames.
+  std::vector<uint32_t> messages; // Message payload bytes, empty sends single frames.
   std::vector<uint32_t> packets{1000};
   uint32_t iterations = 1;
   uint32_t ethertype = 0x88B5;
@@ -133,9 +133,9 @@ public:
          cxxopts::value<std::string>()->default_value("unicast"))
         ("s,sizes", "Comma separated frame sizes in bytes including the Ethernet header",
          cxxopts::value<std::string>()->default_value("1500"))
-        ("messages", "Comma separated message payloads in bytes for the latency mode, a message spans as many frames of every frame size as its payload needs and the receiver acknowledges its last frame, unset sends single frames",
+        ("messages", "Comma separated message payloads in bytes, latency acknowledges each message, unicast and bidir stream messages without acknowledgements, unset sends single frames",
          cxxopts::value<std::string>()->default_value(""))
-        ("n,packets", "Comma separated frame counts per burst, message counts in the latency mode",
+        ("n,packets", "Comma separated frame counts per burst, message counts when messages are selected",
          cxxopts::value<std::string>()->default_value("1000"))
         ("i,iterations", "Bursts per case", cxxopts::value<uint32_t>()->default_value("1"))
         ("l,label", "Case label written to the CSV", cxxopts::value<std::string>()->default_value("run"))
@@ -252,7 +252,8 @@ public:
         fail_configuration("frame size " + std::to_string(size) + " is outside " +
                            std::to_string(ethernet_flow_test::MIN_FRAME_BYTES) + " to " +
                            std::to_string(ethernet_flow_test::MAX_FRAME_BYTES) + " bytes");
-    if (!messages.empty() && mode != "latency") fail_configuration("messages need the latency mode");
+    if (!messages.empty() && mode != "latency" && mode != "unicast" && mode != "bidir")
+      fail_configuration("messages need latency, unicast or bidir mode");
     for (uint32_t bytes : messages)
       if (bytes == 0) fail_configuration("messages need a payload");
     for (uint32_t size : sizes)

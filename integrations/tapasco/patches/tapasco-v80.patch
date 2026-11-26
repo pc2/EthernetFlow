@@ -1,0 +1,191 @@
+diff --git a/toolflow/vivado/common/common_2025.1.tcl b/toolflow/vivado/common/common_2025.1.tcl
+index 86445686..509c04df 100644
+--- a/toolflow/vivado/common/common_2025.1.tcl
++++ b/toolflow/vivado/common/common_2025.1.tcl
+@@ -36,4 +36,4 @@ dict set stdcomps   versal_cips      vlnv   "xilinx.com:ip:versal_cips:3.4"
+ dict set stdcomps   axi_noc          vlnv   "xilinx.com:ip:axi_noc:1.1"
+ dict set stdcomps   qdma             vlnv   "xilinx.com:ip:qdma:5.0"
+ dict set stdcomps   mrmac            vlnv   "xilinx.com:ip:mrmac:3.1"
+-dict set stdcomps   dcmac            vlnv   "xilinx.com:ip:dcmac:2.2"
++dict set stdcomps   dcmac            vlnv   "xilinx.com:ip:dcmac:3.0"
+diff --git a/toolflow/vivado/common/ip.tcl b/toolflow/vivado/common/ip.tcl
+index 90f7b779..3507ce2c 100644
+--- a/toolflow/vivado/common/ip.tcl
++++ b/toolflow/vivado/common/ip.tcl
+@@ -586,7 +586,18 @@ namespace eval ::tapasco::ip {
+             set kid [dict get [::tapasco::get_composition] $kind id]
+             set vlnv [dict get [::tapasco::get_composition] $kind vlnv]
+ 
+-		    set intfinfo [tapasco::call_plugins "status-core-interface" $vlnv $intf]
++            set intfinfo {}
++            foreach resolver [tapasco::get_plugins "status-core-interface"] {
++              set resolved [{*}$resolver $vlnv $intf]
++              if {$resolved eq {}} {continue}
++              if {[llength $resolved] != 2} {
++                error "A status interface resolver must return a kernel identifier and VLNV."
++              }
++              if {$intfinfo ne {} && $intfinfo ne $resolved} {
++                error "Conflicting status interface identities for $intf."
++              }
++              set intfinfo $resolved
++            }
+ 		    if { $intfinfo != {} } {
+ 				set kid  [lindex $intfinfo 0]
+ 				set vlnv [lindex $intfinfo 1]
+diff --git a/toolflow/vivado/platform/common/plugins/sfpplus.tcl b/toolflow/vivado/platform/common/plugins/sfpplus.tcl
+index 07325cee..d507b217 100644
+--- a/toolflow/vivado/platform/common/plugins/sfpplus.tcl
++++ b/toolflow/vivado/platform/common/plugins/sfpplus.tcl
+@@ -36,6 +36,7 @@ if {[tapasco::is_feature_enabled "SFPPLUS"]} {
+   proc create_custom_subsystem_network {{args {}}} {
+ 
+     set ports [sfpplus::parse_configuration false]
++    set sfpplus::connected_ports $ports
+     set port_names [dict keys $ports]
+ 
+     set physical_ports [sfpplus::get_physical_port_dict $ports]
+@@ -656,6 +657,10 @@ namespace eval sfpplus {
+   # @param port the port the interface is connected to
+   # @param direction 'rx' for recieving, 'tx' for transmitting
+   proc connect_clock_pe_sync {interface port direction} {
++    # EthernetFlow crosses to the application clock inside its packet FIFOs.
++    if {[::tapasco::is_feature_enabled ETHERNETFLOW]} {
++      return
++    }
+     set PE [get_bd_cells -of_objects [get_bd_intf_pins $interface]]
+     # Check number of clocks
+     set clks [get_bd_pins -of_objects $PE -filter {type == clk}]
+diff --git a/toolflow/vivado/platform/versal/plugins/dcmac.tcl b/toolflow/vivado/platform/versal/plugins/dcmac.tcl
+index e3a3fb11..df8fcb80 100644
+--- a/toolflow/vivado/platform/versal/plugins/dcmac.tcl
++++ b/toolflow/vivado/platform/versal/plugins/dcmac.tcl
+@@ -228,7 +228,7 @@ namespace eval dcmac {
+         # already connected because it is connected to gt_quad_base/apb3presetn
+         #connect_bd_net [get_bd_pins $rstn_in] [get_bd_pins $dcmac/s_axi_aresetn] 
+ 
+-        set preamble [create_bd_cell -type inline_hdl -vlnv xilinx.com:inline_hdl:ilconstant:1.0 ilconstant_0]
++        set preamble [create_bd_cell -type inline_hdl -vlnv xilinx.com:inline_hdl:ilconstant:1.0 tx_preamble]
+         set_property -dict [list \
+             CONFIG.CONST_VAL {0x55555555555555} \
+             CONFIG.CONST_WIDTH {56} \
+@@ -256,12 +256,26 @@ namespace eval dcmac {
+ 
+         connect_bd_net [get_bd_pins $rst_axis] [get_bd_pins $dcmac/rx_core_reset]
+         connect_bd_net [get_bd_pins $rst_axis] [get_bd_pins $dcmac/tx_core_reset]
+-        connect_bd_net [get_bd_pins $rst_axis] [get_bd_pins $dcmac/gt_reset_all_in]
++        if {[get_property VLNV [get_bd_cells $dcmac]] eq "xilinx.com:ip:dcmac:3.0"} {
++            connect_bd_net [get_bd_pins $rst_axis_6] [get_bd_pins $dcmac/gt_reset_all_in]
++        } else {
++            connect_bd_net [get_bd_pins $rst_axis] [get_bd_pins $dcmac/gt_reset_all_in]
++        }
+ 
+         connect_bd_net [get_bd_pins $rst_axis_6] [get_bd_pins $dcmac/rx_channel_flush]
+         connect_bd_net [get_bd_pins $rst_axis_6] [get_bd_pins $dcmac/rx_serdes_reset]
+         connect_bd_net [get_bd_pins $rst_axis_6] [get_bd_pins $dcmac/tx_serdes_reset]
+         connect_bd_net [get_bd_pins $rst_axis_6] [get_bd_pins $dcmac/tx_channel_flush]
++
++        set ethernetflow [::tapasco::is_feature_enabled ETHERNETFLOW]
++        set active_ports {}
++        if {$ethernetflow} {
++            ::platform::ethernetflow::create_shared $dcmac $dcmac_idx $clk_axis $rstn_axis $rst_axis
++            create_bd_pin -dir O -type clk application_clk
++            create_bd_pin -dir O -type rst application_aresetn
++            connect_bd_net [get_bd_pins axi_aclk] [get_bd_pins application_clk]
++            connect_bd_net [get_bd_pins axi_aresetn] [get_bd_pins application_aresetn]
++        }
+             
+         set lane_offset 0
+         set port_offset 0
+@@ -270,14 +284,19 @@ namespace eval dcmac {
+             set lane_count [expr $port_count * 2]
+             set axis_idx [lindex $axis $i]
+             set mode [lindex $modes $i]
+-            set adapter_rx [create_bd_cell -type ip -vlnv esa.informatik.tu-darmstadt.de:user:DcMacAdapterRx$mode:1.0 DcMacAdapterRx_$lane_offset]
+-            set adapter_tx [create_bd_cell -type ip -vlnv esa.informatik.tu-darmstadt.de:user:DcMacAdapterTx$mode:1.0 DcMacAdapterTx_$lane_offset]
+-            connect_bd_net [get_bd_pins $clk_axis] [get_bd_pins $adapter_rx/aclk]
+-            connect_bd_net [get_bd_pins $clk_axis] [get_bd_pins $adapter_tx/aclk]
+-            connect_bd_net [get_bd_pins $rstn_axis] [get_bd_pins $adapter_rx/aresetn]
+-            connect_bd_net [get_bd_pins $rstn_axis] [get_bd_pins $adapter_tx/aresetn]
+-            connect_rx_adapter $dcmac $adapter_rx $port_offset $lane_offset $lane_count $axis_idx
+-            connect_tx_adapter $dcmac $adapter_tx $port_offset $lane_offset $lane_count $axis_idx
++            if {$ethernetflow} {
++                ::platform::ethernetflow::create_port $dcmac $dcmac_idx $port_offset $lane_offset $axis_idx $clk_axis $rstn_axis
++                lappend active_ports $port_offset
++            } else {
++                set adapter_rx [create_bd_cell -type ip -vlnv esa.informatik.tu-darmstadt.de:user:DcMacAdapterRx$mode:1.0 DcMacAdapterRx_$lane_offset]
++                set adapter_tx [create_bd_cell -type ip -vlnv esa.informatik.tu-darmstadt.de:user:DcMacAdapterTx$mode:1.0 DcMacAdapterTx_$lane_offset]
++                connect_bd_net [get_bd_pins $clk_axis] [get_bd_pins $adapter_rx/aclk]
++                connect_bd_net [get_bd_pins $clk_axis] [get_bd_pins $adapter_tx/aclk]
++                connect_bd_net [get_bd_pins $rstn_axis] [get_bd_pins $adapter_rx/aresetn]
++                connect_bd_net [get_bd_pins $rstn_axis] [get_bd_pins $adapter_tx/aresetn]
++                connect_rx_adapter $dcmac $adapter_rx $port_offset $lane_offset $lane_count $axis_idx
++                connect_tx_adapter $dcmac $adapter_tx $port_offset $lane_offset $lane_count $axis_idx
++            }
+             connect_bd_net [get_bd_pins $preamble/dout] [get_bd_pins $dcmac/tx_preamblein_$port_offset]
+ 
+             for { set j 0 } { $j < $lane_count } { incr j } {
+@@ -286,25 +305,47 @@ namespace eval dcmac {
+                 connect_bd_net [get_bd_pins $rst_axis] [get_bd_pins $dcmac/gt_reset_tx_datapath_in_$l]
+             }
+             
+-            connect_bd_net [get_bd_pins /network/sfp_tx_clock_$axis_idx] [get_bd_pins /network/dcmac${dcmac_idx}/axis_clk] 
+-            connect_bd_net [get_bd_pins /network/sfp_rx_clock_$axis_idx] [get_bd_pins /network/dcmac${dcmac_idx}/axis_clk] 
+-            connect_bd_net [get_bd_pins /network/sfp_tx_resetn_$axis_idx] [get_bd_pins /network/dcmac${dcmac_idx}/axis_aresetn] 
+-            connect_bd_net [get_bd_pins /network/sfp_rx_resetn_$axis_idx] [get_bd_pins /network/dcmac${dcmac_idx}/axis_aresetn] 
++            if {$ethernetflow} {
++                set stream_clk [get_bd_pins application_clk]
++                set stream_rst_n [get_bd_pins application_aresetn]
++            } else {
++                set stream_clk [get_bd_pins /network/dcmac${dcmac_idx}/axis_clk]
++                set stream_rst_n [get_bd_pins /network/dcmac${dcmac_idx}/axis_aresetn]
++            }
++            connect_bd_net [get_bd_pins /network/sfp_tx_clock_$axis_idx] $stream_clk
++            connect_bd_net [get_bd_pins /network/sfp_rx_clock_$axis_idx] $stream_clk
++            connect_bd_net [get_bd_pins /network/sfp_tx_resetn_$axis_idx] $stream_rst_n
++            connect_bd_net [get_bd_pins /network/sfp_rx_resetn_$axis_idx] $stream_rst_n
+ 
+             incr lane_offset $lane_count
+             incr port_offset $port_count
+         }
+ 
++        if {$ethernetflow} {
++            ::platform::ethernetflow::finish_shared $dcmac $active_ports $rst_axis
++        }
++
+         current_bd_instance $prev_bd_instance
+     }
+ 
++    proc core_vlnv {} {
++        foreach version {3.0 2.5} {
++            set vlnv xilinx.com:ip:dcmac:$version
++            if {[llength [get_ipdefs -quiet $vlnv]] == 1} {return $vlnv}
++        }
++        error "DCMAC 2.5 or 3.0 is required, use Vivado 2024.2 or 2025.1."
++    }
++
+     proc create_core { name location frequency modes enabled } {
+-        #set modes [convert_mode $modes]
+ 
+         set old_bd_cells [get_bd_cells]
+ 
+-        set dcmac [create_bd_cell -type ip -vlnv xilinx.com:ip:dcmac:2.5 $name]
+-        #set dcmac [tapasco::ip::create_dcmac "$name"]
++        set vlnv [core_vlnv]
++        set dcmac [create_bd_cell -type ip -vlnv $vlnv $name]
++        if {$vlnv eq "xilinx.com:ip:dcmac:3.0"} {
++            set_property -dict [list CONFIG.IS_GT_WIZ_OLD 1 \
++                CONFIG.USE_AXIS_ALMOSTFULL_INDICATION 0 CONFIG.ENABLE_ALL_PORTS 0] $dcmac
++        }
+         set_property -dict [list \
+             CONFIG.DCMAC_MODE_C0 {Coupled MAC+PCS} \
+             CONFIG.DCMAC_LOCATION_C0 $location \
+@@ -323,6 +364,9 @@ namespace eval dcmac {
+             CONFIG.MAC_PORT5_ENABLE_C0 [lindex $enabled 5] \
+         ] $dcmac
+ 
++        if {[::tapasco::is_feature_enabled ETHERNETFLOW]} {
++            ::platform::ethernetflow::configure_core $dcmac $modes
++        }
+         apply_bd_automation -rule xilinx.com:bd_rule:dcmac -config { DataPath_Interface_Connection {Start_With_New_Quad}} $dcmac
+ 
+         set current_bd_cells [get_bd_cells]

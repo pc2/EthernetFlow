@@ -2,6 +2,9 @@
 title: EthernetFlow validation
 ---
 
+The benchmarks measure frame delivery, throughput and latency on the raw Ethernet paths of Alveo U280 and V80 cards.
+CMAC results come from Noctua2, DCMAC results come from Otus.
+
 [Pipeline {{< env CI_PIPELINE_ID history >}}]({{< env CI_PIPELINE_URL https://git.uni-paderborn.de/pc2-ci/fpga/ethernetflow/-/pipelines >}})
 
 ```{julia}
@@ -57,6 +60,8 @@ end
 
 {{< include resources.qmd >}}
 
+{{< include dcmac.qmd >}}
+
 ## Sources and downloads
 
 Sources link each matrix combination to its producing job and collection state.
@@ -108,7 +113,7 @@ Case tables summarize all ranks and ports, the soak table lists each port separa
 | `fec_codewords`, `fec_corrected`, `fec_uncorrectable` | These count observed, corrected and uncorrectable codewords across monitored ports, including idle traffic. |
 | `tx_foreign_source` | This counts transmitted frames whose source differs from their port's address. |
 | `ok` | This requires every rank to pass delivery, integrity, timeout and required pause checks. |
-| `strict`, `not_ok` | Strict failures fail the job, `not_ok` counts failed cases including expected loss in `sizes` and `nopause`. |
+| `strict`, `not_ok` | Strict failures fail the job, `not_ok` counts failed cases including expected oversize loss in the switch `sizes` test. |
 
 :::
 

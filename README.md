@@ -520,7 +520,7 @@ The common FEC register reports only the build default and does not configure th
 Disabled FEC still requires PCS alignment and packet integrity checks, FEC codeword statistics are inactive.
 Link compatibility without FEC on the current 200G transceiver configuration remains unvalidated.
 
-PFC priority three is the default, the runtime sweep covers pause disabled and PFC enabled.
+PFC priority three is enabled throughout the default runtime sweep.
 The datapath has one queue per port, a received pause for the selected priority stops that queue.
 Global pause is also supported by the implementation and is honored with the selected PFC priority.
 Independent transmit and receive pause enables control pause generation and pause handling.
@@ -601,19 +601,30 @@ One CMAC IP and one kernel are built per QSFP port, because the MAC site and the
 The shared padding, filter, transmit guard and IO tests accept `STREAM_TEST_WIDTH=512` or `1024`.
 The [TaPaSCo benchmark guide](integrations/tapasco/benchmarks.md) describes DCMAC image builds and direct cable validation.
 
-**CI** currently targets the CMAC Vitis integration and uses the PC2 `hpc-ci-component`, every step is content addressed and a cached result skips its Slurm job.
+**CI** validates CMAC on Noctua2 and DCMAC on Otus through the pinned PC2 `hpc-ci-component`.
+Every step is content addressed and a cached result skips its Slurm job.
 
 - `check:host` builds the validation host, runs the C simulations of the kernels and the HLS helpers and the testbenches, compiles the switch and the sw_emu kernel and validates the scripts, matrices and the resource collector.
 - `emu-build` and `emu-run` build and run the emulation images, `hw-build` synthesizes the validation image and `hw-run` runs the hardware matrix.
+- CMAC keeps XRT 2.16 and the Noctua2 runners, its maximum length soak uses transceiver loopback to avoid the switch limit.
+- `dcmac-check` runs shared RTL and DCMAC testbenches, HLS C simulations and four port block design validation with Vivado 2024.2 and 2025.1 before synthesis.
+- `dcmac-host` tests and packages the Rust host separately from the images, host changes do not invalidate synthesis.
+- `dcmac-build` synthesizes DCMAC 2.5 and 3.0 on the normal partition with eight cores, the jobs use `otus-slurm` and their prechecks use `otus-shell`.
+- `dcmac-run` reloads each image and checks its embedded timestamp and Vivado version, every run requests the FPGA partition and node `fpga1607` exclusively.
+- Both DCMAC versions run functional coverage, version 3.0 also measures latency, message throughput and continuous transfers.
+- Both platforms use FEC and PFC priority 3 enabled, each continuous transfer sends 4,294,967,295 frames of 9596 bytes per transmitter.
 - Cases with `FIXED_LINKS=1` run on the node in `PC2_FIXED_LINKS_NODES` inside the reservation `PC2_FIXED_LINKS_RESERVATION`, one at a time.
-- `eval` renders the evaluation page into `public`, which `pages` publishes.
+- `eval` runs on `otus-shell`, reads Noctua2 results through `/scratch-n2` and Otus results from `/scratch`, then renders one book into `public` for `pages`.
+- The book retains failure diagnostics and lists unavailable jobs without treating them as successful tests.
 - `SKIP_HW=true` or `[skip hw]` skips the hardware stages, `SKIP_HW_RUN=true` or `[skip hw-run]` skips only the runs and the evaluation.
 
 **Evaluation** renders the collected results with Quarto and Julia.
 
 - `analysis/index.qmd` loads the collected results through `analysis/results.jl` and includes the benchmark sections from `analysis/*.qmd`, plots come from `analysis/plots.jl`.
+- `analysis/dcmac.jl` loads the TaPaSCo CSV files, command statuses and routed device utilization, the book exports the measurements and their producing jobs as CSV files.
 - The page covers link state, traffic patterns, frame and message latency, frame sizes, gaps between bursts, burst depth, flow control, the soak, resource usage, timing and clock domain crossings.
 - `ci/collect-resources.py` reads the routed utilization of every compute unit from the system metadata of each collected xclbin with `xclbinutil` and `parse-vitis-report` into `kernel-resources.json`.
 - The hardware link runs `test/tcl/report_cores.tcl` after routing, it reports every EthernetFlow core down to its submodules, the worst path per clock inside the core and through each interface, and the clock domain crossings.
 - The collector adds these reports of every core to `kernel-resources.json`, the findings of Warning and Critical crossings stay in the extracted reports of the hardware build.
-- `ci/render-analysis.sh` collects the resources, runs `analysis/test_results.jl` and renders the page, `ETHERNET_FLOW_RESULTS_FILE` selects a collected `hpc-ci-results.json`, `ETHERNET_FLOW_JULIA_DEPOT` the Julia depot and `ETHERNET_FLOW_UV_CACHE` the uv cache of the report parser.
+- `ci/render-analysis.sh` collects resources, tests both result readers and renders the book, `ETHERNET_FLOW_RESULTS_FILE` selects a collected `hpc-ci-results.json`.
+- `ETHERNET_FLOW_ANALYSIS_CACHE` selects the writable Otus cache, `ETHERNET_FLOW_JULIA_DEPOT` and `ETHERNET_FLOW_UV_CACHE` can override its Julia and Python cache directories.

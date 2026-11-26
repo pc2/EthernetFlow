@@ -1,6 +1,8 @@
 ## Soak
 
-Every port sends a thousand bursts of a million frames of 1500 bytes to the same port of its neighbour, with no loss or corruption expected at the line rate.
+Both ports send 4,294,967,295 frames of 9596 bytes through transceiver loopback with PFC priority 3 enabled, every frame must arrive intact.
+Each port transmits continuously in one kernel invocation.
+Transceiver loopback avoids the switch limit of 9216 bytes.
 
 ```{julia}
 #| output: false
