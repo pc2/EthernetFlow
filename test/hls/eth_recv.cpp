@@ -75,6 +75,9 @@ void eth_recv(hls::stream<axis_word_t> &rx_axis, data_t *capture_mem, unsigned *
               unsigned last_frame_bytes, hls::stream<ack_word_t> &loopback_ack, hls::stream<ack_word_t> &pair_ack,
               unsigned second_group_mac_hi, unsigned second_group_mac_lo) {
 #pragma HLS INTERFACE axis port = rx_axis
+#pragma HLS INTERFACE axis port = loopback_ack
+#pragma HLS INTERFACE axis port = pair_ack
+#ifndef ETHERNET_FLOW_TAPASCO
 #pragma HLS INTERFACE m_axi port = capture_mem offset = slave bundle = gmem0
 #pragma HLS INTERFACE m_axi port = status offset = slave bundle = gmem1
 #pragma HLS INTERFACE s_axilite port = local_mac_hi
@@ -91,11 +94,10 @@ void eth_recv(hls::stream<axis_word_t> &rx_axis, data_t *capture_mem, unsigned *
 #pragma HLS INTERFACE s_axilite port = ack_mode
 #pragma HLS INTERFACE s_axilite port = message_frames
 #pragma HLS INTERFACE s_axilite port = last_frame_bytes
-#pragma HLS INTERFACE axis port = loopback_ack
-#pragma HLS INTERFACE axis port = pair_ack
 #pragma HLS INTERFACE s_axilite port = second_group_mac_hi
 #pragma HLS INTERFACE s_axilite port = second_group_mac_lo
 #pragma HLS INTERFACE s_axilite port = return
+#endif
 
   // A frame below 60 bytes arrives padded to 60 bytes.
   const unsigned message_length = message_frames > 1 ? message_frames : 1;

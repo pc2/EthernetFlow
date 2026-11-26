@@ -182,6 +182,9 @@ void eth_send(hls::stream<axis_word_t> &tx_axis, unsigned *status, unsigned dst_
               unsigned ack_timeout_cycles, unsigned message_frames, unsigned last_frame_bytes,
               hls::stream<ack_word_t> &loopback_ack, hls::stream<ack_word_t> &pair_ack) {
 #pragma HLS INTERFACE axis port = tx_axis
+#pragma HLS INTERFACE axis port = loopback_ack
+#pragma HLS INTERFACE axis port = pair_ack
+#ifndef ETHERNET_FLOW_TAPASCO
 #pragma HLS INTERFACE m_axi port = status offset = slave bundle = gmem
 #pragma HLS INTERFACE s_axilite port = dst_mac_hi
 #pragma HLS INTERFACE s_axilite port = dst_mac_lo
@@ -198,9 +201,8 @@ void eth_send(hls::stream<axis_word_t> &tx_axis, unsigned *status, unsigned dst_
 #pragma HLS INTERFACE s_axilite port = ack_timeout_cycles
 #pragma HLS INTERFACE s_axilite port = message_frames
 #pragma HLS INTERFACE s_axilite port = last_frame_bytes
-#pragma HLS INTERFACE axis port = loopback_ack
-#pragma HLS INTERFACE axis port = pair_ack
 #pragma HLS INTERFACE s_axilite port = return
+#endif
 #pragma HLS DATAFLOW
 
   hls::stream<beat_t> words("words");

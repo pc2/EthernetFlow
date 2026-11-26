@@ -5,15 +5,16 @@
 `timescale 1ns/1ps
 `default_nettype none
 
-// Verifies that frames up to the limit pass unchanged with the error mark of the application at their last beat,
-// that a longer frame ends at the limit with the error mark while its rest is dropped,
-// that the largest limit of the register holds, that a limit below one beat stops after one full beat,
-// that the guard holds the stream while the FIFO is full, and that every frame whose source is not a set own address counts once.
-module ethernet_flow_tx_guard_tb();
+// Verifies frame length limits, error propagation, backpressure and counting of frames with a foreign source address.
+// The byte limit is independent of the stream width and is at least 64 bytes.
+module ethernet_flow_tx_guard_tb #(
+    parameter integer DATA_WIDTH = 512
+)();
     localparam real CLK_PERIOD_NS = 3.333;
-    // The largest limit of the 14 bit register ends in a beat of 63 bytes.
+    localparam integer KEEP_WIDTH = DATA_WIDTH / 8;
+    // The largest limit of the register ends one byte before a beat boundary.
     localparam integer LARGEST_LIMIT = 16383;
-    localparam integer LARGEST_BEATS = 256;
+    localparam integer LARGEST_BEATS = (LARGEST_LIMIT + KEEP_WIDTH - 1) / KEEP_WIDTH;
 
     reg clk = 1'b0;
     reg rst_n = 1'b0;
@@ -21,14 +22,14 @@ module ethernet_flow_tx_guard_tb();
     reg [47:0] own_address = 48'b0;
     // The source the next frames carry in bytes 6 to 11, the first byte most significant.
     reg [47:0] source = 48'b0;
-    reg [511:0] tdata = 512'b0;
-    reg [63:0] tkeep = 64'b0;
+    reg [DATA_WIDTH-1:0] tdata = 0;
+    reg [KEEP_WIDTH-1:0] tkeep = 0;
     reg tlast = 1'b0;
     reg tuser = 1'b0;
     reg tvalid = 1'b0;
     wire tready;
-    wire [511:0] out_tdata;
-    wire [63:0] out_tkeep;
+    wire [DATA_WIDTH-1:0] out_tdata;
+    wire [KEEP_WIDTH-1:0] out_tkeep;
     wire out_tlast;
     wire out_tuser;
     wire out_tvalid;
@@ -38,7 +39,7 @@ module ethernet_flow_tx_guard_tb();
 
     always #(CLK_PERIOD_NS / 2.0) clk = ~clk;
 
-    ethernet_flow_tx_guard dut (
+    ethernet_flow_tx_guard #(.DATA_WIDTH(DATA_WIDTH)) dut (
         .clk(clk),
         .rst_n(rst_n),
         .max_frame(max_frame),
@@ -70,14 +71,23 @@ module ethernet_flow_tx_guard_tb();
     integer foreign_count = 0;
     integer frame_beats = 0;
     integer k;
+    integer blocked_beats;
+    integer test_limit;
+    integer expected_frames;
+    integer expected_cuts;
+
+    function integer beats_for(input integer bytes);
+        beats_for = (bytes + KEEP_WIDTH - 1) / KEEP_WIDTH;
+    endfunction
 
     always @(posedge clk) begin
         if (oversize) oversize_count = oversize_count + 1;
         if (foreign_source) foreign_count = foreign_count + 1;
         if (out_tvalid && out_tready) begin
             if (out_tdata[31:0] !== frame_beats) $fatal(1, "beat %0d of a frame carries the data of beat %0d", frame_beats, out_tdata[31:0]);
-            if (!out_tlast && out_tkeep !== {64{1'b1}}) $fatal(1, "a beat inside a frame lost bytes");
-            for (k = 0; k < 64; k = k + 1) out_bytes = out_bytes + out_tkeep[k];
+            if (!out_tlast && out_tkeep !== {KEEP_WIDTH{1'b1}}) $fatal(1, "a beat inside a frame lost bytes");
+            if (out_tdata[DATA_WIDTH-1:DATA_WIDTH-8] !== 8'ha5) $fatal(1, "the high payload byte changed");
+            for (k = 0; k < KEEP_WIDTH; k = k + 1) out_bytes = out_bytes + out_tkeep[k];
             out_beats = out_beats + 1;
             frame_beats = frame_beats + 1;
             if (out_tlast) begin
@@ -99,13 +109,15 @@ module ethernet_flow_tx_guard_tb();
         input mark;
         integer beat, beats, b;
         begin
-            beats = (bytes + 63) / 64;
+            beats = beats_for(bytes);
             for (beat = 0; beat < beats; beat = beat + 1) begin
                 @(negedge clk);
-                tdata = {480'b0, beat[31:0]};
+                tdata = 0;
+                tdata[31:0] = beat;
+                tdata[DATA_WIDTH-1:DATA_WIDTH-8] = 8'ha5;
                 if (beat == 0) for (b = 0; b < 6; b = b + 1) tdata[(6 + b) * 8 +: 8] = source[(5 - b) * 8 +: 8];
                 tlast = beat == beats - 1;
-                for (b = 0; b < 64; b = b + 1) tkeep[b] = beat * 64 + b < bytes;
+                for (b = 0; b < KEEP_WIDTH; b = b + 1) tkeep[b] = beat * KEEP_WIDTH + b < bytes;
                 tuser = mark;
                 tvalid = 1'b1;
                 @(posedge clk);
@@ -148,21 +160,21 @@ module ethernet_flow_tx_guard_tb();
 
         // A frame of exactly the limit and a short frame pass unchanged.
         send(1000, 1'b0);
-        expect_frame(1, 1000, 16, 1'b0, 0);
+        expect_frame(1, 1000, beats_for(1000), 1'b0, 0);
         send(60, 1'b0);
         expect_frame(2, 60, 1, 1'b0, 0);
 
         // The mark of the application reaches the last beat, a frame on the limit beat with one byte too many is cut.
         send(1500, 1'b1);
-        expect_frame(3, 1000, 16, 1'b1, 1);
+        expect_frame(3, 1000, beats_for(1000), 1'b1, 1);
         send(1001, 1'b0);
-        expect_frame(4, 1000, 16, 1'b1, 2);
+        expect_frame(4, 1000, beats_for(1000), 1'b1, 2);
         send(300, 1'b1);
-        expect_frame(5, 300, 5, 1'b1, 2);
+        expect_frame(5, 300, beats_for(300), 1'b1, 2);
 
         // The next frame after a cut one starts cleanly.
         send(9000, 1'b0);
-        expect_frame(6, 1000, 16, 1'b1, 3);
+        expect_frame(6, 1000, beats_for(1000), 1'b1, 3);
         send(64, 1'b0);
         expect_frame(7, 64, 1, 1'b0, 3);
 
@@ -174,7 +186,7 @@ module ethernet_flow_tx_guard_tb();
         send(LARGEST_LIMIT, 1'b0);
         expect_frame(9, LARGEST_LIMIT, LARGEST_BEATS, 1'b0, 4);
 
-        // A limit below one beat stops after one full beat.
+        // A limit below 64 bytes stops after 64 bytes.
         max_frame = 14'd0;
         repeat (2) @(negedge clk);
         send(200, 1'b0);
@@ -183,17 +195,18 @@ module ethernet_flow_tx_guard_tb();
         // A full FIFO holds the stream, nothing passes until it takes beats again.
         max_frame = 14'd9216;
         out_tready = 1'b0;
+        blocked_beats = out_beats;
         repeat (2) @(negedge clk);
         fork
             send(200, 1'b0);
             begin
                 repeat (10) @(negedge clk);
-                if (out_beats !== 16 + 1 + 16 + 16 + 5 + 16 + 1 + LARGEST_BEATS + LARGEST_BEATS + 1 || tready !== 1'b0)
+                if (out_beats !== blocked_beats || tready !== 1'b0)
                     $fatal(1, "a beat passed while the FIFO was full");
                 out_tready = 1'b1;
             end
         join
-        expect_frame(11, 200, 4, 1'b0, 5);
+        expect_frame(11, 200, beats_for(200), 1'b0, 5);
 
         // Without an own address no frame counts, even with a zero source.
         expect_foreign(0);
@@ -205,7 +218,7 @@ module ethernet_flow_tx_guard_tb();
         repeat (2) @(negedge clk);
         send(60, 1'b0);
         send(1000, 1'b0);
-        expect_frame(13, 1000, 16, 1'b0, 5);
+        expect_frame(13, 1000, beats_for(1000), 1'b0, 5);
         expect_foreign(0);
 
         // A foreign source counts once per frame, also for the reversed own address, a long frame and a cut frame.
@@ -215,13 +228,13 @@ module ethernet_flow_tx_guard_tb();
         send(1000, 1'b0);
         expect_foreign(2);
         send(1500, 1'b0);
-        expect_frame(16, 1000, 16, 1'b1, 6);
+        expect_frame(16, 1000, beats_for(1000), 1'b1, 6);
         expect_foreign(3);
 
         // A frame after a cut one counts by its own source.
         source = 48'h020000000102;
         send(200, 1'b0);
-        expect_frame(17, 200, 4, 1'b0, 6);
+        expect_frame(17, 200, beats_for(200), 1'b0, 6);
         expect_foreign(3);
 
         // Without an own address a foreign source counts nothing.
@@ -229,8 +242,19 @@ module ethernet_flow_tx_guard_tb();
         source = 48'h020100000002;
         repeat (2) @(negedge clk);
         send(200, 1'b0);
-        expect_frame(18, 200, 4, 1'b0, 6);
+        expect_frame(18, 200, beats_for(200), 1'b0, 6);
         expect_foreign(3);
+
+        for (test_limit = 64; test_limit <= 129; test_limit = test_limit + 1) begin
+            max_frame = test_limit;
+            expected_frames = out_frames;
+            expected_cuts = oversize_count;
+            repeat (2) @(negedge clk);
+            send(test_limit, 1'b0);
+            expect_frame(expected_frames + 1, test_limit, beats_for(test_limit), 1'b0, expected_cuts);
+            send(test_limit + 1, 1'b0);
+            expect_frame(expected_frames + 2, test_limit, beats_for(test_limit), 1'b1, expected_cuts + 1);
+        end
 
         $display("PASS: EthernetFlow TX length guard");
         $finish;

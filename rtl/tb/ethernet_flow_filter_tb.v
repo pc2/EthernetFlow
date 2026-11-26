@@ -7,9 +7,12 @@
 
 // Verifies which destination addresses the receive filter accepts in every configuration,
 // and that the stream, its error mark and its accept flag leave the filter together two cycles later.
-module ethernet_flow_filter_tb();
+module ethernet_flow_filter_tb #(
+    parameter integer DATA_WIDTH = 512
+)();
     localparam real CLK_PERIOD_NS = 3.103;
     localparam integer GROUPS = 4;
+    localparam integer KEEP_WIDTH = DATA_WIDTH / 8;
 
     localparam [47:0] OWN       = 48'h020000000007;
     localparam [47:0] OTHER     = 48'h020000000009;
@@ -26,14 +29,14 @@ module ethernet_flow_filter_tb();
     reg [GROUPS*48-1:0] group_address = {GROUPS*48{1'b0}};
     reg [GROUPS-1:0] group_valid = {GROUPS{1'b0}};
 
-    reg [511:0] s_tdata = 512'b0;
-    reg [63:0] s_tkeep = 64'b0;
+    reg [DATA_WIDTH-1:0] s_tdata = 0;
+    reg [KEEP_WIDTH-1:0] s_tkeep = 0;
     reg s_tlast = 1'b0;
     reg s_tuser = 1'b0;
     reg mark = 1'b0;
     reg s_tvalid = 1'b0;
-    wire [511:0] m_tdata;
-    wire [63:0] m_tkeep;
+    wire [DATA_WIDTH-1:0] m_tdata;
+    wire [KEEP_WIDTH-1:0] m_tkeep;
     wire m_tlast;
     wire m_tuser;
     wire m_tvalid;
@@ -41,7 +44,7 @@ module ethernet_flow_filter_tb();
 
     always #(CLK_PERIOD_NS / 2.0) clk = ~clk;
 
-    ethernet_flow_filter #(.GROUPS(GROUPS)) dut (
+    ethernet_flow_filter #(.GROUPS(GROUPS), .DATA_WIDTH(DATA_WIDTH)) dut (
         .clk(clk),
         .enable(enable),
         .broadcast(broadcast),
@@ -63,9 +66,9 @@ module ethernet_flow_filter_tb();
     );
 
     // The first byte on the wire is data bits 7:0 and the most significant byte of the address.
-    function automatic [511:0] beat_to(input [47:0] destination, input [7:0] marker);
+    function automatic [DATA_WIDTH-1:0] beat_to(input [47:0] destination, input [7:0] marker);
         begin
-            beat_to = {448'b0, marker, 8'b0, destination[7:0], destination[15:8], destination[23:16],
+            beat_to = {{(DATA_WIDTH-64){1'b1}}, marker, 8'b0, destination[7:0], destination[15:8], destination[23:16],
                        destination[31:24], destination[39:32], destination[47:40]};
         end
     endfunction
@@ -74,22 +77,22 @@ module ethernet_flow_filter_tb();
         input [47:0] destination;
         input expected;
         input [255:0] name;
-        reg [511:0] beat;
+        reg [DATA_WIDTH-1:0] beat;
         begin
             beat = beat_to(destination, 8'h5a);
             @(negedge clk);
             s_tdata = beat;
-            s_tkeep = 64'h0fffffffffffffff;
+            s_tkeep = {KEEP_WIDTH{1'b1}};
             s_tlast = 1'b1;
             mark = !mark;
             s_tuser = mark;
             s_tvalid = 1'b1;
             @(negedge clk);
             s_tvalid = 1'b0;
-            s_tdata = 512'b0;
+            s_tdata = 0;
             @(posedge clk);
             #0.001;
-            if (!m_tvalid || m_tdata !== beat || m_tkeep !== 64'h0fffffffffffffff || !m_tlast || m_tuser !== mark)
+            if (!m_tvalid || m_tdata !== beat || m_tkeep !== {KEEP_WIDTH{1'b1}} || !m_tlast || m_tuser !== mark)
                 $fatal(1, "%0s: the beat did not leave the filter two cycles later", name);
             if (m_accept !== expected)
                 $fatal(1, "%0s: accept is %0d, expected %0d", name, m_accept, expected);

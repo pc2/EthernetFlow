@@ -1,0 +1,81 @@
+# TaPaSCo V80 integration
+
+This plugin connects EthernetFlow to the TaPaSCo V80 platform.
+The validated toolchain uses DCMAC 2.5 with Vivado 2024.2.2.
+The [main README](../../README.md#dcmac-design) defines the DCMAC datapath, framing, buffering, flow control and runtime constraints.
+The [host guide](control/README.md) covers Rust configuration and diagnostics, the [benchmark guide](benchmarks.md) covers image builds and direct cable tests.
+
+## Plugin setup
+
+The integration requires the accompanying TaPaSCo changes in these Vivado files.
+
+| File | Role |
+| --- | --- |
+| `common/ip.tcl` | It merges plugin platform component identifiers and rejects conflicting definitions. |
+| `platform/common/plugins/sfpplus.tcl` | It records connected ports and keeps application streams in the application clock. |
+| `platform/versal/plugins/dcmac.tcl` | It connects EthernetFlow ports, shared pause control and native MAC configuration. |
+| `platform/v80/plugins/ethernetflow.tcl` | It loads the plugin from the EthernetFlow source directory. |
+
+Set `ETHERNETFLOW source` to the absolute EthernetFlow source directory.
+Configure `SFPPLUS` for 200G with `ic_sync` false on every enabled port.
+The PEs use the application clock, EthernetFlow packet FIFOs provide the clock crossings.
+A feature configuration for one port has this form, replace the source path and PE identifier with the actual values.
+
+```text
+ETHERNETFLOW {"source":"/path/to/ethernetflow"}
+SFPPLUS {
+  "Mode":"200G",
+  "Ports":[{"name":"network","physical_port":"0","mode":"singular","ic_sync":false}],
+  "PEs":[{"ID":"packet_engine","Count":"1","mappings":[
+    {"interface":"rx_axis","direction":"rx","port":"network"},
+    {"interface":"tx_axis","direction":"tx","port":"network"}
+  ]}]
+}
+```
+
+## Clocks and resets
+
+The plugin uses the TaPaSCo V80 transceiver, clock and reset infrastructure.
+The application clock also drives native DCMAC and GT management, its supported range is 100 to 300 MHz.
+TaPaSCo generates the MAC clocks from that clock and supplies the resets for each domain.
+The MAC AXI clock is approximately 390.75 MHz, the DCMAC core clock is approximately 781.5 MHz.
+Application interfaces carry ordinary 1024 bit AXI streams with 128 keep bits, last, ready and one error bit.
+The benchmark image uses a 250 MHz application clock.
+Stream registers and FIFO behavior follow the [DCMAC design](../../README.md#dcmac-design).
+
+The host GT receive reset request is combined with the platform startup reset.
+Transmit reset and clock generation retain the TaPaSCo wiring.
+GT reset status crosses into the application clock through two synchronizer stages.
+Runtime reset sequencing follows the [common DCMAC initialization contract](../../README.md#initialization-and-resets).
+
+## Platform components
+
+The status core publishes the following platform components relative to the V80 platform base.
+
+| Component | Offset | Size |
+| --- | --- | --- |
+| PLATFORM_COMPONENT_ETHERNETFLOW0 | 0x40000 | 0x1000 |
+| PLATFORM_COMPONENT_ETHERNETFLOW1 | 0x50000 | 0x1000 |
+| PLATFORM_COMPONENT_ETHERNETFLOW2 | 0x60000 | 0x1000 |
+| PLATFORM_COMPONENT_ETHERNETFLOW3 | 0x70000 | 0x1000 |
+| PLATFORM_COMPONENT_DCMAC0 | 0x100000 | 0x40000 |
+| PLATFORM_COMPONENT_DCMAC1 | 0x140000 | 0x40000 |
+
+Only enabled components appear.
+Physical ports zero and one share DCMAC zero, physical ports two and three share DCMAC one.
+The host reads common register 0x048 to find the native core and port, the [register map](../../README.md#dcmac-version-two) defines its fields and the GT reset controls.
+With all four ports enabled, the V80 reference maps physical ports zero and one to DCMAC zero channels zero and two, and physical ports two and three to DCMAC one channels two and zero.
+The reversed order on the second core follows the board GT wiring.
+The four port cable tests connect physical ports zero and two, and physical ports one and three.
+
+## Block design validation
+
+The `check_bd.tcl` script validates DCMAC and GT block design generation, host SmartConnect and component addresses for one, two or four ports.
+Load the matching TaPaSCo module before running it.
+
+```fish
+vivado -mode batch -source integrations/tapasco/check_bd.tcl -tclargs /path/to/tapasco/toolflow/vivado build/tapasco-bd 2
+```
+
+The [benchmark build](benchmarks.md#image-build) performs full implementation and retains timing, clock, CDC and utilization reports.
+Block design validation and behavioral simulation do not establish routed timing or physical link behavior for a new application.

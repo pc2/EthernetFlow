@@ -1,10 +1,18 @@
 # EthernetFlow
 
-A ready to link 100G Ethernet kernel for Xilinx Alveo cards with flow control, a receive address filter, monitoring and full software and hardware emulation.
-It works as a library in any Vitis project through Make or CMake and is validated by the layer 2 microbenchmarks in [`test/`](./test).
+EthernetFlow provides Ethernet streams with flow control, receive address filtering and monitoring for FPGA applications.
+The CMAC integration supplies Vitis kernels for the Alveo U280, the DCMAC integration supplies a TaPaSCo plugin for the Alveo V80.
+Both reuse the common RTL and the layer 2 microbenchmarks in [`test/`](test/).
 The [CI evaluation](https://pc2-ci.pages.git.uni-paderborn.de/fpga/ethernetflow) shows the frame loss, throughput, latency, flow control, link state, resource usage and timing of the latest validation run, [`analysis/`](analysis/) holds its sources.
 
-Tested on the Alveo U280 with XRT 2.16.
+| Integration | MAC | Application stream | Host and validation |
+| --- | --- | --- | --- |
+| Alveo U280 with Vitis | CMAC at 100G per port. | 512 bits. | C++ with XRT 2.16, hardware, hw_emu and sw_emu. |
+| Alveo V80 with TaPaSCo | DCMAC 2.5 at 200G per port. | 1024 bits. | Rust with TaPaSCo, hardware with Vivado 2024.2.2 and standalone Xsim. |
+
+The V80 image has passed routed timing and direct cable traffic, flow control, recovery and soak tests on all four ports.
+The native FEC disabled configuration and the complete runtime settings sweep still require hardware validation.
+Vivado 2025.1 compatibility for DCMAC is not yet validated, the CMAC environment remains on XRT 2.16.
 
 ![Block diagram](./images/block_diagram.drawio.svg)
 
@@ -18,21 +26,28 @@ Tested on the Alveo U280 with XRT 2.16.
 - [Build parameters](#build-parameters)
 - [Behavior](#behavior)
 - [Register map](#register-map)
-- [Newer MACs](#newer-macs)
+- [DCMAC design](#dcmac-design)
 - [Repository, testbenches and CI](#repository-testbenches-and-ci)
 
 ## Features
 
-- **One kernel per QSFP port**, `ethernet_flow_0` and `ethernet_flow_1`, around the UltraScale+ CMAC with RS(528,514) FEC on four lanes of 25.78 Gb/s.
-- **512 bit AXI-Stream in the kernel clock** in both directions, with an error mark per frame.
-- **Flow control** in both directions, global pause or priority flow control on one priority, driven by the fill of the RX FIFO.
-- **Receive address filter**, only the own address, broadcast and up to 64 joined groups enter, everything else is dropped at line rate.
-- **Frame guards**, the RX FIFO drops or cuts frames that do not fit and the TX guard limits the frame length, both keep the streams framed and mark what they cut.
-- **Monitoring** of the kernel streams, the MAC statistics, the line quality per lane and every link event.
-- **Header only host API** with an interface version check, one call to configure a port and a reset to the build defaults.
-- **Emulation** in sw_emu through an HLS pipe kernel and in hw_emu through the RTL with a DPI-C MAC stub, with a software switch between emulated ports.
+EthernetFlow provides one application stream pair per physical port.
+Both MAC integrations share packet FIFOs, clock crossings, register slices, receive filtering, frame guards, padding and application monitoring.
+
+Flow control supports pause generation from receive FIFO occupancy and honors received pause at frame boundaries.
+The default priority is PFC priority three, each port has one queue.
+
+The receive filter accepts the own address, enabled broadcast traffic and joined multicast groups.
+The frame guards drop or terminate frames that exceed the configured limit or available receive storage.
+
+The [C++ host API](#host-api) controls CMAC through XRT.
+The [TaPaSCo Rust host](integrations/tapasco/control/README.md) controls DCMAC through platform component registers.
+CMAC supports Vitis software and hardware emulation, DCMAC uses standalone Xsim testbenches.
 
 ## Quick start
+
+The Make, CMake, link and C++ examples below target CMAC with Vitis and XRT 2.16.
+For DCMAC, use the [TaPaSCo integration guide](integrations/tapasco/README.md).
 
 ### Make
 
@@ -111,7 +126,7 @@ settings.groups = {0x030000000001};
 port.configure(settings);
 if (!port.wait_for_link(20000)) throw std::runtime_error("link down");
 
-// run the kernels
+// Run the application kernels.
 
 ethernet_flow::Counters counters = port.counters();
 for (const std::string &problem : counters.problems()) std::cerr << problem << std::endl;
@@ -119,12 +134,13 @@ for (const std::string &problem : counters.problems()) std::cerr << problem << s
 
 ## Stream interface
 
-Both streams run in the kernel clock and carry one 64 byte beat per cycle.
+Both application streams run in the application clock and carry at most one beat per cycle.
+CMAC uses 64 byte beats, DCMAC uses 128 byte beats.
 
 | Signal | Width | Meaning |
 | --- | --- | --- |
-| `tdata` | 512 | Frame bytes, byte 0 in bits 7:0 |
-| `tkeep` | 64 | Valid bytes of the last beat |
+| `tdata` | 512 or 1024 | Frame bytes, byte 0 in bits 7:0 |
+| `tkeep` | 64 or 128 | Valid bytes of the last beat |
 | `tlast` | 1 | Last beat of a frame |
 | `tuser` | 1 | Error mark, valid at the last beat |
 | `tvalid`, `tready` | 1 each | Handshake |
@@ -135,13 +151,13 @@ Both streams run in the kernel clock and carry one 64 byte beat per cycle.
 - A switch learns the port of an address from the source of the frames it receives and sends frames for unknown addresses to every port, where the receive filters drop them.
 - Until a port has sent, frames for it load the links of every port, so an application sends first, for example a broadcast.
 - VLAN tags pass unchanged in both directions.
-- Only the last beat of a frame carries a `tkeep`, it holds at least one byte from byte 0 on, every other beat leaves whole whatever its `tkeep` says.
-- The kernel does not check the last beat, a gap in its `tkeep` sends junk bytes with a valid frame check sequence and an empty `tkeep` merges the frame into the next one.
+- Every nonfinal beat carries a full beat of data, only the final beat may be partial.
+- The final `tkeep` must contain contiguous ones starting at byte zero and must not be empty.
 
 **Lengths**
 - A transmitted frame shorter than 60 bytes is padded with zero bytes, so received frames always hold at least 60 bytes and carry their own length if it matters.
 - A transmitted frame longer than the limit of `set_max_frame`, 9216 bytes by default, ends at the limit with the error mark and its rest is dropped.
-- The MAC receives frames up to 9596 bytes, the PC2 Ethernet switch forwards frames up to 9216 bytes.
+- The supported receive limit is 9596 frame bytes excluding FCS, the PC2 Ethernet switch forwards frames up to 9216 bytes.
 
 **Error mark**
 - On receive the mark flags a frame with a bad or stomped frame check sequence and a frame the RX FIFO had to cut, its data is not trustworthy.
@@ -149,12 +165,13 @@ Both streams run in the kernel clock and carry one 64 byte beat per cycle.
 
 **Timing**
 - The receive stream has no backpressure into the MAC, the RX FIFO absorbs the difference and requests pause frames before it fills.
-- Line rate needs a kernel clock of at least 196 MHz, a slower clock falls behind and pauses the link partner.
+- The CMAC 512 bit interface needs at least 196 MHz for nominal 100G data bandwidth, frame boundaries and application stalls also constrain throughput.
+- DCMAC throughput depends on frame length and both stream widths, see [buffering and throughput](#buffering-and-throughput).
 - Send only after `wait_for_link` returned true.
-- A core reset, a FEC change, the loopback and the own address restart the link and empty the FIFOs, so they belong to times without traffic.
+- Configuration changes that reset a port require stopped application and peer traffic, the host backend documents which operations flush its FIFOs.
 
 **Placement**
-- The MAC kernels sit in the SLR of the QSFP cages, SLR2 on the U280, so the stream endpoints belong there as well.
+- CMAC kernels sit in the SLR of the QSFP cages, SLR2 on the U280, so their stream endpoints belong there as well.
 - Both streams pass a register slice at the kernel boundary, so every path between the application and the kernel starts or ends at a register, at the cost of one kernel cycle in each direction.
 
 ## HLS helpers
@@ -174,7 +191,7 @@ The helpers take beats of any width from 128 bits on, so they also serve the wid
 - An address is the 48 bit value with the first byte on the wire most significant, like in the host API.
 - The host passes the own address of `Settings` and the destinations to the kernel as arguments.
 - `frame` and `deframe` move one frame per call at one beat per cycle, every call fills the pipeline anew, which costs a few cycles per frame.
-- A frame takes one beat more than its payload when the last payload beat holds more than 50 bytes.
+- Adding the 14 byte Ethernet header requires another beat when the final payload beat has fewer than 14 unused bytes.
 - The payload of a received frame below 60 bytes ends with the padding of its transmitter, so short messages carry their own length.
 
 ```cpp
@@ -193,7 +210,7 @@ ethernet_flow::deframe(rx, received, destination, source, ethertype);
 
 ## Host API
 
-One `EthernetFlow` object drives one port, its methods work the same in hw, hw_emu and sw_emu.
+The C++ `EthernetFlow` object drives one CMAC port, its methods work the same in hw, hw_emu and sw_emu.
 The constructor checks the identification and the interface version of the kernel and throws for any other version.
 
 | Group | Methods |
@@ -227,7 +244,33 @@ The constructor checks the identification and the interface version of the kerne
 - Any other `Registers` implementation passes to `EthernetFlow(std::unique_ptr<Registers>, port)`, for example for a compute unit with another name or a platform without XRT.
 - In sw_emu the counters read zero, the link is up while the pipes of the port exist and the CMAC attributes live in the object.
 
+`MacCore` owns a native MAC register aperture, `MacPort` binds a native port to that shared core.
+The optional third constructor argument of `EthernetFlow` accepts a `MacPort`, `mac_port()` returns that binding.
+The physical port remains the second constructor argument, it is independent of the native port number.
+Calls sharing a core must be serialized, shared core resets require coordination across all its ports.
+Releasing a binding never resets the shared core.
+Define `ETHERNET_FLOW_NO_XRT` consistently throughout a program to use custom register transports without XRT headers or libraries.
+
+The following bindings describe the two connectors on the second DCMAC of the V80 integration.
+The native transport is supplied by the platform runtime.
+
+```cpp
+auto core = std::make_shared<ethernet_flow::MacCore>(
+    ethernet_flow::MacKind::dcmac, 1, std::move(native_registers));
+auto port2 = ethernet_flow::MacPort::from_backend_info(core, 0x102);
+auto port3 = ethernet_flow::MacPort::from_backend_info(core, 0x100);
+```
+
+Read these binding values from each port's common register at `0x048`, connector order does not determine native port order.
+These types prepare shared ownership for DCMAC, the C++ controller still accepts only register version one.
+Native DCMAC configuration and version two status and counter decoding are required before constructing a working C++ DCMAC controller.
+The [TaPaSCo Rust host](integrations/tapasco/control/README.md) provides the working DCMAC controller with corresponding settings, link, filter and counter operations.
+The host backends share configuration concepts, their register versions and native MAC control remain distinct.
+
 ## Build parameters
+
+These parameters configure the CMAC library build.
+DCMAC defaults and constraints are described in [DCMAC design](#dcmac-design).
 
 The library Makefile takes the parameters as they are named here, `ethernet_flow.mk` and `FindEthernetFlow.cmake` take them with the prefix `ETHERNET_FLOW_`, for example `ETHERNET_FLOW_RX_FIFO_SIZE`.
 The build stops on values that cannot work, such as a pause threshold above the room of the RX FIFO.
@@ -275,7 +318,7 @@ The board file sets `PART`, `CMAC_CORE_<n>`, `GT_GROUP_<n>`, `GT_REF_CLK` and `I
 - The MAC sends the pause frames, repeats them every `PAUSE_REFRESH` quanta and sends a zero quanta frame on release.
 - A received pause frame stops the transmitter at the next frame boundary, in global mode every class stops it, with a priority only that priority and global pause.
 - A request holds for at least 16 MAC cycles as the MAC requires, a new class takes effect between two requests.
-- Through the PC2 Ethernet switch up to 592 beats arrived after a request at 9000 bytes, the default RX FIFO leaves 1024 beats above the request.
+- CMAC measurements through the PC2 Ethernet switch observed up to 592 receive beats after a request at 9000 bytes, the default CMAC FIFO leaves 1024 beats above the request.
 - A switch never forwards pause frames, it pauses its own senders when its buffer for a port fills, so a receiver that stops reading stops every sender of that priority.
 - A switch with priority flow control ignores global pause and gives untagged frames the priority of their port, which must be the lossless priority.
 
@@ -296,12 +339,15 @@ The board file sets `PART`, `CMAC_CORE_<n>`, `GT_GROUP_<n>`, `GT_REF_CLK` and `I
 ### Monitoring
 
 - The kernel counts the frames and stalled cycles of its streams, the largest fill of both FIFOs, frames cut at the transmit limit, frames delivered with the error mark and transmitted frames whose source is not the own address.
-- The MAC counts packets, bytes, address classes and errors in both directions and pause frames per class with the last received pause time.
+- CMAC exposes packet, byte, address class, error and pause statistics in its common counter map, DCMAC uses a separate native register aperture.
 - BIP-8 and sync header errors per PCS lane measure bit errors without FEC even on an idle link, with FEC the corrected and uncorrected codewords and the symbol errors per lane do.
 - A link event counts every change of a link status into its bad state, so a link that dropped during a run shows even when it came back.
 - Every counter lives in the clock domain of its source and reaches the registers as a snapshot.
 
 ### Emulation
+
+This section describes the CMAC Vitis emulation backends.
+DCMAC validation uses standalone Xsim testbenches and FPGA hardware, it has no TaPaSCo hardware emulation backend.
 
 - Both emulation kernels exchange beats through named pipes laid out by [topomux](https://github.com/pc2/topomux), the tool that also configures the optical switch.
 - The port of instance `i` on rank `r` writes `rank{r}/link_i{i}_tx` under `ETHERNET_FLOW_PIPE_DIR` and reads `rank{r}/link_i{i}_rx`.
@@ -314,6 +360,8 @@ The board file sets `PART`, `CMAC_CORE_<n>`, `GT_GROUP_<n>`, `GT_REF_CLK` and `I
 - `test/scripts/run_emu.sh` shows the loopback, direct, switch and pair topologies in both emulation targets.
 
 ## Register map
+
+### CMAC version one
 
 | Address | Register | Content |
 | --- | --- | --- |
@@ -342,15 +390,148 @@ The board file sets `PART`, `CMAC_CORE_<n>`, `GT_GROUP_<n>`, `GT_REF_CLK` and `I
 
 The DRP rows of PG203 for `CTL_TX_DA_PPP` are wrong, the simulation model of the CMAC puts it at 0x18 to 0x1a.
 
-## Newer MACs
+### DCMAC version two
 
-The Versal DCMAC of newer cards serves up to six ports from one hard block, with segmented streams, FEC modes for PAM4 lanes and statistics in user logic.
-The interface already abstracts what would change.
-- The stream interface with its error mark stays, a DCMAC kernel converts its segments like this kernel converts the clocks of the CMAC.
-- `mac()` names the MAC, its line rate, stream width, FEC modes and lanes, `Fec` covers RS(544,514), and `set_fec` refuses modes the MAC lacks.
-- `Counters` sizes its per lane counters by the lanes of the MAC, a new counter layout comes with a new interface version that the constructor checks.
-- The CMAC attributes and the DRP registers stay CMAC only, `set_pause_source` hides them.
-- A platform without XRT needs only another `Registers` backend.
+DCMAC uses the same common register addresses with the differences below.
+Native MAC control and PCS, FEC and MAC statistics occupy a separate aperture shared by the ports of each DCMAC.
+Native fields follow the register workbook linked from the [DCMAC 2.5 register space](https://docs.amd.com/r/2.5-English/pg369-dcmac/Register-Space).
+
+| Address | Meaning |
+| --- | --- |
+| `0x004` | The register version is two. |
+| `0x008` | The MAC kind is two, the line rate is 200G and the application width is 1024 bits. |
+| `0x00c` | The common counter bank contains 32 words, native lane statistics use the separate aperture. |
+| `0x010` | Bit zero resets this EthernetFlow port and flushes its native channels. |
+| `0x020` | Bits 14 through 18 report transmit enable, honored pause, outgoing pause request, received stop request and drained transmitter. |
+| `0x024` | Bit zero enables transmission, reset leaves it disabled, bits two through seven retain the pause controls. |
+| `0x030` to `0x03c` | The CMAC DRP interface is inactive, loopback control is also inactive. |
+| `0x040` | The value is the RS544 build default, actual FEC configuration must be read from the native DCMAC mode registers. |
+| `0x048` | Bits 7:0 identify the native port, bits 15:8 identify the shared MAC core. |
+| `0x04c` | Bit zero advertises host control of the GT receive reset. |
+| `0x050` | Bit zero holds the physical port's GT receive datapaths in reset when the capability is present. |
+| `0x054` | Bits 3:0 report receive reset completion, bits 7:4 report transmit reset completion. |
+
+The common counters occupy 32 words starting at 0x400, with lower words first for 64 bit values.
+
+| Word | Width | Meaning |
+| --- | --- | --- |
+| 0 | 64 | Application transmitted frames. |
+| 2 | 64 | Application received frames. |
+| 4 | 64 | Application transmit wait cycles. |
+| 6 | 32 | Transmit FIFO maximum occupancy in beats. |
+| 7 | 32 | Oversized transmitted frames. |
+| 8 | 32 | Application received frames marked with an error. |
+| 9 | 32 | Transmitted frames with a foreign source address. |
+| 10 | 64 | Native transmitted frames. |
+| 12 | 64 | Native received frames. |
+| 14 | 64 | Dropped received frames. |
+| 16 | 64 | Filtered received frames. |
+| 18 | 32 | Cut received frames. |
+| 19 | 32 | Receive FIFO maximum occupancy in beats. |
+| 20 | 32 | Outgoing pause requests. |
+| 21 | 32 | Honored receive pauses. |
+| 22 | 64 | Transmit cycles spent paused. |
+| 24 | 32 | Maximum received beats during an outgoing pause request. |
+| 25 | 64 | Native transmitted bytes excluding FCS. |
+| 27 | 64 | Native received bytes excluding FCS. |
+| 29 to 31 | 32 | Reserved words. |
+
+MAC counters cross as coherent snapshots, individual host reads do not freeze the entire counter bank.
+The maximum received beats during a pause request measures traffic throughout the asserted request, it does not directly measure peer reaction latency.
+Native PCS, FEC and MAC statistics remain in the separate DCMAC aperture.
+
+## DCMAC design
+
+### Stream conversion
+
+The adapters support coupled, nonchannelized 200G ports of DCMAC 2.5.
+The native interface carries four 128 bit segments per MAC cycle, the ordinary AXI stream carries 1024 bits.
+Both adapters run in the MAC AXI clock, packet FIFOs cross to the application clock.
+Frames exclude FCS and carry their error mark on the final segment or beat.
+Channelized operation and 400G ports are outside this interface contract.
+
+PG369 version 2.5, pages 114 to 118 and 124 to 127, defines the legal framing patterns.
+A fresh frame starts in segment zero, another start within a cycle immediately follows an end.
+Frames occupy at least four segments, so a cycle contains at most one start and one end.
+Enabled segments have no gaps, unused trailing segments follow a frame end.
+RX may insert invalid cycles inside a frame and provides no backpressure.
+
+The RX assembler accepts every native cycle through a 64 byte input register and stores sixteen segments in four register banks.
+It emits up to eight segments per cycle and stops at the first frame end.
+At most eleven segments remain after consumption, so four incoming segments fit without depending on the current output decision.
+Each bank accepts at most one write and supplies at most two reads per cycle, separate read and write pointers avoid moving retained data.
+Registered bank reads and output assembly each take one MAC cycle and accept a new selection every cycle.
+Framing metadata advances with the payload through the 128 byte bank read registers and 128 byte output register.
+The shared FIFO admission stage holds another 128 byte beat and reserves room for its pending write.
+The [finite state check](tcl/check_dcmac_rx_patterns.tcl) verifies the receive backlog bound under the guide constraints.
+
+The TX serializer holds two 128 byte beats and a 64 byte output register.
+It emits the lower and upper halves of each beat, omitting the upper half of a final beat containing at most 64 bytes.
+Each frame starts in segment zero, trailing segments remain disabled.
+The packet FIFO supplies every started frame without gaps, prefetching maintains continuous transmission within a frame.
+Every offered transfer remains stable until the immediate DCMAC ready handshake accepts it.
+A pause prevents new frame scheduling and is acknowledged only after the active frame and offered transfer have drained.
+The shared pause controller registers each port's stop and acknowledgement decisions, its polled output keeps the acknowledgement and port identifier aligned.
+
+Application TX ingress and RX egress use register slices that register payload, framing, valid and ready with skid storage for stalls.
+The common application monitor counts frames, wait cycles, FIFO occupancy and application errors for both MACs.
+The DCMAC native stream monitor registers accepted transfer metadata before byte arithmetic, frame and byte increments advance together.
+Reset and counter clear discard pending increments.
+
+### Buffering and throughput
+
+The default RX FIFO contains 1024 beats or 128 KiB, the TX packet FIFO contains 256 beats or 32 KiB.
+RX pause asserts at 512 beats and releases at 128 beats.
+Receive admission reserves 75 beats for 9600 bytes and three additional beats for count latency and the pending write.
+FIFO capacity counts allocated beats, including unused bytes in final beats.
+Pause headroom must cover the frame rate, peer response time and pipeline occupancy, lossless congestion handling requires the peer to honor the selected pause class.
+
+The application clock must sustain packet beat rate as well as payload bandwidth.
+At 200G, 129 byte frames excluding FCS need about 326.8 million application beats per second, including Ethernet preamble and interpacket gap.
+Each frame occupies two 128 byte beats, so even 300 MHz cannot sustain that pattern indefinitely.
+The transmitter uses ceil(L / 64) native transfers for L frame bytes, unused trailing segments also constrain packet rate.
+The integration makes no guarantee of line rate for every frame length.
+
+The runtime supports transmit limits from 64 to 9596 bytes excluding FCS and native receive limits from 177 to 9600 bytes including FCS.
+Larger native limits require reviewing the receive reservation and benchmark constraints.
+The default transmit limit is 9216 bytes, the default native receive limit is 9600 bytes.
+
+### Runtime configuration
+
+Runtime settings include the own MAC address, multicast groups, receive filter controls, FEC, independent pause receive and transmit enables, pause priority, pause timing and frame limits.
+FIFO depths and occupancy thresholds are synthesis parameters.
+The application supplies ordinary Ethernet headers, changing the own address does not rewrite transmitted headers.
+
+Native TX and RX FEC mode registers support RS544 and disabled FEC for this integration.
+PG369 version 2.5, pages 19 to 21, requires a port reset after changing FEC.
+The common FEC register reports only the build default and does not configure the native MAC.
+Disabled FEC still requires PCS alignment and packet integrity checks, FEC codeword statistics are inactive.
+Link compatibility without FEC on the current 200G transceiver configuration remains unvalidated.
+
+PFC priority three is the default, the runtime sweep covers pause disabled and PFC enabled.
+The datapath has one queue per port, a received pause for the selected priority stops that queue.
+Global pause is also supported by the implementation and is honored with the selected PFC priority.
+Independent transmit and receive pause enables control pause generation and pause handling.
+Native pause quanta, refresh and source addresses must stay consistent with the common settings.
+
+Pause packets use destination 01:80:c2:00:00:01 and the configured local source address in separate native global and priority pause registers.
+Both control and pause classifiers require that destination, EtherType 0x8808 and opcode 0x0001 for global pause or 0x0101 for PFC.
+Recognized control packets terminate inside DCMAC, as described in PG369 version 2.5, pages 144 to 147.
+Direct writes to the common pause timing register alone do not reconfigure native timers.
+
+### Initialization and resets
+
+Native register accesses must be serialized across ports sharing a DCMAC, shared core resets affect all its ports.
+Port configuration requires stopped application and peer traffic and flushes the selected EthernetFlow FIFOs.
+Both native channels of a 200G port remain flushed and held in TX and RX SerDes reset during configuration.
+TX SerDes reset releases first, TX_INIT must assert within one second before channel flush releases, RX SerDes reset releases last.
+This sequence follows PG369 version 2.5, pages 109 to 111 and 162 to 163.
+Initialization programs native pause classification, source addresses, timers and acknowledgement processing.
+The host verifies native FEC, every pause quanta field and both pause source addresses against the requested settings.
+
+The platform supplies startup clocks and resets, optional GT receive reset control supports link recovery.
+A native receive core reset affects every port sharing that core, it requires stopped traffic on all affected ports.
+The [TaPaSCo guide](integrations/tapasco/README.md) describes platform wiring and discovery, the [Rust host guide](integrations/tapasco/control/README.md) describes configuration and recovery commands.
 
 ## Repository, testbenches and CI
 
@@ -360,13 +541,15 @@ EthernetFlow/
 │   ├── ethernet_flow.v.template.v  kernel top, one copy per QSFP port
 │   ├── core/                    MAC independent modules, register block, register slices, FIFOs, filter, guards, padding, pause gate, counters
 │   ├── mac/cmac_usplus/         bring up and reset of the UltraScale+ CMAC
+│   ├── mac/dcmac/               segmented adapters, port wrapper, pause controller and native stream monitor
 │   ├── mac/stub/                DPI-C pipe stub that replaces the CMAC in hw_emu
 │   └── tb/                      Verilog testbenches
 ├── boards/u280/                 part, platform, MAC sites, GT quads, clocks and constraints of the Alveo U280
 ├── tcl/                         IP creation, kernel packaging and testbench scripts
 ├── hls/                         HLS kernel replacing the MAC in sw_emu
 ├── tools/                       software switch and the pinned topomux launcher
-├── include/                     host API and pipe record format
+├── include/                     C++ host API, HLS frame helpers and pipe record format
+├── integrations/tapasco/        V80 plugin, Rust host and direct cable benchmarks
 ├── cmake/, ethernet_flow.mk     CMake and Make integration
 ├── test/                        layer 2 microbenchmarks, see test/README.md
 ├── ci/                          CI command files and matrices
@@ -376,14 +559,15 @@ EthernetFlow/
 
 **Standalone build**
 
-```bash
-source env.sh
+Load the CMAC Vitis environment with XRT 2.16 before building.
+
+```fish
 make ethernet_hw ethernet_hw_emu ethernet_sw_emu ethernet_switch BUILD_DIR=build
 ```
 
 One CMAC IP and one kernel are built per QSFP port, because the MAC site and the transceivers differ per port.
 
-**Testbenches** run in xsim, every target has a `_gui` variant.
+**Testbenches** run in Xsim, CMAC targets also provide a `_gui` variant.
 
 | Target | Verifies |
 | --- | --- |
@@ -396,8 +580,17 @@ One CMAC IP and one kernel are built per QSFP port, because the MAC site and the
 | `run_link_tb` | Link bring up sequence |
 | `run_drp_tb` | DRP bridge against the simulation model of the CMAC |
 | `run_hw_emu_tb` | hw_emu kernel top through the pipe stub in loopback, with aborted and cut frames |
+| `run_io_tb` | Shared packet FIFOs, independent clocks, frame admission and error termination |
+| `run_dcmac_tb` | Legal segmented framing, receive gaps, transmit stalls, pause, reset and the receive backlog bound |
+| `run_dcmac_io_tb` | DCMAC adapters with the shared packet FIFOs and independent application and MAC clocks |
+| `run_dcmac_pause_tb` | Shared DCMAC pause request and acknowledgement routing |
+| `run_dcmac_port_tb` | Complete DCMAC port datapath, control registers, filtering and counters |
 
-**CI** uses the PC2 `hpc-ci-component`, every step is content addressed and a cached result skips its Slurm job.
+The shared padding, filter, transmit guard and IO tests accept `STREAM_TEST_WIDTH=512` or `1024`.
+The [TaPaSCo benchmark guide](integrations/tapasco/benchmarks.md) describes DCMAC image builds and direct cable validation.
+
+**CI** currently targets the CMAC Vitis integration and uses the PC2 `hpc-ci-component`, every step is content addressed and a cached result skips its Slurm job.
+
 - `check:host` builds the validation host, runs the C simulations of the kernels and the HLS helpers and the testbenches, compiles the switch and the sw_emu kernel and validates the scripts, matrices and the resource collector.
 - `emu-build` and `emu-run` build and run the emulation images, `hw-build` synthesizes the validation image and `hw-run` runs the hardware matrix.
 - Cases with `FIXED_LINKS=1` run on the node in `PC2_FIXED_LINKS_NODES` inside the reservation `PC2_FIXED_LINKS_RESERVATION`, one at a time.
@@ -405,6 +598,7 @@ One CMAC IP and one kernel are built per QSFP port, because the MAC site and the
 - `SKIP_HW=true` or `[skip hw]` skips the hardware stages, `SKIP_HW_RUN=true` or `[skip hw-run]` skips only the runs and the evaluation.
 
 **Evaluation** renders the collected results with Quarto and Julia.
+
 - `analysis/index.qmd` loads the collected results through `analysis/results.jl` and includes the benchmark sections from `analysis/*.qmd`, plots come from `analysis/plots.jl`.
 - The page covers link state, traffic patterns, frame and message latency, frame sizes, gaps between bursts, burst depth, flow control, the soak, resource usage, timing and clock domain crossings.
 - `ci/collect-resources.py` reads the routed utilization of every compute unit from the system metadata of each collected xclbin with `xclbinutil` and `parse-vitis-report` into `kernel-resources.json`.

@@ -23,10 +23,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#ifndef ETHERNET_FLOW_NO_XRT
 #include <experimental/xrt_ip.h>
 #include <xrt/xrt_bo.h>
 #include <xrt/xrt_device.h>
 #include <xrt/xrt_kernel.h>
+#endif
 
 namespace ethernet_flow {
 
@@ -598,6 +600,62 @@ public:
     virtual void wait_for_shutdown() {}
 };
 
+// A shared MAC owns its native register aperture for the lifetime of its port bindings.
+// Operations on ports sharing this core must be serialized by the caller.
+class MacCore {
+public:
+    MacCore(MacKind kind, uint32_t index, std::unique_ptr<Registers> registers)
+        : kind_(kind), index_(index), registers_(std::move(registers))
+    {
+        if (kind != MacKind::cmac_usplus && kind != MacKind::dcmac)
+            throw std::invalid_argument("the MAC core kind is unsupported");
+        if (!registers_) throw std::invalid_argument("the MAC core needs native registers");
+    }
+
+    MacCore(const MacCore &) = delete;
+    MacCore &operator=(const MacCore &) = delete;
+    MacCore(MacCore &&) = delete;
+    MacCore &operator=(MacCore &&) = delete;
+
+    MacKind kind() const { return kind_; }
+    uint32_t index() const { return index_; }
+    Registers &registers() { return *registers_; }
+
+private:
+    MacKind kind_;
+    uint32_t index_;
+    std::unique_ptr<Registers> registers_;
+};
+
+// A native port number is independent of the physical connector number.
+// Bindings retain the shared core and never reset it when a port is released.
+class MacPort {
+public:
+    MacPort(std::shared_ptr<MacCore> core, uint32_t native_port)
+        : core_(std::move(core)), native_port_(native_port)
+    {
+        if (!core_) throw std::invalid_argument("the MAC port needs a shared core");
+        const uint32_t ports = core_->kind() == MacKind::dcmac ? 6 : 1;
+        if (native_port >= ports) throw std::invalid_argument("the native MAC port is out of range");
+    }
+
+    const std::shared_ptr<MacCore> &core() const { return core_; }
+    uint32_t native_port() const { return native_port_; }
+
+    // Register version two encodes the DCMAC index above the native port byte.
+    static MacPort from_backend_info(std::shared_ptr<MacCore> core, uint32_t backend_info)
+    {
+        if (!core || core->kind() != MacKind::dcmac || core->index() != (backend_info >> 8))
+            throw std::invalid_argument("the backend information names a different DCMAC core");
+        return MacPort(std::move(core), backend_info & 0xff);
+    }
+
+private:
+    std::shared_ptr<MacCore> core_;
+    uint32_t native_port_;
+};
+
+#ifndef ETHERNET_FLOW_NO_XRT
 // The registers of a compute unit in hw and hw_emu.
 class XrtRegisters : public Registers {
 public:
@@ -833,6 +891,8 @@ private:
     }
 };
 
+#endif
+
 // Settings that configure() applies in the order the MAC needs, an unset optional keeps the build default.
 struct Settings {
     // The own unicast address, also the source of the pause frames, zero leaves the receive filter without one.
@@ -852,17 +912,30 @@ struct Settings {
 
 // One port of the kernel.
 // Every method works the same in hw, hw_emu and sw_emu, the register backend hides the difference.
-// The methods of one object must not run concurrently, several objects drive several ports.
+// Methods of one object must not run concurrently.
+// Calls sharing a MAC core must be serialized, including calls on different ports.
 class EthernetFlow {
 public:
+#ifndef ETHERNET_FLOW_NO_XRT
     // hw and hw_emu open the compute unit ethernet_flow_<port>, sw_emu starts the pipe kernel of the port.
     EthernetFlow(uint32_t port, const xrt::device &device, const xrt::uuid &xclbin_uuid)
         : EthernetFlow(open(port, device, xclbin_uuid), port) {}
+#endif
 
     // Any register access, for example a compute unit with another name or a platform without XRT.
     EthernetFlow(std::unique_ptr<Registers> registers, uint32_t port) : registers_(std::move(registers)), port_(port)
     {
+        if (!registers_) throw std::invalid_argument("the EthernetFlow port needs registers");
         identify();
+    }
+
+    // The common registers belong to this physical port, native registers belong to the shared MAC.
+    EthernetFlow(std::unique_ptr<Registers> registers, uint32_t port, MacPort mac_port)
+        : EthernetFlow(std::move(registers), port)
+    {
+        if (!mac_port.core() || mac_port.core()->kind() != mac_.kind)
+            throw std::invalid_argument("the port and shared core have different MAC kinds");
+        mac_port_ = std::move(mac_port);
     }
 
     EthernetFlow(const EthernetFlow &) = delete;
@@ -870,8 +943,10 @@ public:
     EthernetFlow(EthernetFlow &&) noexcept = default;
     EthernetFlow &operator=(EthernetFlow &&other) noexcept
     {
+        if (this == &other) return *this;
         shutdown();
         registers_ = std::move(other.registers_);
+        mac_port_ = std::move(other.mac_port_);
         port_ = other.port_;
         mac_ = other.mac_;
         build_ = other.build_;
@@ -898,6 +973,7 @@ public:
     uint32_t port() const { return port_; }
     const MacInfo &mac() const { return mac_; }
     const BuildConfiguration &build() const { return build_; }
+    const std::optional<MacPort> &mac_port() const { return mac_port_; }
 
     // Setup
 
@@ -1306,17 +1382,20 @@ public:
     }
 
 private:
+    std::optional<MacPort> mac_port_;
     std::unique_ptr<Registers> registers_;
     uint32_t port_ = 0;
     MacInfo mac_;
     BuildConfiguration build_;
     bool attribute_map_checked = false;
 
+#ifndef ETHERNET_FLOW_NO_XRT
     static std::unique_ptr<Registers> open(uint32_t port, const xrt::device &device, const xrt::uuid &xclbin_uuid)
     {
         if (sw_emu()) return std::make_unique<SwEmuRegisters>(device, xclbin_uuid, port);
         return std::make_unique<XrtRegisters>(device, xclbin_uuid, compute_unit(port));
     }
+#endif
 
     uint32_t read(uint32_t address) { return registers_->read(address); }
 

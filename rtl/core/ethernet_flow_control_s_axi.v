@@ -25,6 +25,10 @@
 //   0x03c drp reset         RW  bit 0 holds the MAC in its DRP reset while attributes change
 //   0x040 fec               RW  bits 3:0 FEC mode, the MAC takes it with the next core reset
 //   0x044 max frame         RW  bits 13:0 longest transmitted frame in bytes without the frame check sequence
+//   0x048 backend           RO  native port in bits 7:0 and shared MAC index in bits 15:8.
+//   0x04c capabilities      RO  bit zero indicates host control of the GT receive reset.
+//   0x050 GT receive reset  RW  bit zero holds the receive datapath of the port transceivers in reset.
+//   0x054 GT reset status   RO  receive reset completion in bits 3:0 and transmit reset completion in bits 7:4.
 //   0x100 filter            RW  bit 0 drop frames for addresses not accepted, bit 1 accept broadcast, bit 2 accept every group
 //   0x104 own address low   RW  last four bytes of the own unicast address, an address of zero is unset
 //   0x108 own address high  RW  bits 15:0 first two bytes of the own unicast address
@@ -33,9 +37,15 @@
 //   0x400 counters          RO  COUNTER_WORDS consecutive words, the monitor defines their order
 // A write takes effect once its address and its data arrived in either order.
 // A read answers two cycles after its address, the second cycle selects the word from the registered address.
+// With native MAC control, control bit zero enables transmission and CMAC attribute registers are inactive.
 module ethernet_flow_control_s_axi #(
     parameter integer COUNTER_WORDS = 185,
-    parameter integer FILTER_GROUPS = `ETHERNET_FLOW_RX_FILTER_GROUPS
+    parameter integer FILTER_GROUPS = `ETHERNET_FLOW_RX_FILTER_GROUPS,
+    parameter [31:0] VERSION = 32'd1,
+    parameter integer HAS_DRP = 1,
+    parameter [3:0] FEC_DEFAULT = `ETHERNET_FLOW_FEC,
+    parameter [31:0] BACKEND_INFO = 0,
+    parameter integer HAS_GT_CONTROL = 0
 )(
     input wire          ACLK,
     input wire          ARESETn,
@@ -75,6 +85,8 @@ module ethernet_flow_control_s_axi #(
     input wire  [31:0]  link_status,
     input wire  [7:0]   fifo_status,
     input wire  [COUNTER_WORDS*32-1:0] counters,
+    output reg          gt_rx_reset,
+    input wire  [7:0]   gt_reset_done,
     // dynamic reconfiguration of the MAC attributes, drp_start pulses with a write to the command
     output reg          drp_start,
     output reg          drp_write,
@@ -87,7 +99,6 @@ module ethernet_flow_control_s_axi #(
 
 // The host compares the version with its own and refuses a kernel with another register map or counter layout.
 localparam [31:0] ID      = 32'h45464c57;
-localparam [31:0] VERSION = 32'd1;
 
 // Word indices of the registers, the counters follow WORD_COUNTERS.
 localparam [9:0]
@@ -109,6 +120,10 @@ localparam [9:0]
     WORD_DRP_RESET       = 10'h00f,
     WORD_FEC             = 10'h010,
     WORD_MAX_FRAME       = 10'h011,
+    WORD_BACKEND_INFO    = 10'h012,
+    WORD_CAPABILITIES    = 10'h013,
+    WORD_GT_RX_RESET     = 10'h014,
+    WORD_GT_RESET_DONE   = 10'h015,
     WORD_FILTER          = 10'h040,
     WORD_OWN_LOW         = 10'h041,
     WORD_OWN_HIGH        = 10'h042,
@@ -118,7 +133,6 @@ localparam [9:0]
 // Both pause directions are active at reset, with the pause class of the build.
 localparam [7:0]  CONTROL_DEFAULT      = {`ETHERNET_FLOW_PAUSE_CLASS, 2'b11, 2'b00};
 localparam [31:0] PAUSE_TIMING_DEFAULT = {`ETHERNET_FLOW_PAUSE_REFRESH, `ETHERNET_FLOW_PAUSE_QUANTA};
-localparam [3:0]  FEC_DEFAULT          = `ETHERNET_FLOW_FEC;
 localparam [13:0] MAX_FRAME_DEFAULT    = `ETHERNET_FLOW_MAX_FRAME;
 // An enabled filter starts without any accepted address, so no frame enters before the host configures it.
 localparam [2:0]  FILTER_DEFAULT       = {2'b00, `ETHERNET_FLOW_RX_FILTER};
@@ -204,6 +218,7 @@ always @(posedge ACLK) begin
         drp_address <= 10'b0;
         drp_write_data <= 16'b0;
         drp_reset <= 1'b0;
+        gt_rx_reset <= 1'b0;
     end else if (write_now) begin
         drp_start <= 1'b0;
         if (group_write && !group_write_word[0]) begin
@@ -216,21 +231,22 @@ always @(posedge ACLK) begin
         end
         case (write_word)
             WORD_COUNTER_RESET: if (write_strobe[0]) counter_reset <= write_data[0];
-            WORD_CONTROL:       if (write_strobe[0]) control <= {write_data[7:1], 1'b0};
+            WORD_CONTROL:       if (write_strobe[0]) control <= HAS_DRP ? {write_data[7:1], 1'b0} : {write_data[7:2], 1'b0, write_data[0]};
             WORD_PAUSE_TIMING:  pause_timing <= (pause_timing & ~write_mask) | (write_data & write_mask);
-            WORD_FEC:           if (write_strobe[0]) fec_mode <= write_data[3:0];
+            WORD_FEC:           if (HAS_DRP && write_strobe[0]) fec_mode <= write_data[3:0];
             WORD_MAX_FRAME:     max_frame <= (max_frame & ~write_mask[13:0]) | (write_data[13:0] & write_mask[13:0]);
             WORD_FILTER:        if (write_strobe[0]) filter_control <= write_data[2:0];
             WORD_OWN_LOW:       filter_own_address[31:0] <= (filter_own_address[31:0] & ~write_mask) | (write_data & write_mask);
             WORD_OWN_HIGH:      filter_own_address[47:32] <=
                                     (filter_own_address[47:32] & ~write_mask[15:0]) | (write_data[15:0] & write_mask[15:0]);
-            WORD_DRP_COMMAND: begin
+            WORD_DRP_COMMAND: if (HAS_DRP) begin
                 drp_address <= write_data[9:0];
                 drp_write <= write_data[16];
                 drp_start <= 1'b1;
             end
-            WORD_DRP_WRITE_DATA: drp_write_data <= (drp_write_data & ~write_mask[15:0]) | (write_data[15:0] & write_mask[15:0]);
-            WORD_DRP_RESET:      if (write_strobe[0]) drp_reset <= write_data[0];
+            WORD_DRP_WRITE_DATA: if (HAS_DRP) drp_write_data <= (drp_write_data & ~write_mask[15:0]) | (write_data[15:0] & write_mask[15:0]);
+            WORD_DRP_RESET:      if (HAS_DRP && write_strobe[0]) drp_reset <= write_data[0];
+            WORD_GT_RX_RESET:    if (HAS_GT_CONTROL && write_strobe[0]) gt_rx_reset <= write_data[0];
             default: ;
         endcase
     end else begin
@@ -289,6 +305,10 @@ always @(posedge ACLK) begin
                 WORD_DRP_RESET:       read_data <= {31'b0, drp_reset};
                 WORD_FEC:             read_data <= {28'b0, fec_mode};
                 WORD_MAX_FRAME:       read_data <= {18'b0, max_frame};
+                WORD_BACKEND_INFO:    read_data <= BACKEND_INFO;
+                WORD_CAPABILITIES:    read_data <= HAS_GT_CONTROL ? 32'd1 : 32'd0;
+                WORD_GT_RX_RESET:     read_data <= {31'b0, gt_rx_reset};
+                WORD_GT_RESET_DONE:   read_data <= HAS_GT_CONTROL ? {24'b0, gt_reset_done} : 32'd0;
                 WORD_FILTER:          read_data <= {29'b0, filter_control};
                 WORD_OWN_LOW:         read_data <= filter_own_address[31:0];
                 WORD_OWN_HIGH:        read_data <= {16'b0, filter_own_address[47:32]};

@@ -14,7 +14,8 @@
 // An address is the 48 bit value with the first byte on the wire as its most significant byte,
 // an own address of zero is unset.
 module ethernet_flow_filter #(
-    parameter integer GROUPS = 32
+    parameter integer GROUPS = 32,
+    parameter integer DATA_WIDTH = 512
 )(
     input wire                  clk,
     input wire                  enable,
@@ -24,14 +25,14 @@ module ethernet_flow_filter #(
     input wire  [GROUPS*48-1:0] group_address,
     input wire  [GROUPS-1:0]    group_valid,
 
-    input wire  [511:0]         s_tdata,
-    input wire  [63:0]          s_tkeep,
+    input wire  [DATA_WIDTH-1:0] s_tdata,
+    input wire  [DATA_WIDTH/8-1:0] s_tkeep,
     input wire                  s_tlast,
     input wire                  s_tuser,
     input wire                  s_tvalid,
 
-    output reg  [511:0]         m_tdata,
-    output reg  [63:0]          m_tkeep,
+    output reg  [DATA_WIDTH-1:0] m_tdata,
+    output reg  [DATA_WIDTH/8-1:0] m_tkeep,
     output reg                  m_tlast,
     output reg                  m_tuser,
     output reg                  m_tvalid,
@@ -40,8 +41,8 @@ module ethernet_flow_filter #(
 
 wire [47:0] destination = {s_tdata[7:0], s_tdata[15:8], s_tdata[23:16], s_tdata[31:24], s_tdata[39:32], s_tdata[47:40]};
 
-reg [511:0]      data_1;
-reg [63:0]       keep_1;
+reg [DATA_WIDTH-1:0] data_1;
+reg [DATA_WIDTH/8-1:0] keep_1;
 reg              last_1;
 reg              user_1;
 reg              valid_1 = 1'b0;

@@ -139,52 +139,18 @@ genvar i;
 
 // Kernel clock.
 
-reg [63:0] tx_frames;
-reg [63:0] rx_frames;
-reg [63:0] tx_stall_cycles;
 reg [31:0] tx_fifo_fill;
-reg [31:0] tx_fifo_max;
-reg [31:0] tx_oversize_frames;
-reg [31:0] rx_marked_frames;
-reg [31:0] tx_foreign_source_frames;
-
 always @(posedge clk) begin
     tx_fifo_fill <= tx_fifo_count;
-    if (rst || counter_reset) begin
-        tx_frames <= 64'b0;
-        rx_frames <= 64'b0;
-        tx_stall_cycles <= 64'b0;
-        tx_fifo_max <= 32'b0;
-        tx_oversize_frames <= 32'b0;
-        rx_marked_frames <= 32'b0;
-        tx_foreign_source_frames <= 32'b0;
-    end else begin
-        if (tx_oversize) begin
-            tx_oversize_frames <= tx_oversize_frames + 1'b1;
-        end
-        if (tx_foreign_source) begin
-            tx_foreign_source_frames <= tx_foreign_source_frames + 1'b1;
-        end
-        if (rx_tvalid && rx_tready && rx_tlast && rx_tuser) begin
-            rx_marked_frames <= rx_marked_frames + 1'b1;
-        end
-        if (tx_tvalid && tx_tready && tx_tlast) begin
-            tx_frames <= tx_frames + 1'b1;
-        end
-        if (rx_tvalid && rx_tready && rx_tlast) begin
-            rx_frames <= rx_frames + 1'b1;
-        end
-        if (tx_tvalid && !tx_tready) begin
-            tx_stall_cycles <= tx_stall_cycles + 1'b1;
-        end
-        if (tx_fifo_fill > tx_fifo_max) begin
-            tx_fifo_max <= tx_fifo_fill;
-        end
-    end
 end
 
-assign counters_k = {tx_fifo_max, tx_stall_cycles, rx_frames, tx_frames};
-assign counters_kernel = {tx_foreign_source_frames, rx_marked_frames, tx_oversize_frames};
+ethernet_flow_application_monitor application_monitor (
+    .clk(clk), .rst_n(!rst), .clear(counter_reset),
+    .tx_valid(tx_tvalid), .tx_ready(tx_tready), .tx_last(tx_tlast),
+    .rx_valid(rx_tvalid), .rx_ready(rx_tready), .rx_last(rx_tlast), .rx_user(rx_tuser),
+    .tx_oversize(tx_oversize), .tx_foreign_source(tx_foreign_source),
+    .tx_fifo_count(tx_fifo_fill), .counters({counters_kernel, counters_k})
+);
 
 // MAC transmit clock.
 

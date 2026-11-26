@@ -2,9 +2,17 @@
 // Frame layout and kernel status words shared by the HLS kernels and the host.
 #include <cstdint>
 
+#ifndef ETHERNET_FLOW_TEST_DATA_WIDTH
+#define ETHERNET_FLOW_TEST_DATA_WIDTH 512
+#endif
+
 namespace ethernet_flow_test {
 
-constexpr unsigned DATA_BYTES = 64;
+static_assert(ETHERNET_FLOW_TEST_DATA_WIDTH == 512 || ETHERNET_FLOW_TEST_DATA_WIDTH == 1024,
+              "The benchmark stream must carry 512 or 1024 bits.");
+constexpr unsigned DATA_BYTES = ETHERNET_FLOW_TEST_DATA_WIDTH / 8;
+constexpr unsigned PATTERN_BYTES = 64;
+constexpr unsigned PATTERN_LANES = PATTERN_BYTES / 4;
 constexpr unsigned ETH_HEADER_BYTES = 14;
 // The benchmark header occupies lanes four to seven of the first beat, bytes 14 and 15 stay zero.
 constexpr unsigned BENCH_HEADER_OFFSET = 16;
@@ -73,15 +81,18 @@ enum RecvStatus : unsigned {
 
 constexpr uint32_t NO_SEQUENCE = 0xffffffffu;
 
-// Every payload lane is a function of the frame sequence, the beat index and the lane.
+// Every payload lane is a function of the frame sequence and its position within 64 byte blocks.
+// The pattern on the wire is independent of the stream width.
 // Shifts and xors keep the pattern logic off the multipliers and short in the receive path.
 inline uint32_t mix(uint32_t value) {
   return value ^ (value << 13) ^ (value >> 17) ^ (value << 5);
 }
 
 inline uint32_t pattern_word(uint32_t seed, uint32_t sequence, uint32_t beat, uint32_t lane) {
-  const uint32_t beat_term = mix(beat);
-  return mix(sequence) ^ ((beat_term << 16) | (beat_term >> 16)) ^ ((lane + 1u) * 0xC2B2AE3Du) ^ seed;
+  const uint32_t block = beat * (DATA_BYTES / PATTERN_BYTES) + lane / PATTERN_LANES;
+  const uint32_t beat_term = mix(block);
+  return mix(sequence) ^ ((beat_term << 16) | (beat_term >> 16)) ^
+         ((lane % PATTERN_LANES + 1u) * 0xC2B2AE3Du) ^ seed;
 }
 
 } // namespace ethernet_flow_test

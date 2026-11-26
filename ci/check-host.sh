@@ -1,11 +1,11 @@
 set -euo pipefail
+g++ -std=c++17 -Wall -Wextra -Werror -DETHERNET_FLOW_NO_XRT -I"$CI_PROJECT_DIR/include" \
+  -o host-api "$CI_PROJECT_DIR/test/host/test_api.cpp" 2>&1 | tee host-api.log
+./host-api 2>&1 | tee -a host-api.log
 cmake -S "$CI_PROJECT_DIR/test" -B . -DBUILD_TARGET=sw_emu -DFPGA_PLATFORM="$ETHERNET_FLOW_PLATFORM" 2>&1 | tee configure.log
 cmake --build . --parallel 4 --target host 2>&1 | tee host-build.log
 ./host_ethernet_flow_test --help > /dev/null
-g++ -std=c++17 -O1 -Wall -Wno-unused-label -I"$XILINX_HLS/include" -I"$CI_PROJECT_DIR/include" \
-  -I"$CI_PROJECT_DIR/test/hls" -o kernel-csim "$CI_PROJECT_DIR/test/hls/tb_kernels.cpp" "$CI_PROJECT_DIR/test/hls/eth_send.cpp" \
-  "$CI_PROJECT_DIR/test/hls/eth_recv.cpp" 2>&1 | tee kernel-csim.log
-./kernel-csim 2>&1 | tee -a kernel-csim.log
+bash "$CI_PROJECT_DIR/test/scripts/check_kernels.sh" "$PWD/kernel-csim-widths" 2>&1 | tee kernel-csim.log
 g++ -std=c++17 -O1 -Wall -Wno-unused-label -I"$XILINX_HLS/include" -I"$CI_PROJECT_DIR/include" \
   -o frame-csim "$CI_PROJECT_DIR/test/hls/tb_frame.cpp" 2>&1 | tee frame-csim.log
 ./frame-csim 2>&1 | tee -a frame-csim.log

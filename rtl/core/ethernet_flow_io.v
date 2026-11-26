@@ -13,27 +13,35 @@
 // The receive address filter decides before the FIFO, a frame it rejects never occupies the FIFO and counts as filtered.
 // The filter settings arrive in the MAC receive clock domain.
 // Both streams carry the error mark at the last beat of a frame, it reaches the MAC on transmit and comes from the MAC and from cut frames on receive.
-module ethernet_flow_io (
+module ethernet_flow_io #(
+    parameter integer DATA_WIDTH = 512,
+    parameter integer RX_MAX_FRAME_BYTES = 9600,
+    parameter integer RX_DEPTH = `ETHERNET_FLOW_RX_FIFO_DEPTH,
+    parameter integer TX_DEPTH = `ETHERNET_FLOW_TX_FIFO_DEPTH,
+    parameter integer RX_PROG_FULL = `ETHERNET_FLOW_RX_FIFO_PROG_FULL,
+    parameter integer RX_PROG_EMPTY = `ETHERNET_FLOW_RX_FIFO_PROG_EMPTY,
+    parameter integer FILTER_GROUPS = `ETHERNET_FLOW_RX_FILTER_GROUPS
+)(
     input wire          ap_clk,
     input wire          ap_rst_n,
 
-    input wire  [511:0] tx_axis_tdata,
-    input wire  [63:0]  tx_axis_tkeep,
+    input wire  [DATA_WIDTH-1:0] tx_axis_tdata,
+    input wire  [DATA_WIDTH/8-1:0] tx_axis_tkeep,
     input wire          tx_axis_tlast,
     input wire          tx_axis_tuser,
     input wire          tx_axis_tvalid,
     output wire         tx_axis_tready,
 
-    output wire [511:0] rx_axis_tdata,
-    output wire [63:0]  rx_axis_tkeep,
+    output wire [DATA_WIDTH-1:0] rx_axis_tdata,
+    output wire [DATA_WIDTH/8-1:0] rx_axis_tkeep,
     output wire         rx_axis_tlast,
     output wire         rx_axis_tuser,
     output wire         rx_axis_tvalid,
     input wire          rx_axis_tready,
 
     input wire          tx_clk,
-    output wire [511:0] mac_tx_tdata,
-    output wire [63:0]  mac_tx_tkeep,
+    output wire [DATA_WIDTH-1:0] mac_tx_tdata,
+    output wire [DATA_WIDTH/8-1:0] mac_tx_tkeep,
     output wire         mac_tx_tlast,
     output wire         mac_tx_tuser,
     output wire         mac_tx_tvalid,
@@ -41,8 +49,8 @@ module ethernet_flow_io (
 
     input wire          rx_clk,
     input wire          rx_rst_n,
-    input wire  [511:0] mac_rx_tdata,
-    input wire  [63:0]  mac_rx_tkeep,
+    input wire  [DATA_WIDTH-1:0] mac_rx_tdata,
+    input wire  [DATA_WIDTH/8-1:0] mac_rx_tkeep,
     input wire          mac_rx_tlast,
     input wire          mac_rx_tuser,
     input wire          mac_rx_tvalid,
@@ -51,8 +59,8 @@ module ethernet_flow_io (
     input wire          filter_broadcast,
     input wire          filter_all_groups,
     input wire  [47:0]  filter_own_address,
-    input wire  [`ETHERNET_FLOW_RX_FILTER_GROUPS*48-1:0] filter_group_address,
-    input wire  [`ETHERNET_FLOW_RX_FILTER_GROUPS-1:0]    filter_group_valid,
+    input wire  [FILTER_GROUPS*48-1:0] filter_group_address,
+    input wire  [FILTER_GROUPS-1:0]    filter_group_valid,
 
     output wire         fifo_tx_prog_full,
     output wire         fifo_tx_almost_full,
@@ -74,10 +82,9 @@ module ethernet_flow_io (
     output reg          rx_filtered
 );
 
-localparam integer RX_DEPTH = `ETHERNET_FLOW_RX_FIFO_DEPTH;
-localparam integer TX_DEPTH = `ETHERNET_FLOW_TX_FIFO_DEPTH;
-// A frame of 9600 bytes takes 150 beats, the margin covers the count latency.
-localparam integer MAX_FRAME_BEATS = 152;
+localparam integer KEEP_WIDTH = DATA_WIDTH / 8;
+// Three additional beats cover the FIFO count latency and the pending admission register.
+localparam integer MAX_FRAME_BEATS = (RX_MAX_FRAME_BYTES + KEEP_WIDTH - 1) / KEEP_WIDTH + 3;
 localparam integer RX_COUNT_WIDTH = $clog2(RX_DEPTH) + 1;
 localparam integer TX_COUNT_WIDTH = $clog2(TX_DEPTH) + 1;
 
@@ -93,10 +100,9 @@ xpm_fifo_axis #(
     .PROG_EMPTY_THRESH  (TX_DEPTH / 4),
     .PROG_FULL_THRESH   (TX_DEPTH / 4 * 3),
     .RELATED_CLOCKS     (0),
-    .TDATA_WIDTH        (512),
+    .TDATA_WIDTH        (DATA_WIDTH),
     .TUSER_WIDTH        (1),
-    // Bit 13 delays the packet count that crosses into the MAC clock by three cycles.
-    // Without it a frame of two beats can start before its last beat is readable, the stream stalls inside the frame and the MAC aborts it with an underflow.
+    // Bit 13 delays the packet count crossing by three cycles so short frames remain contiguous at the MAC.
     .USE_ADV_FEATURES   ("3A0E"),
     .WR_DATA_COUNT_WIDTH (TX_COUNT_WIDTH)
 ) tx_fifo (
@@ -106,7 +112,7 @@ xpm_fifo_axis #(
     .s_axis_tvalid      (tx_axis_tvalid),
     .s_axis_tready      (tx_axis_tready),
     .s_axis_tdata       (tx_axis_tdata),
-    .s_axis_tstrb       ({64{1'b1}}),
+    .s_axis_tstrb       ({KEEP_WIDTH{1'b1}}),
     .s_axis_tkeep       (tx_axis_tkeep),
     .s_axis_tlast       (tx_axis_tlast),
     .s_axis_tid         (1'b0),
@@ -135,8 +141,8 @@ xpm_fifo_axis #(
 
 wire [RX_COUNT_WIDTH-1:0] rx_count;
 wire                      rx_fifo_tready;
-wire [511:0]              guard_tdata;
-wire [63:0]               guard_tkeep;
+wire [DATA_WIDTH-1:0]      guard_tdata;
+wire [KEEP_WIDTH-1:0]      guard_tkeep;
 wire                      guard_tlast;
 wire                      guard_tuser;
 wire                      guard_tvalid;
@@ -146,9 +152,16 @@ reg                       lost;
 reg                       filtered;
 reg                       written_any;
 reg                       terminate;
+reg                       rx_fifo_tvalid;
+reg                       rx_fifo_tlast;
+reg                       rx_fifo_tuser;
+reg                       rx_fifo_terminate;
+reg [KEEP_WIDTH-1:0]      rx_fifo_tkeep;
+reg [DATA_WIDTH-1:0]      rx_fifo_tdata;
 
 ethernet_flow_filter #(
-    .GROUPS         (`ETHERNET_FLOW_RX_FILTER_GROUPS)
+    .GROUPS         (FILTER_GROUPS),
+    .DATA_WIDTH     (DATA_WIDTH)
 ) ethernet_flow_filter_0 (
     .clk            (rx_clk),
     .enable         (filter_enable),
@@ -175,18 +188,26 @@ wire room = rx_count <= RX_DEPTH - MAX_FRAME_BEATS;
 wire first = !in_frame;
 wire frame_ok = first ? (!terminate && room && guard_accept) : !lost;
 wire write = guard_tvalid && frame_ok && !terminate;
-wire beat_lost = guard_tvalid && !(write && rx_fifo_tready);
+wire admission_ready = !rx_fifo_tvalid || rx_fifo_tready;
+wire admitted = write && admission_ready;
+wire beat_lost = guard_tvalid && !admitted;
 wire frame_lost = first ? beat_lost : (lost || beat_lost);
 wire frame_filtered = first ? !guard_accept : filtered;
 
-// A frame that loses a beat after others entered the FIFO gets a closing beat with the error mark, so the stream stays framed.
-wire         rx_fifo_tvalid = write || terminate;
-wire         rx_fifo_tlast = terminate ? 1'b1 : guard_tlast;
-wire         rx_fifo_tuser = terminate ? 1'b1 : guard_tuser && guard_tlast;
-wire [63:0]  rx_fifo_tkeep = terminate ? 64'd1 : guard_tkeep;
-wire [511:0] rx_fifo_tdata = terminate ? 512'd0 : guard_tdata;
+// The admission register holds its beat while the FIFO stalls and gives closing error beats priority.
+always @(posedge rx_clk) begin
+    if (!rx_rst_n) rx_fifo_tvalid <= 1'b0;
+    else if (admission_ready) rx_fifo_tvalid <= write || terminate;
+    if (admission_ready) begin
+        rx_fifo_tlast <= terminate || guard_tlast;
+        rx_fifo_tuser <= terminate || (guard_tuser && guard_tlast);
+        rx_fifo_terminate <= terminate;
+        rx_fifo_tkeep <= terminate ? {{(KEEP_WIDTH-1){1'b0}}, 1'b1} : guard_tkeep;
+        rx_fifo_tdata <= terminate ? {DATA_WIDTH{1'b0}} : guard_tdata;
+    end
+end
 
-assign rx_written = write && rx_fifo_tready;
+assign rx_written = rx_fifo_tvalid && rx_fifo_tready && !rx_fifo_terminate;
 assign rx_fifo_count = {{(32 - RX_COUNT_WIDTH){1'b0}}, rx_count};
 
 // A lost frame got the closing beat when an earlier beat of it entered the FIFO.
@@ -206,14 +227,14 @@ always @(posedge rx_clk) begin
         rx_dropped <= 1'b0;
         rx_cut <= 1'b0;
         rx_filtered <= 1'b0;
-        if (terminate && rx_fifo_tready) begin
+        if (terminate && admission_ready) begin
             terminate <= 1'b0;
         end
         if (guard_tvalid) begin
             in_frame <= !guard_tlast;
             lost <= frame_lost;
             filtered <= frame_filtered;
-            written_any <= first ? rx_written : (written_any || rx_written);
+            written_any <= first ? admitted : (written_any || admitted);
             if (beat_lost && !first && !lost && written_any) begin
                 terminate <= 1'b1;
             end
@@ -234,11 +255,11 @@ xpm_fifo_axis #(
     .FIFO_DEPTH          (RX_DEPTH),
     .FIFO_MEMORY_TYPE    ("auto"),
     .PACKET_FIFO         ("false"),
-    .PROG_EMPTY_THRESH   (`ETHERNET_FLOW_RX_FIFO_PROG_EMPTY),
-    .PROG_FULL_THRESH    (`ETHERNET_FLOW_RX_FIFO_PROG_FULL),
+    .PROG_EMPTY_THRESH   (RX_PROG_EMPTY),
+    .PROG_FULL_THRESH    (RX_PROG_FULL),
     .RD_DATA_COUNT_WIDTH (RX_COUNT_WIDTH),
     .RELATED_CLOCKS      (0),
-    .TDATA_WIDTH         (512),
+    .TDATA_WIDTH         (DATA_WIDTH),
     .TUSER_WIDTH         (1),
     .USE_ADV_FEATURES    ("1E0E"),
     .WR_DATA_COUNT_WIDTH (RX_COUNT_WIDTH)
@@ -249,7 +270,7 @@ xpm_fifo_axis #(
     .s_axis_tvalid      (rx_fifo_tvalid),
     .s_axis_tready      (rx_fifo_tready),
     .s_axis_tdata       (rx_fifo_tdata),
-    .s_axis_tstrb       ({64{1'b1}}),
+    .s_axis_tstrb       ({KEEP_WIDTH{1'b1}}),
     .s_axis_tkeep       (rx_fifo_tkeep),
     .s_axis_tlast       (rx_fifo_tlast),
     .s_axis_tid         (1'b0),

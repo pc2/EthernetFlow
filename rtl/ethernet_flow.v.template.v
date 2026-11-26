@@ -1289,6 +1289,8 @@ ethernet_flow_control_s_axi #(
   .link_status          (link_status),
   .fifo_status          (fifo_status),
   .counters             (counters),
+  .gt_rx_reset          (),
+  .gt_reset_done        (8'b0),
   .drp_start            (drp_start),
   .drp_write            (drp_write),
   .drp_address          (drp_address),

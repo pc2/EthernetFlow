@@ -120,10 +120,10 @@ std::array<unsigned, RX_WORDS> receive(const std::vector<Frame> &frames, unsigne
 
 void complete_burst_is_counted_without_errors() {
   const char *test = __func__;
-  for (unsigned size : {64u, 65u, 127u, 128u, 1500u, 9000u}) {
+  for (unsigned size : {64u, 65u, 127u, 128u, 129u, 255u, 256u, 257u, 1500u, 9000u}) {
     auto frames = send(size, 50, 0);
     auto rx = receive(frames, size, 50);
-    const unsigned beats = (size + 63) / 64;
+    const unsigned beats = (size + DATA_BYTES - 1) / DATA_BYTES;
     check(rx[RX_FRAMES] == 50 && rx[RX_BEATS_LO] == 50 * beats && rx[RX_BEATS_HI] == 0, test, "frames and beats");
     check(rx[RX_BYTES_LO] == 50 * size && rx[RX_BYTES_HI] == 0, test, "bytes");
     check(rx[RX_LOST] == 0 && rx[RX_REORDERED] == 0 && rx[RX_HEADER_ERRORS] == 0, test, "sequence");
@@ -183,7 +183,7 @@ void read_interval_spaces_the_beats_without_errors() {
   for (unsigned size : {64u, 1500u}) {
     auto frames = send(size, 20, 0);
     auto rx = receive(frames, size, 20, 4);
-    const unsigned beats = 20 * ((size + 63) / 64);
+    const unsigned beats = 20 * ((size + DATA_BYTES - 1) / DATA_BYTES);
     check(rx[RX_FRAMES] == 20 && rx[RX_BEATS_LO] == beats && rx[RX_BEATS_HI] == 0, test, "frames and beats");
     check(rx[RX_LOST] == 0 && rx[RX_PAYLOAD_ERRORS] == 0 && rx[RX_LENGTH_ERRORS] == 0, test, "errors");
     check(rx[RX_LAST_CYCLE_LO] - rx[RX_FIRST_CYCLE_LO] + 1 == 4 * (beats - 1) + 1, test, "active cycles");
@@ -332,7 +332,7 @@ void acknowledged_frames_are_timed_from_the_first_beat_to_the_acknowledgement() 
     for (unsigned mode : {unsigned(ACK_LOOPBACK), unsigned(ACK_PAIR)}) {
       std::vector<Frame> sent;
       auto tx = send_acknowledged(size, 20, 20, mode, 1000, sent);
-      const unsigned beats = (size + 63) / 64;
+      const unsigned beats = (size + DATA_BYTES - 1) / DATA_BYTES;
       check(tx[TX_FRAMES] == 20 && tx[TX_ACKS] == 20 && tx[TX_ACK_TIMEOUT] == 0, test, "frames and acknowledgements");
       check(tx[TX_LATENCY_MIN] == beats && tx[TX_LATENCY_MAX] == beats, test, "last beat to waiting acknowledgement");
       check(tx[TX_LATENCY_SUM_LO] == 20 * beats && tx[TX_LATENCY_SUM_HI] == 0, test, "latency sum");
@@ -352,7 +352,7 @@ void acknowledged_messages_are_timed_from_their_first_beat_to_the_acknowledgemen
   const char *test = __func__;
   std::vector<Frame> sent;
   auto tx = send_acknowledged(1500, 12, 4, ACK_PAIR, 1000, sent, 3, 548);
-  const unsigned beats = 2 * 24 + 9;
+  const unsigned beats = 2 * ((1500 + DATA_BYTES - 1) / DATA_BYTES) + (548 + DATA_BYTES - 1) / DATA_BYTES;
   check(tx[TX_FRAMES] == 12 && sent.size() == 12, test, "frames");
   check(tx[TX_ACKS] == 4 && tx[TX_ACK_TIMEOUT] == 0, test, "one acknowledgement per message");
   check(tx[TX_LATENCY_MIN] == beats && tx[TX_LATENCY_MAX] == beats, test, "all beats of a message to its acknowledgement");
@@ -366,8 +366,8 @@ void messages_end_with_their_last_frame_and_are_acknowledged_once() {
     bool shapes = frames.size() == 12;
     for (size_t f = 0; shapes && f < frames.size(); f++) {
       const unsigned bytes = f % 3 == 2 ? last : 1500;
-      const unsigned beats = (bytes + 63) / 64;
-      shapes = frames[f].size() == beats && keep_bytes(frames[f].back().keep) == bytes - (beats - 1) * 64 &&
+      const unsigned beats = (bytes + DATA_BYTES - 1) / DATA_BYTES;
+      shapes = frames[f].size() == beats && keep_bytes(frames[f].back().keep) == bytes - (beats - 1) * DATA_BYTES &&
                get_lane(frames[f].front().data, HDR_SIZE) == bytes;
     }
     check(shapes, test, "two body frames and the last frame per message");
@@ -402,7 +402,7 @@ void receiver_acknowledges_accepted_frames_on_the_selected_stream() {
 
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
   complete_burst_is_counted_without_errors();
   short_frames_arrive_padded_to_60_bytes_without_errors();
   short_frames_without_padding_are_length_errors();
@@ -429,6 +429,21 @@ int main() {
     std::printf("%d failing checks\n", failures);
     return EXIT_FAILURE;
   }
-  std::printf("kernel simulation passed\n");
+  if (argc == 2) {
+    FILE *output = std::fopen(argv[1], "wb");
+    if (!output) return EXIT_FAILURE;
+    for (unsigned size : {32u, 60u, 64u, 65u, 127u, 128u, 129u, 255u, 256u, 257u, 1500u, 9000u}) {
+      for (const Frame &frame : send(size, 3, 2)) {
+        for (const axis_word_t &word : frame) {
+          for (unsigned byte = 0; byte < DATA_BYTES; byte++) {
+            if (word.keep.bit(byte) && std::fputc(unsigned(word.data.range(byte * 8 + 7, byte * 8)), output) == EOF)
+              return EXIT_FAILURE;
+          }
+        }
+      }
+    }
+    if (std::fclose(output) != 0 || failures) return EXIT_FAILURE;
+  }
+  std::printf("kernel simulation passed at %d bits\n", DATA_WIDTH);
   return EXIT_SUCCESS;
 }
