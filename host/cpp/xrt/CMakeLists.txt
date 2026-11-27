@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.14)
+project(ethernet_flow_xrt CXX)
+if(NOT TARGET EthernetFlow::host)
+    add_library(ethernet_flow_host INTERFACE)
+    target_include_directories(ethernet_flow_host INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/../../../include")
+    add_library(EthernetFlow::host ALIAS ethernet_flow_host)
+endif()

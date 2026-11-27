@@ -1,0 +1,4 @@
+[workspace]
+resolver = "2"
+members = ["host/rust/common", "host/rust/tapasco", "benchmarks/host/tapasco"]
+default-members = ["host/rust/tapasco"]

@@ -17,4 +17,4 @@ rg -q "software: \"Vivado\", year: ${TOOLCHAIN%.*}, release: ${TOOLCHAIN#*.}," i
 export SWEEP_FECS=rs544 SWEEP_PAUSES="$PAUSE" SWEEP_GROUPS="$PROFILE"
 export CONTINUOUS_PACKETS=4294967295 CONTINUOUS_TIMEOUT_MS=2700000
 timeout --signal=TERM --kill-after=30s 80m \
-    bash "$CI_PROJECT_DIR/integrations/tapasco/run_sweep.sh" 0 "$PWD/results" 2>&1 | tee benchmark.log
+    bash "$CI_PROJECT_DIR/benchmarks/host/tapasco/run_sweep.sh" 0 "$PWD/results" 2>&1 | tee benchmark.log

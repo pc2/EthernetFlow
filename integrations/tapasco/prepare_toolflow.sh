@@ -12,4 +12,4 @@ cp -R --no-preserve=ownership "$source_root/toolflow/vivado" "$destination/toolf
 chmod -R u+rwX "$destination/toolflow"
 patch -d "$destination" -p1 --batch --forward --fuzz=0 --dry-run < "$root/patches/tapasco-v80.patch"
 patch -d "$destination" -p1 --batch --forward --fuzz=0 < "$root/patches/tapasco-v80.patch"
-cp "$root/patches/loader.tcl" "$destination/toolflow/vivado/platform/v80/plugins/ethernetflow.tcl"
+cp "$root/plugin/loader.tcl" "$destination/toolflow/vivado/platform/v80/plugins/ethernetflow.tcl"

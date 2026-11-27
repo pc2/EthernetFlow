@@ -1,0 +1,10 @@
+[package]
+name = "ethernetflow-bench"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+ethernetflow-common = { path = "../../../host/rust/common" }
+ethernetflow-ctl = { path = "../../../host/rust/tapasco" }
+tapasco = "=1.0.0"

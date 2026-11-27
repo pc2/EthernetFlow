@@ -64,10 +64,10 @@ if [[ -n ${MAX_FRAME:-} ]]; then host_args+=(--max-frame "$MAX_FRAME"); fi
 if [[ -n ${PAUSE:-} ]]; then host_args+=(--pause "$PAUSE"); fi
 
 # A card that does not come back from the reset keeps xbutil retrying, so the reset step is bounded.
-timeout --signal=TERM --kill-after=30s 5m "${mpi[@]}" bash "$CI_PROJECT_DIR/test/scripts/rank.sh" reset 2>&1 | tee reset.log
-bash "$CI_PROJECT_DIR/test/scripts/configure_links.sh" "$links" "$RUN_RANKS" "$ports" 2>&1 | tee links.log
+timeout --signal=TERM --kill-after=30s 5m "${mpi[@]}" bash "$CI_PROJECT_DIR/benchmarks/host/xrt/scripts/rank.sh" reset 2>&1 | tee reset.log
+bash "$CI_PROJECT_DIR/benchmarks/host/xrt/scripts/configure_links.sh" "$links" "$RUN_RANKS" "$ports" 2>&1 | tee links.log
 status=0
-timeout --signal=TERM --kill-after=30s "$wall" "${mpi[@]}" bash "$CI_PROJECT_DIR/test/scripts/rank.sh" host "$host" \
+timeout --signal=TERM --kill-after=30s "$wall" "${mpi[@]}" bash "$CI_PROJECT_DIR/benchmarks/host/xrt/scripts/rank.sh" host "$host" \
   -p "$xclbin" --mode "$mode" --sizes "${SIZES//+/,}" --packets "${PKTS//+/,}" --iterations "$ITERATIONS" \
   --label "$TEST" --timeout-ms "$timeout_ms" --csv results.csv --link-csv link.csv \
   "${host_args[@]}" 2>&1 | tee host.log || status=$?

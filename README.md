@@ -2,8 +2,8 @@
 
 EthernetFlow provides Ethernet streams with flow control, receive address filtering and monitoring for FPGA applications.
 The CMAC integration supplies Vitis kernels for the Alveo U280, the DCMAC integration supplies a TaPaSCo plugin for the Alveo V80.
-Both reuse the common RTL and the layer 2 microbenchmarks in [`test/`](test/).
-The [CI evaluation](https://pc2-ci.pages.git.uni-paderborn.de/fpga/ethernetflow) shows the frame loss, throughput, latency, flow control, link state, resource usage and timing of the latest validation run, [`analysis/`](analysis/) holds its sources.
+Both reuse the common RTL and the layer 2 [benchmark kernels](benchmarks/kernels).
+The [CI evaluation](https://pc2-ci.pages.git.uni-paderborn.de/fpga/ethernetflow) shows the frame loss, throughput, latency, flow control, link state, resource usage and timing of the latest validation run, [`analysis/`](analysis) holds its sources.
 
 | Integration | MAC | Application stream | Host and validation |
 | --- | --- | --- | --- |
@@ -16,7 +16,7 @@ DCMAC 3.0 passes block design validation, standalone Xsim, full implementation a
 The extended suite and soak remain unvalidated with DCMAC 3.0.
 The CMAC environment remains on XRT 2.16.
 
-![Block diagram](./images/block_diagram.drawio.svg)
+![Block diagram](images/block_diagram.drawio.svg)
 
 ## Contents
 
@@ -43,7 +43,7 @@ The receive filter accepts the own address, enabled broadcast traffic and joined
 The frame guards drop or terminate frames that exceed the configured limit or available receive storage.
 
 The [C++ host API](#host-api) controls CMAC through XRT.
-The [TaPaSCo Rust host](integrations/tapasco/control/README.md) controls DCMAC through platform component registers.
+The [TaPaSCo Rust host](host/rust/tapasco/README.md) controls DCMAC through platform component registers.
 CMAC supports Vitis software and hardware emulation, DCMAC uses standalone Xsim testbenches.
 
 ## Quick start
@@ -61,7 +61,7 @@ include $(ETHERNET_FLOW_DIR)/ethernet_flow.mk
 CXXFLAGS += -std=c++17 -I$(XILINX_XRT)/include $(ETHERNET_FLOW_INCLUDE)
 LDFLAGS  += -L$(XILINX_XRT)/lib -lxrt_coreutil -luuid
 
-my_host: my_host.cpp $(ETHERNET_FLOW_HEADER)
+my_host: my_host.cpp $(ETHERNET_FLOW_HEADERS)
 	$(CXX) -o $@ $< $(CXXFLAGS) $(LDFLAGS)
 
 my_kernel.xo: my_kernel.cpp $(ETHERNET_FLOW_FRAME_HEADER)
@@ -79,7 +79,8 @@ my_design.xclbin: $(ETHERNET_FLOW_XOS_HW) my_kernel.xo link.cfg
 | `ETHERNET_FLOW_SWITCH`, `ETHERNET_FLOW_TOPOMUX` | Software switch and topology launcher of the emulation |
 | `ETHERNET_FLOW_DPI_SRC` | DPI-C source the hw_emu link needs through `--vivado.prop "fileset.sim_1.{xsim.compile.xsc.more_options}={<path>}"` |
 | `ETHERNET_FLOW_INCLUDE` | Include flag of the host API and the [HLS helpers](#hls-helpers) |
-| `ETHERNET_FLOW_HEADER`, `ETHERNET_FLOW_FRAME_HEADER` | Paths of both headers as prerequisites of the host and kernel builds |
+| `ETHERNET_FLOW_HEADER` | Path of the public host header. |
+| `ETHERNET_FLOW_HEADERS`, `ETHERNET_FLOW_FRAME_HEADER` | Host and kernel header prerequisites. |
 
 The targets `ethernet_flow_hw`, `ethernet_flow_hw_emu`, `ethernet_flow_sw_emu` and `ethernet_flow_switch` run the library Makefile with the [build parameters](#build-parameters).
 
@@ -94,7 +95,7 @@ target_link_libraries(my_host PRIVATE EthernetFlow::host)
 ethernet_flow_build_hw()
 ```
 
-`find_package(EthernetFlow)` defines `EthernetFlow::host`, the variables of the Make table and the functions `ethernet_flow_build_hw()`, `ethernet_flow_build_hw_emu()`, `ethernet_flow_build_sw_emu()` and `ethernet_flow_build_switch()`.
+`find_package(EthernetFlow)` defines `EthernetFlow::host`, the kernel paths and the functions `ethernet_flow_build_hw()`, `ethernet_flow_build_hw_emu()`, `ethernet_flow_build_sw_emu()` and `ethernet_flow_build_switch()`.
 The kernels build in `${CMAKE_BINARY_DIR}/ethernet-flow` unless `ETHERNET_FLOW_BUILD_DIR` says otherwise.
 The consumer links XRT itself.
 Kernels take the HLS helpers with `-I${ETHERNET_FLOW_INCLUDE_DIR}` in their `v++ --compile` command and depend on `ETHERNET_FLOW_FRAME_HEADER`.
@@ -266,7 +267,7 @@ auto port3 = ethernet_flow::MacPort::from_backend_info(core, 0x100);
 Read these binding values from each port's common register at `0x048`, connector order does not determine native port order.
 These types prepare shared ownership for DCMAC, the C++ controller still accepts only register version one.
 Native DCMAC configuration and version two status and counter decoding are required before constructing a working C++ DCMAC controller.
-The [TaPaSCo Rust host](integrations/tapasco/control/README.md) provides the working DCMAC controller with corresponding settings, link, filter and counter operations.
+The [TaPaSCo Rust host](host/rust/tapasco/README.md) provides the working DCMAC controller with corresponding settings, link, filter and counter operations.
 The host backends share configuration concepts, their register versions and native MAC control remain distinct.
 
 ## Build parameters
@@ -359,7 +360,7 @@ DCMAC validation uses standalone Xsim testbenches and FPGA hardware, it has no T
 - It models priority flow control on priority 3, `--pfc-priority` selects another priority and `--no-pfc` a switch without flow control.
 - The hw_emu stub sends pause frames when the request of the kernel changes and after every refresh, a quanta lasts one beat.
 - The sw_emu kernel pads, filters and limits frames like the kernel and discards received pause frames.
-- `test/scripts/run_emu.sh` shows the loopback, direct, switch and pair topologies in both emulation targets.
+- `benchmarks/host/xrt/scripts/run_emu.sh` shows the loopback, direct, switch and pair topologies in both emulation targets.
 
 ## Register map
 
@@ -482,7 +483,7 @@ Each bank accepts at most one write and supplies at most two reads per cycle, se
 Registered bank reads and output assembly each take one MAC cycle and accept a new selection every cycle.
 Framing metadata advances with the payload through the 128 byte bank read registers and 128 byte output register.
 The shared FIFO admission stage holds another 128 byte beat and reserves room for its pending write.
-The [finite state check](tcl/check_dcmac_rx_patterns.tcl) verifies the receive backlog bound under the guide constraints.
+The [finite state check](tests/rtl/tcl/check_dcmac_rx_patterns.tcl) verifies the receive backlog bound under the guide constraints.
 
 The TX serializer holds two 128 byte beats and a 64 byte output register.
 It emits the lower and upper halves of each beat, omitting the upper half of a final beat containing at most 64 bytes.
@@ -550,31 +551,34 @@ The host verifies native FEC, every pause quanta field and both pause source add
 
 The platform supplies startup clocks and resets, optional GT receive reset control supports link recovery.
 A native receive core reset affects every port sharing that core, it requires stopped traffic on all affected ports.
-The [TaPaSCo guide](integrations/tapasco/README.md) describes platform wiring and discovery, the [Rust host guide](integrations/tapasco/control/README.md) describes configuration and recovery commands.
+The [TaPaSCo guide](integrations/tapasco/README.md) describes platform wiring and discovery, the [Rust host guide](host/rust/tapasco/README.md) describes configuration and recovery commands.
 
 ## Repository, testbenches and CI
 
-```
+```text
 EthernetFlow/
-├── rtl/
-│   ├── ethernet_flow.v.template.v  kernel top, one copy per QSFP port
-│   ├── core/                    MAC independent modules, register block, register slices, FIFOs, filter, guards, padding, pause gate, counters
-│   ├── mac/cmac_usplus/         bring up and reset of the UltraScale+ CMAC
-│   ├── mac/dcmac/               segmented adapters, port wrapper, pause controller and native stream monitor
-│   ├── mac/stub/                DPI-C pipe stub that replaces the CMAC in hw_emu
-│   └── tb/                      Verilog testbenches
-├── boards/u280/                 part, platform, MAC sites, GT quads, clocks and constraints of the Alveo U280
-├── tcl/                         IP creation, kernel packaging and testbench scripts
-├── hls/                         HLS kernel replacing the MAC in sw_emu
-├── tools/                       software switch and the pinned topomux launcher
-├── include/                     C++ host API, HLS frame helpers and pipe record format
-├── integrations/tapasco/        V80 plugin, Rust host and direct cable benchmarks
-├── cmake/, ethernet_flow.mk     CMake and Make integration
-├── test/                        layer 2 microbenchmarks, see test/README.md
-├── ci/                          CI command files and matrices
-├── analysis/                    Quarto page of the collected results
-└── images/                      block diagram, editable in draw.io
+├── rtl/core/
+├── rtl/mac/{cmac_usplus,dcmac,stub}/
+├── include/
+├── boards/
+├── integrations/{vitis,tapasco}/
+├── host/cpp/{common,xrt}/
+├── host/rust/{common,tapasco}/
+├── benchmarks/kernels/
+├── benchmarks/images/{vitis,tapasco}/
+├── benchmarks/host/{xrt,tapasco}/
+├── tests/{rtl,hls,host,integrations}/
+├── tools/
+├── ci/
+└── analysis/
 ```
+
+[Integrations](integrations/README.md) package hardware for Vitis or connect it to TaPaSCo.
+[Host libraries](host/README.md) separate register control from XRT and TaPaSCo device access.
+[Benchmarks](benchmarks/README.md) combine shared traffic kernels with platform images and runtime applications.
+[Tests](tests/README.md) check those components without a deployed benchmark image.
+The root Makefile, Make fragment, CMake finder and public headers remain entry points for applications.
+A future VRT integration can reuse the RTL and register interfaces without depending on Vitis or XRT.
 
 **Standalone build**
 
@@ -606,7 +610,7 @@ One CMAC IP and one kernel are built per QSFP port, because the MAC site and the
 | `run_dcmac_port_tb` | Complete DCMAC port datapath, control registers, filtering and counters |
 
 The shared padding, filter, transmit guard and IO tests accept `STREAM_TEST_WIDTH=512` or `1024`.
-The [TaPaSCo benchmark guide](integrations/tapasco/benchmarks.md) describes DCMAC image builds and direct cable validation.
+The [TaPaSCo benchmark guide](benchmarks/images/tapasco/README.md) describes DCMAC image builds and direct cable validation.
 
 **CI** validates CMAC on Noctua2 and DCMAC on Otus through the pinned PC2 `hpc-ci-component`.
 Every step is content addressed and a cached result skips its Slurm job.
@@ -631,7 +635,7 @@ Every step is content addressed and a cached result skips its Slurm job.
 - `analysis/dcmac.jl` loads the TaPaSCo CSV files, command statuses and routed device utilization, the book exports the measurements and their producing jobs as CSV files.
 - The page covers link state, traffic patterns, frame and message latency, frame sizes, gaps between bursts, burst depth, flow control, the soak, resource usage, timing and clock domain crossings.
 - `ci/collect-resources.py` reads the routed utilization of every compute unit from the system metadata of each collected xclbin with `xclbinutil` and `parse-vitis-report` into `kernel-resources.json`.
-- The hardware link runs `test/tcl/report_cores.tcl` after routing, it reports every EthernetFlow core down to its submodules, the worst path per clock inside the core and through each interface, and the clock domain crossings.
+- The hardware link runs `benchmarks/images/vitis/tcl/report_cores.tcl` after routing, it reports every EthernetFlow core down to its submodules, the worst path per clock inside the core and through each interface, and the clock domain crossings.
 - The collector adds these reports of every core to `kernel-resources.json`, the findings of Warning and Critical crossings stay in the extracted reports of the hardware build.
 - `ci/render-analysis.sh` collects resources, tests both result readers and renders the book, `ETHERNET_FLOW_RESULTS_FILE` selects a collected `hpc-ci-results.json`.
 - `ETHERNET_FLOW_ANALYSIS_CACHE` selects the writable Otus cache, `ETHERNET_FLOW_JULIA_DEPOT` and `ETHERNET_FLOW_UV_CACHE` can override its Julia and Python cache directories.

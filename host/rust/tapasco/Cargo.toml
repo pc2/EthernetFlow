@@ -1,0 +1,9 @@
+[package]
+name = "ethernetflow-ctl"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+ethernetflow-common = { path = "../common" }
+tapasco = "=1.0.0"

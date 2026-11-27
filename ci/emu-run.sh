@@ -1,5 +1,5 @@
 set -euo pipefail
-cmake -S "$CI_PROJECT_DIR/test" -B host-build -DBUILD_TARGET="$TARGET" -DFPGA_PLATFORM="$ETHERNET_FLOW_PLATFORM"
+cmake -S "$CI_PROJECT_DIR/benchmarks/host/xrt" -B host-build
 cmake --build host-build --parallel 4 --target host
 mkdir -p run
 cp "ethernet_flow_test_$TARGET.xclbin" emconfig.json ethernet_switch host-build/host_ethernet_flow_test run/
@@ -23,7 +23,7 @@ if [[ -n "${PORTS:-}" ]]; then
 fi
 if [[ "${CROSS_PORTS:-0}" == 1 ]]; then flow_args+=(--cross-ports); fi
 LINKS_PER_FPGA="$links_per_fpga" BUILD_DIR="$PWD/run" timeout --signal=TERM --kill-after=1m "$wall" \
-  bash "$CI_PROJECT_DIR/test/scripts/run_emu.sh" "$TARGET" "$TOPOLOGY" "$RUN_RANKS" \
+  bash "$CI_PROJECT_DIR/benchmarks/host/xrt/scripts/run_emu.sh" "$TARGET" "$TOPOLOGY" "$RUN_RANKS" \
   --mode "$MODE" --sizes "${SIZES//+/,}" --packets "${PKTS//+/,}" --iterations "$ITERATIONS" \
   --label "emu-$TOPOLOGY-$MODE${PAUSE:+-pause-$PAUSE}${GROUP_MEMBERS:+-members-$GROUP_MEMBERS}${PORTS:+-ports-$PORTS}" --idle-timeout-ms "$idle_timeout_ms" --drain-idle-ms "$drain_idle_ms" \
   --timeout-ms 3600000 "${flow_args[@]}" \
