@@ -1,5 +1,7 @@
 ## Frame validation
 
+### CMAC on U280 {#sizes-cmac}
+
 Rank zero sends 32 to 9600 byte frames to rank one through the switch, covering powers of two and Ethernet limits.
 Frames below 60 bytes are padded, frames above 9216 bytes are cut, marked and expected to be dropped by the switch for a bad checksum.
 
@@ -43,5 +45,21 @@ if nrow(gaps) > 0
                        :device_gbps_min => ByRow(round3) => :device_gbps, :ok), :size)
     rows.line_rate = round3.(line_rate.(rows.size))
     table(rows, "Gaps")
+end
+```
+
+### DCMAC on V80 {#sizes-dcmac}
+
+The size sweeps cover padding, 64 byte native transfer boundaries, 128 byte application beat boundaries and transmit gaps.
+The default transmit limit is 9216 bytes, maximum frame cases configure 9596 bytes excluding FCS.
+The native receive limit is 9600 bytes including FCS, the FIFO admission reserve is sized for that limit.
+Separate cases check TX truncation and RX oversize marking, their expected error marks do not imply a failed case.
+
+```{julia}
+dcmac_sizes = dcmac_section_rows(dcmac_cases, :sizes)
+if nrow(dcmac_sizes) > 0
+    table(dcmac_sizes, "DCMAC size boundaries and transmit gaps")
+else
+    HTML("<p>No DCMAC frame validation case was collected.</p>")
 end
 ```

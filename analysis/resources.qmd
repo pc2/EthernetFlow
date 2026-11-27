@@ -1,5 +1,7 @@
 ## Resources
 
+### CMAC on U280 {#resources-cmac}
+
 The hardware builds report routed utilization, timing and clock domain crossings of the EthernetFlow cores.
 
 ```{julia}
@@ -12,7 +14,7 @@ crossings = result.crossings
 
 ::: {.panel-tabset}
 
-### Utilization
+#### Utilization
 
 The xclbin records routed utilization, shares use the resources the shell leaves to kernels.
 `ethernet_flow_0` and `ethernet_flow_1` serve the QSFP ports, `eth_send` and `eth_recv` are test kernels.
@@ -54,7 +56,7 @@ if nrow(resources) > 0
 end
 ```
 
-### Submodules
+#### Submodules
 
 Shares compare each submodule with its complete core, `(own)` counts logic outside child submodules.
 
@@ -77,7 +79,7 @@ if nrow(submodules) > 0
 end
 ```
 
-### Timing
+#### Timing
 
 Reports give the worst setup and hold paths per core clock and interface, positive slack is timing margin.
 `max_mhz` estimates the highest frequency for a path within one clock, interface paths share their slack with external logic.
@@ -105,7 +107,7 @@ if nrow(timing) > 0
 end
 ```
 
-### Clock domain crossings
+#### Clock domain crossings
 
 Info marks recognized synchronizers, Warning and Critical mark crossings Vivado cannot prove safe.
 The hardware build findings list the endpoints of Warning and Critical crossings.
@@ -124,3 +126,26 @@ end
 ```
 
 :::
+
+### DCMAC on V80 {#resources-dcmac}
+
+V80 totals include the TaPaSCo platform, both DCMAC instances and all eight benchmark kernels.
+Percentages use full device capacity, the U280 percentages use the resources available to kernels within the XRT shell.
+Timing reports summarize the complete routed V80 design for each DCMAC version.
+The source build reports retain detailed utilization and timing results.
+
+```{julia}
+if nrow(dcmac.resources) > 0
+    table(dcmac.resources, "V80 routed resources")
+else
+    HTML("<p>No V80 resource report was collected.</p>")
+end
+```
+
+```{julia}
+if nrow(dcmac.timing) > 0
+    table(dcmac.timing, "V80 routed timing")
+else
+    HTML("<p>No V80 timing report was collected.</p>")
+end
+```

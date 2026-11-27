@@ -1,5 +1,7 @@
 ## Latency
 
+### CMAC on U280 {#latency-cmac}
+
 Each port times one frame from its first beat to its acknowledgement, including serialization, MACs and the acknowledgement stream.
 The switch path connects both ports of the same card through the switch, loopback returns inside the same transceiver.
 All ports run together.
@@ -35,5 +37,39 @@ if nrow(latency) > 0
     rows.switch_us = [row.topology == "switch" && haskey(loopback, row.size) ? round(row.mean_us - loopback[row.size], digits=3) : NaN
                       for row in eachrow(rows)]
     table(rows, "Latency per frame size")
+end
+```
+
+### DCMAC on V80 {#latency-dcmac}
+
+Each port times a frame and its acknowledgement through its direct cable pair, all four ports run together.
+Points show the mean weighted by acknowledgement counts, whiskers span the observed minimum and maximum across ports.
+These measurements include the two MAC paths and the cable, the U280 measurements use their stated switch or transceiver loopback path.
+
+```{julia}
+#| fig-alt: "DCMAC mean single frame acknowledgement latency over frame size, with observed minimum and maximum across the four ports."
+dcmac_latency = dcmac_latency_summary(dcmac.results)
+if nrow(dcmac_latency) > 0
+    for series in groupby(dcmac_latency, [:dcmac, :pause])
+        display(plot_latency_over_size(series; title="DCMAC $(series.dcmac[1]), direct cables"))
+    end
+else
+    HTML("<p>No passing DCMAC single frame latency case was collected.</p>")
+end
+```
+
+```{julia}
+if nrow(dcmac_latency) > 0
+    table(select(dcmac_latency, :dcmac, :size, :ports, :messages => :frames,
+        :min_ns => ByRow(x -> round3(x / 1000)) => :min_us,
+        :mean_ns => ByRow(x -> round3(x / 1000)) => :mean_us,
+        :max_ns => ByRow(x -> round3(x / 1000)) => :max_us), "DCMAC latency per frame size")
+end
+```
+
+```{julia}
+dcmac_latency_cases = dcmac_section_rows(dcmac_cases, :latency)
+if nrow(dcmac_latency_cases) > 0
+    table(dcmac_latency_cases, "DCMAC latency delivery")
 end
 ```

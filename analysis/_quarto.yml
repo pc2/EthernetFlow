@@ -13,7 +13,7 @@ format:
     theme: cosmo
     css: report.css
     toc: true
-    toc-depth: 2
+    toc-depth: 3
     toc-location: left
     fig-format: svg
 

@@ -1,5 +1,7 @@
 ## Soak
 
+### CMAC on U280 {#soak-cmac}
+
 Both ports send 4,294,967,295 frames of 9596 bytes through transceiver loopback with PFC priority 3 enabled, every frame must arrive intact.
 Each port transmits continuously in one kernel invocation.
 Transceiver loopback avoids the switch limit of 9216 bytes.
@@ -43,5 +45,31 @@ if nrow(soak) > 0
                  :pause_sent, :pause_received,
                  :host_elapsed_s => ByRow(round1) => :elapsed_s, :device_gbps => ByRow(round3) => :device_gbps,
                  :host_gbps => ByRow(round3) => :host_gbps, :ok => ByRow(==(1)) => :ok), "Ports")
+end
+```
+
+### DCMAC on V80 {#soak-dcmac}
+
+Each of the four ports sends 4,294,967,295 frames of 9596 bytes through its direct cable pair in one kernel invocation.
+The continuous transfer keeps links running throughout and monitors RS544 FEC with PFC priority 3 enabled.
+FEC codewords include idle traffic, corrected codewords and uncorrectable codewords remain separate from frame errors.
+
+```{julia}
+dcmac_soak = dcmac_section_rows(dcmac.results, :soak)
+if nrow(dcmac_soak) > 0
+    integrity = select(dcmac_soak, :dcmac, :test, :port, :peer, :size, :expected_frames, :rx_frames,
+        [:expected_frames, :rx_frames] => (-) => :not_received, :rx_lost, :rx_reordered,
+        :rx_header_errors, :rx_length_errors, :rx_payload_errors, :rx_marked,
+        :fec_codewords, :fec_corrected_codewords, :fec_uncorrectable_codewords, :passed, :state)
+    table(integrity, "DCMAC continuous transfer integrity per port", open=true)
+else
+    HTML("<p>No DCMAC continuous transfer or soak case was collected.</p>")
+end
+```
+
+```{julia}
+if nrow(dcmac_soak) > 0
+    table(select(dcmac_soak, :dcmac, :test, :port, :peer, :size, :rx_frame_gbps,
+        :pause_requests, :tx_pauses, :rx_dropped_frames, :passed, :state), "DCMAC continuous transfer rates and flow control")
 end
 ```

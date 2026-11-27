@@ -93,12 +93,63 @@ end
 function dcmac_summary(data)
     nrow(data) == 0 && return DataFrame()
     combine(groupby(data, [:dcmac, :profile, :test, :fec, :pause, :size, :message_bytes, :packets, :state])) do rows
-        active = rows[rows.expected_frames .> 0, :]
-        (ports=nrow(rows), expected=sum(rows.expected_frames), received=sum(rows.rx_frames),
+        active = rows[(rows.expected_frames .> 0) .& ((rows.mode .!= "unicast") .| (rows.port .> rows.peer)), :]
+        (ports=nrow(rows), expected=sum(active.expected_frames), received=sum(rows.rx_frames),
          lost=sum(rows.rx_lost), reordered=sum(rows.rx_reordered),
          errors=sum(rows.rx_header_errors) + sum(rows.rx_length_errors) + sum(rows.rx_payload_errors),
          marked=sum(rows.rx_marked), corrected=sum(rows.fec_corrected_codewords),
          uncorrectable=sum(rows.fec_uncorrectable_codewords), failed=count(.!rows.passed),
          minimum_gbps=nrow(active) == 0 ? NaN : minimum(active.rx_frame_gbps))
     end
+end
+
+function dcmac_section(test)
+    name = basename(test)
+    name in ("unicast", "bidir", "baseline", "mac_and_filter") && return :patterns
+    (startswith(name, "ports_") || startswith(name, "filter_")) && return :patterns
+    name in ("messages", "acknowledgements", "maximum_messages", "maximum_throughput") && return :throughput
+    startswith(name, "message_throughput") && return :throughput
+    name in ("latency", "maximum_latency") && return :latency
+    name in ("sizes", "boundaries", "oversize", "gaps", "rx_limit", "rx_oversize", "maximum_frames", "beyond_maximum") && return :sizes
+    name == "depth" && return :depth
+    any(prefix -> startswith(name, prefix), ("backpressure", "late_receiver", "timing_", "pfc", "pause", "nopause")) && return :flow
+    startswith(name, "recovery_") && return :links
+    (name == "soak" || startswith(name, "continuous")) && return :soak
+    :other
+end
+
+function dcmac_section_rows(data, section)
+    nrow(data) == 0 && return DataFrame()
+    data[dcmac_section.(data.test) .== section, :]
+end
+
+# A successful performance case requires every participating port and its producing job to pass.
+function dcmac_passed_rows(data)
+    nrow(data) == 0 && return DataFrame()
+    groups = groupby(data, [:content_key, :test, :size, :message_bytes, :packets])
+    passing = [DataFrame(rows) for rows in groups if all(rows.passed) && all(rows.state .== "success")]
+    isempty(passing) ? data[1:0, :] : vcat(passing...)
+end
+
+function dcmac_latency_summary(data; messages=false)
+    rows = dcmac_passed_rows(data)
+    nrow(rows) == 0 && return DataFrame()
+    rows = rows[(rows.mode .== "latency") .& ((rows.message_bytes .> 0) .== messages) .& (rows.acks .> 0), :]
+    nrow(rows) == 0 && return DataFrame()
+    combine(groupby(rows, [:dcmac, :profile, :test, :fec, :pause, :size, :message_bytes])) do group
+        mean_ns = sum(group.latency_mean_ns .* group.acks) / sum(group.acks)
+        (topology="direct", ports=length(unique(group.port)), messages=sum(group.acks),
+         min_ns=minimum(group.latency_min_ns), mean_ns=mean_ns, max_ns=maximum(group.latency_max_ns),
+         gbps=messages ? first(group.message_bytes) * 8 / mean_ns : NaN)
+    end
+end
+
+function dcmac_streaming_summary(data)
+    rows = dcmac_passed_rows(data)
+    nrow(rows) == 0 && return DataFrame()
+    rows = rows[(rows.mode .== "bidir") .& (rows.message_bytes .> 0), :]
+    nrow(rows) == 0 && return DataFrame()
+    combine(groupby(rows, [:dcmac, :profile, :test, :fec, :pause, :size, :message_bytes]),
+        :rx_payload_gbps => minimum => :minimum_payload_gbps,
+        :rx_messages_per_second => minimum => :minimum_messages_per_second)
 end

@@ -4,6 +4,11 @@ title: EthernetFlow validation
 
 The benchmarks measure frame delivery, throughput and latency on the raw Ethernet paths of Alveo U280 and V80 cards.
 CMAC results come from Noctua2, DCMAC results come from Otus.
+CMAC uses two 100 Gbit/s ports per U280 with 512 bit application streams, tests use the switch or transceiver loopback.
+DCMAC uses four 200 Gbit/s ports on one V80 with 1024 bit application streams, cables connect ports 0 and 2 and ports 1 and 3.
+DCMAC 2.5 with Vivado 2024.2 runs functional coverage, DCMAC 3.0 with Vivado 2025.1 also runs performance and continuous transfer tests.
+The DCMAC matrix enables RS544 FEC and PFC priority 3 throughout.
+Platform subsections identify their topology and measurement scope.
 
 [Pipeline {{< env CI_PIPELINE_ID history >}}]({{< env CI_PIPELINE_URL https://git.uni-paderborn.de/pc2-ci/fpga/ethernetflow/-/pipelines >}})
 
@@ -11,24 +16,43 @@ CMAC results come from Noctua2, DCMAC results come from Otus.
 #| output: false
 include("results.jl")
 include("plots.jl")
+include("dcmac.jl")
 result = load_results(ENV["ETHERNET_FLOW_RESULTS_FILE"])
 summary = case_summary(result.results)
+dcmac = load_dcmac_results(ENV["ETHERNET_FLOW_RESULTS_FILE"])
+dcmac_cases = dcmac_summary(dcmac.results)
 mkpath("data")
 CSV.write("data/results.csv", result.results)
 CSV.write("data/cases.csv", summary)
 CSV.write("data/links.csv", result.links)
 CSV.write("data/resources.csv", result.resources)
 CSV.write("data/sources.csv", result.sources)
+CSV.write("data/dcmac-results.csv", dcmac.results)
+CSV.write("data/dcmac-cases.csv", dcmac_cases)
+CSV.write("data/dcmac-status.csv", dcmac.statuses)
+CSV.write("data/dcmac-resources.csv", dcmac.resources)
+CSV.write("data/dcmac-timing.csv", dcmac.timing)
+CSV.write("data/dcmac-sources.csv", dcmac.sources)
 ```
 
 ```{julia}
 #| output: asis
 if nrow(summary) == 0
-    println("No hardware results were collected.")
+    println("No CMAC hardware results were collected.")
 else
     strict = summary[summary.strict, :]
     jobs = length(unique(result.results.content_key))
-    println("**$(nrow(summary)) cases** from **$jobs jobs**, **$(count(.!strict.ok)) of $(nrow(strict)) strict cases failed**.")
+    println("**CMAC**, $(nrow(summary)) cases from $jobs jobs, **$(count(.!strict.ok)) of $(nrow(strict)) strict cases failed**.")
+    clocks = sort(unique(filter(isfinite, result.results.clock_hz))) ./ 1e6
+    println("\nRecorded CMAC application clocks in MHz, $(join(clocks, ", ")).")
+end
+if nrow(dcmac_cases) == 0
+    println("\nNo DCMAC measurements were collected.")
+else
+    jobs = length(unique(dcmac.results.content_key))
+    println("\n**DCMAC**, $(nrow(dcmac_cases)) cases from $jobs jobs, **$(count(dcmac_cases.failed .> 0)) cases contain failed port measurements**.")
+    clocks = sort(unique(dcmac.results.clock_hz)) ./ 1e6
+    println("\nRecorded DCMAC application clocks in MHz, $(join(clocks, ", ")).")
 end
 ```
 
@@ -38,9 +62,22 @@ if nrow(summary) > 0
                      :errors => sum => :errors, :bad_beats => sum => :bad_beats, :foreign => sum => :foreign,
                      :stale => sum => :stale, :pause_sent => sum => :pause_sent,
                      :pause_received => sum => :pause_received, :ok => (ok -> count(.!ok)) => :not_ok)
-    table(sort(glance, [:label, :topology, :ranks]), "Tests")
+    table(sort(glance, [:label, :topology, :ranks]), "CMAC tests")
 end
 ```
+
+```{julia}
+if nrow(dcmac_cases) > 0
+    glance = combine(groupby(dcmac_cases, [:dcmac, :profile, :state]), nrow => :cases,
+        :failed => (failed -> count(failed .> 0)) => :failed_cases,
+        :corrected => sum => :fec_corrected, :uncorrectable => sum => :fec_uncorrectable)
+    table(sort(glance, [:dcmac, :profile, :state]), "DCMAC tests")
+end
+```
+
+Unavailable jobs have no measurements and are never counted as passing tests.
+DCMAC tables retain completed measurements from failed jobs, performance plots use cases whose ports and producing job all passed.
+Expected filtering and oversize results follow each benchmark's explicit expectation.
 
 {{< include patterns.qmd >}}
 
@@ -60,24 +97,50 @@ end
 
 {{< include resources.qmd >}}
 
-{{< include dcmac.qmd >}}
-
 ## Sources and downloads
 
 Sources link each matrix combination to its producing job and collection state.
 
-[Results CSV](data/results.csv), [Cases CSV](data/cases.csv), [Links CSV](data/links.csv), [Resources CSV](data/resources.csv), [Sources CSV](data/sources.csv).
+[CMAC measurements](data/results.csv), [CMAC cases](data/cases.csv), [CMAC links](data/links.csv), [CMAC resources](data/resources.csv), [CMAC sources](data/sources.csv).
+
+[DCMAC measurements](data/dcmac-results.csv), [DCMAC cases](data/dcmac-cases.csv), [DCMAC command status](data/dcmac-status.csv), [DCMAC resources](data/dcmac-resources.csv), [DCMAC timing](data/dcmac-timing.csv), [DCMAC sources](data/dcmac-sources.csv).
 
 ```{julia}
 if nrow(result.sources) > 0
     table(sort(select(result.sources, :kind, :test, :topology, :ranks, :sizes, :messages, :packets, :iterations, :strict,
-                      :state, :results, :links, :job_url), [:kind, :test, :topology, :ranks]), "Sources")
+                      :state, :results, :links, :job_url), [:kind, :test, :topology, :ranks]), "CMAC sources")
+end
+```
+
+```{julia}
+if nrow(dcmac.sources) > 0
+    table(dcmac.sources, "DCMAC sources")
+end
+```
+
+```{julia}
+if nrow(dcmac.statuses) > 0
+    table(dcmac.statuses, "DCMAC command results")
+end
+```
+
+```{julia}
+other_cases = dcmac_section_rows(dcmac_cases, :other)
+if nrow(other_cases) > 0
+    table(other_cases, "Additional DCMAC cases")
 end
 ```
 
 ### Column definitions
 
-Case tables summarize all ranks and ports, the soak table lists each port separately.
+CMAC case tables summarize all ranks and ports, the soak tables list each port separately.
+DCMAC case tables group measurements by version, profile, test, frame size, message size and packet count.
+Their `ports` column counts port measurements across repetitions, `failed` counts failing port measurements and `state` records the producing job outcome.
+DCMAC `lost` counts sequence gaps, `expected` minus `received` also includes missing tail frames.
+Case expectations count receiving ports, sender only ports do not contribute expected deliveries in unicast tests.
+DCMAC `corrected` and `uncorrectable` count FEC codewords, raw downloads retain the observed codeword totals and individual error counters.
+Acknowledged message throughput uses payload bits divided by mean acknowledgement latency, streaming throughput uses the receiver's active interval.
+The following column definitions describe the CMAC downloads.
 
 ::: {.report-reference .column-definitions}
 

@@ -1,5 +1,7 @@
 ## Links
 
+### CMAC on U280 {#links-cmac}
+
 Every hardware job checks links before sending, a port must stay aligned without local or remote faults for half a second.
 
 ```{julia}
@@ -22,5 +24,30 @@ if nrow(links) > 0
     table(sort(select(links, :test, :topology, :ranks, :rank, :port, :rs_fec, :rx_status, :rx_aligned, :rx_misaligned,
                       :rx_hi_ber, :rx_local_fault, :rx_remote_fault, :tx_local_fault), [:test, :topology, :ranks, :rank, :port]),
           "Link states")
+end
+```
+
+### DCMAC on V80 {#links-dcmac}
+
+The host requires receive alignment to remain stable for 500 ms before traffic, each measurement also checks alignment history and FEC counters.
+Explicit recovery cases reset one selected receive path with application traffic stopped and verify subsequent delivery on both cable pairs.
+Link command statuses report initialization success, recovery case tables report the traffic checks after recovery.
+RS544 is the only FEC mode covered by this matrix.
+
+```{julia}
+if nrow(dcmac.statuses) > 0
+    link_status = dcmac.statuses[in.(dcmac.statuses.test, Ref(["link", "initialize"])), :]
+    if nrow(link_status) > 0
+        table(link_status, "DCMAC link initialization commands")
+    end
+end
+```
+
+```{julia}
+dcmac_recovery = dcmac_section_rows(dcmac_cases, :links)
+if nrow(dcmac_recovery) > 0
+    table(dcmac_recovery, "DCMAC receive recovery")
+else
+    HTML("<p>No DCMAC recovery case was collected.</p>")
 end
 ```

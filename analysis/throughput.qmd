@@ -1,5 +1,7 @@
 ## Throughput
 
+### CMAC on U280 {#throughput-cmac}
+
 Message payload counts benchmark data, excluding the 32 B of headers and alignment per frame, each series uses one frame size.
 Throughput divides message data bits by the mean time from its first beat to acknowledgement of its last frame, using the same paths as [single frame latency](#latency).
 
@@ -17,7 +19,7 @@ end
 
 ::: {.panel-tabset}
 
-### Message throughput
+#### Message throughput
 
 ```{julia}
 #| fig-alt: "Benchmark data throughput of acknowledged messages over message payload with one series per frame size, through the switch and through the transceiver loopback."
@@ -28,7 +30,7 @@ if nrow(messages) > 0
 end
 ```
 
-### Message latency reference
+#### Message latency reference
 
 ```{julia}
 #| fig-alt: "Mean acknowledgement latency underlying the message throughput, over message payload with one series per frame size, through the switch and through the transceiver loopback."
@@ -53,7 +55,7 @@ if nrow(messages) > 0
 end
 ```
 
-### Streaming messages
+#### Streaming messages
 
 The message throughput cases send without waiting for acknowledgements.
 Payload throughput excludes the Ethernet and benchmark headers and uses the receiver's active cycle count.
@@ -73,5 +75,71 @@ if nrow(result.results) > 0
         table(rates, "CMAC streaming messages")
         CSV.write("data/cmac-message-throughput.csv", rates)
     end
+end
+```
+
+### DCMAC on V80 {#throughput-dcmac}
+
+The direct cable pairs run together, payload excludes the 32 bytes of Ethernet and benchmark headers per frame.
+Acknowledged message throughput divides payload bits by the acknowledgement latency averaged across ports and weighted by acknowledgement counts.
+Streaming messages run without acknowledgements and report the slowest receiver's payload throughput and message rate.
+The performance plots use the DCMAC 3.0 performance profile, functional acknowledgement checks remain in the case table.
+
+```{julia}
+#| output: false
+dcmac_messages = dcmac_latency_summary(dcmac.results; messages=true)
+dcmac_streaming = dcmac_streaming_summary(dcmac.results)
+```
+
+::: {.panel-tabset}
+
+#### Message throughput
+
+```{julia}
+#| fig-alt: "DCMAC acknowledged message payload throughput over message size, with a series for each frame size."
+if nrow(dcmac_messages) > 0
+    for series in groupby(dcmac_messages[dcmac_messages.profile .== "performance", :], [:dcmac, :pause])
+        display(plot_messages(series, "direct", :throughput;
+            title="DCMAC $(series.dcmac[1]), direct cables", limit_gbps=210))
+    end
+end
+```
+
+#### Message latency reference
+
+```{julia}
+#| fig-alt: "DCMAC mean message acknowledgement latency over message size, with a series for each frame size."
+if nrow(dcmac_messages) > 0
+    for series in groupby(dcmac_messages[dcmac_messages.profile .== "performance", :], [:dcmac, :pause])
+        display(plot_messages(series, "direct", :latency; title="DCMAC $(series.dcmac[1]), direct cables"))
+    end
+end
+```
+
+:::
+
+```{julia}
+if nrow(dcmac_messages) > 0
+    table(select(dcmac_messages, :dcmac, :profile, :size, :message_bytes, :ports, :messages,
+        :gbps => ByRow(round2) => :payload_gbps, :min_ns => ByRow(x -> round3(x / 1000)) => :min_us,
+        :mean_ns => ByRow(x -> round3(x / 1000)) => :mean_us,
+        :max_ns => ByRow(x -> round3(x / 1000)) => :max_us), "DCMAC acknowledged messages")
+end
+```
+
+#### Streaming messages
+
+```{julia}
+if nrow(dcmac_streaming) > 0
+    table(dcmac_streaming, "DCMAC streaming messages")
+else
+    HTML("<p>No passing DCMAC streaming message case was collected.</p>")
+end
+```
+
+```{julia}
+dcmac_message_cases = dcmac_section_rows(dcmac_cases, :throughput)
+if nrow(dcmac_message_cases) > 0
+    table(dcmac_message_cases, "DCMAC message delivery")
 end
 ```

@@ -1,5 +1,7 @@
 ## Burst depth
 
+### CMAC on U280 {#depth-cmac}
+
 The `depth` test checks delivery and corruption over bursts of one to a million frames from rank zero to rank one through the switch.
 
 ```{julia}
@@ -18,7 +20,7 @@ end
 
 ::: {.panel-tabset}
 
-### Frame loss
+#### Frame loss
 
 ```{julia}
 #| fig-alt: "Lost frame share over the burst depth per frame size."
@@ -27,7 +29,7 @@ if nrow(depth) > 0
 end
 ```
 
-### FEC
+#### FEC
 
 The rate divides corrected or uncorrectable codewords by all observed codewords, counts remain in the burst table.
 
@@ -51,5 +53,19 @@ if nrow(depth) > 0
                   :pause_received, :device_gbps_min => ByRow(round3) => :device_gbps)
     rows.not_received_percent = round1.(lost_percent(ordered))
     table(rows, "Burst depth")
+end
+```
+
+### DCMAC on V80 {#depth-dcmac}
+
+Both cable pairs send bursts from one to a million frames per port with 1500 byte frames.
+The table includes delivery, integrity and FEC counters for both DCMAC versions.
+
+```{julia}
+dcmac_depth = dcmac_section_rows(dcmac_cases, :depth)
+if nrow(dcmac_depth) > 0
+    table(sort(dcmac_depth, [:dcmac, :size, :packets]), "DCMAC burst depth")
+else
+    HTML("<p>No DCMAC burst depth case was collected.</p>")
 end
 ```

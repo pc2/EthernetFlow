@@ -1,5 +1,7 @@
 ## Traffic patterns
 
+### CMAC on U280 {#patterns-cmac}
+
 Bars show minimum sender and receiver frame throughput and expected througput per port.
 
 The throughput includes the header, 24 Bytes are overhead: 8 for the preamble, 4 for FCS and 12 for the gap between frames.
@@ -22,7 +24,7 @@ end
 
 ::: {.panel-tabset}
 
-### Unicast
+#### Unicast
 
 ```{julia}
 #| fig-alt: "Unicast sender and receiver throughput per rank and port at each frame size against the line rate."
@@ -33,7 +35,7 @@ else
 end
 ```
 
-### Bidirectional
+#### Bidirectional
 
 ```{julia}
 #| fig-alt: "Bidirectional sender and receiver throughput of all six ports at each frame size against the line rate."
@@ -44,7 +46,7 @@ else
 end
 ```
 
-### Incast
+#### Incast
 
 ```{julia}
 #| fig-alt: "Incast throughput of sending ports on ranks one and two and receiving ports on rank zero at each frame size."
@@ -55,7 +57,7 @@ else
 end
 ```
 
-### Multicast
+#### Multicast
 
 ```{julia}
 #| fig-alt: "Multicast throughput of both sending ports and each receiving port at each frame size against the line rate."
@@ -66,7 +68,7 @@ else
 end
 ```
 
-### Filter
+#### Filter
 
 ```{julia}
 #| fig-alt: "Filter test sender and receiver throughput per rank and port, including nonmembers at zero, at each frame size."
@@ -117,5 +119,41 @@ if nrow(patterns) > 0
                        :stall_percent => ByRow(round1) => :stall_percent, :ok), [:label, :ranks, :size])
     rows.line_rate = round3.(line_rate.(rows.size))
     table(rows, "Cases")
+end
+```
+
+### DCMAC on V80 {#patterns-dcmac}
+
+Direct cable tests cover unicast, bidirectional traffic, each cable pair and address filtering.
+Filtering exercises broadcast, unicast and multicast acceptance on the receiving port.
+The frame throughput reference is `200 Gbit/s × F / (F + 24 B)`, where `F = max(frame size, 60 B)`.
+The plot shows the slowest receiver in passing bidirectional and maximum frame cases.
+
+```{julia}
+#| fig-alt: "Minimum DCMAC receiver frame throughput over frame size for each IP version against the 200 Gbit/s wire limit."
+if nrow(dcmac_cases) > 0
+    frames = dcmac_cases[in.(basename.(dcmac_cases.test), Ref(["bidir", "maximum_frames"])) .&
+        (dcmac_cases.failed .== 0) .& (dcmac_cases.state .== "success"), :]
+    if nrow(frames) > 0
+        fig, ax = figure("Frame size [bytes]", "Minimum receiver throughput [Gbit/s]", xscale=log2)
+        sizes = sort(unique(frames.size))
+        lines!(ax, sizes, 2 .* line_rate.(sizes), color=MUTED, label="200 Gbit/s wire limit")
+        for (index, series) in enumerate(groupby(frames, [:dcmac, :pause]))
+            data = sort(combine(groupby(series, :size), :minimum_gbps => minimum => :gbps), :size)
+            scatterlines!(ax, data.size, data.gbps, color=SERIES[mod1(index, length(SERIES))],
+                label="DCMAC $(series.dcmac[1]), priority $(series.pause[1])")
+        end
+        Legend(fig[1, 2], ax, framevisible=false)
+        display(fig)
+    end
+end
+```
+
+```{julia}
+dcmac_patterns = dcmac_section_rows(dcmac_cases, :patterns)
+if nrow(dcmac_patterns) > 0
+    table(dcmac_patterns, "DCMAC delivery and filtering")
+else
+    HTML("<p>No DCMAC traffic pattern was collected.</p>")
 end
 ```

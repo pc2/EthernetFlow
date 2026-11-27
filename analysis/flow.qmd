@@ -1,5 +1,7 @@
 ## Flow control
 
+### CMAC on U280 {#flow-cmac}
+
 Slow receivers read one beat every four cycles, late receivers start two seconds after their senders.
 Loopback pauses its own sender, switched traffic pauses the switch and then the sender.
 
@@ -51,5 +53,33 @@ if nrow(flow) > 0
     table(select(flow, :label, :topology, :ranks, :size, :expected, :received, :not_received, :dropped, :marked, :errors,
                  :bad_beats, :device_gbps_min => ByRow(round3) => :device_gbps,
                  :host_gbps_min => ByRow(round3) => :host_gbps, :strict, :ok), "Delivery")
+end
+```
+
+### DCMAC on V80 {#flow-dcmac}
+
+PFC priority 3 pauses the peer across each direct cable when the receiving FIFO approaches its admission threshold.
+Receivers accept one beat every 2, 4, 8, 16 or 64 application cycles, delayed receivers start after 2, 10 or 30 seconds.
+Pause timing cases also exercise two quanta and refresh settings.
+Passing cases require pause requests, honored pauses and lossless delivery.
+The counters below sum all participating ports and repetitions, paused cycles use the MAC AXI clock.
+
+```{julia}
+dcmac_flow_rows = dcmac_section_rows(dcmac.results, :flow)
+if nrow(dcmac_flow_rows) > 0
+    pauses = combine(groupby(dcmac_flow_rows, [:dcmac, :test, :size, :pause, :rx_interval, :pause_quanta, :pause_refresh, :state]),
+        :pause_requests => sum => :pause_requests, :tx_pauses => sum => :honored_pauses,
+        :tx_paused_cycles => sum => :paused_cycles, :rx_dropped_frames => sum => :dropped,
+        :pause_inflight_max_beats => maximum => :maximum_inflight_beats)
+    table(pauses, "DCMAC pause activity")
+end
+```
+
+```{julia}
+dcmac_flow = dcmac_section_rows(dcmac_cases, :flow)
+if nrow(dcmac_flow) > 0
+    table(dcmac_flow, "DCMAC flow control delivery")
+else
+    HTML("<p>No DCMAC flow control case was collected.</p>")
 end
 ```

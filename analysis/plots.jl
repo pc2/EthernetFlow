@@ -114,8 +114,9 @@ function plot_pattern_ports(results, pattern)
 end
 
 # Mean latency of single frames over the frame size, whiskers span the observed minimum and maximum across ports.
-function plot_latency_over_size(latency)
+function plot_latency_over_size(latency; title="")
     fig, ax = figure("Frame size [bytes]", "Mean latency [µs]", xscale=log2)
+    ax.title = title
     size_ticks!(ax)
     for topology in TOPOLOGIES
         data = sort(latency[latency.topology .== topology, :], :size)
@@ -136,11 +137,11 @@ const MESSAGE_LABELS = ["64 B", "256 B", "1 KiB", "4 KiB", "16 KiB", "64 KiB", "
 # Mean latency or throughput of the acknowledged messages on one topology over the message size with one series per frame size.
 # Every frame size keeps its color across the topologies of the summary.
 # A message that fits one frame is a single frame, so the series of the larger frame sizes coincide there.
-function plot_messages(messages, topology, metric)
+function plot_messages(messages, topology, metric; title=TOPOLOGY_NAMES[topology], limit_gbps=105)
     latency = metric == :latency
     fig, ax = figure("Message payload", latency ? "Mean latency [µs]" : "Payload throughput [Gbit/s]", xscale=log2,
                      yscale=latency ? log10 : identity)
-    ax.title = TOPOLOGY_NAMES[topology]
+    ax.title = title
     ax.xticks = (MESSAGE_TICKS, MESSAGE_LABELS)
     data = messages[messages.topology .== topology, :]
     for (index, size) in enumerate(sort(unique(messages.size)))
@@ -149,7 +150,7 @@ function plot_messages(messages, topology, metric)
         scatterlines!(ax, series.message_bytes, latency ? series.mean_ns ./ 1000 : series.gbps,
                       color=SERIES[min(index, length(SERIES))], linewidth=2, markersize=8, label="$size bytes")
     end
-    latency || ylims!(ax, 0, 105)
+    latency || ylims!(ax, 0, limit_gbps)
     Legend(fig[1, 2], ax, "Frame size", framevisible=false)
     fig
 end
