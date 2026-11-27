@@ -15,7 +15,7 @@
       {
         "Feature": "ETHERNETFLOW",
         "Properties": {
-          "source": "$::env(TAPASCO_WORK_DIR)/source"
+          "source": "[file join [set ::env(TAPASCO_WORK_DIR)] source]"
         }
       },
       {

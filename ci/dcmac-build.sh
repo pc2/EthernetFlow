@@ -1,7 +1,7 @@
 set -euo pipefail
 bash "$CI_PROJECT_DIR/integrations/tapasco/prepare_toolflow.sh" "$TAPASCO_HOME" "$PWD/tapasco"
 export ETHERNETFLOW_BUILD_DIR="$PWD/synthesis"
-bash "$CI_PROJECT_DIR/benchmarks/images/tapasco/build.sh" "$CI_PROJECT_DIR" "$PWD/tapasco" "$TOOLCHAIN"
+bash "$CI_PROJECT_DIR/benchmarks/device/tapasco/build.sh" "$CI_PROJECT_DIR" "$PWD/tapasco" "$TOOLCHAIN"
 mapfile -t images < <(find synthesis/compose -type f -name '*.pdi')
 if (( ${#images[@]} != 1 )); then
     echo "Expected one completed image, found ${#images[@]}." >&2

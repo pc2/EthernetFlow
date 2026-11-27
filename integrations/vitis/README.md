@@ -23,7 +23,7 @@ The [general build documentation](../../README.md) defines parameters and interf
 
 ## Benchmarks and runtime
 
-The [Vitis benchmark image](../../benchmarks/images/vitis/README.md) links the packaged kernels with traffic generators and receivers.
+The [Vitis benchmark image](../../benchmarks/device/vitis/README.md) links the packaged kernels with traffic generators and receivers.
 The [XRT host backend](../../host/README.md) provides runtime access to those images.
 
 Vitis image construction and XRT device access are separate dependencies.

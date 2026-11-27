@@ -7,7 +7,7 @@ Block design validation covers one, two and four ports in both Vivado versions.
 Before image generation, the plugin sets the hard DCMAC attribute `CTL_RSVD7` to zero for immediate TREADY backpressure.
 
 The [main README](../../README.md#dcmac-design) defines the DCMAC datapath, framing, buffering, flow control and runtime constraints.
-The [host guide](../../host/rust/tapasco/README.md) covers Rust configuration and diagnostics, the [benchmark guide](../../benchmarks/images/tapasco/README.md) covers image builds and direct cable tests.
+The [host guide](../../host/rust/tapasco/README.md) covers Rust configuration and diagnostics, the [benchmark guide](../../benchmarks/device/tapasco/README.md) covers device builds and direct cable tests.
 
 ## Plugin setup
 
@@ -21,7 +21,7 @@ The integration requires the accompanying TaPaSCo changes in these Vivado files.
 | `platform/v80/plugins/ethernetflow.tcl` | It loads the plugin from the EthernetFlow source directory. |
 
 The reusable plugin lives in `plugin`, platform adaptations live in `patches`.
-Benchmark composition and acknowledgement routing live in `benchmarks/images/tapasco`.
+Benchmark composition and acknowledgement routing live in `benchmarks/device/tapasco`.
 The base plugin can be used without the benchmark sources or host utilities.
 
 Set `ETHERNETFLOW source` to the absolute EthernetFlow source directory.
@@ -112,7 +112,7 @@ vivado -mode batch \
     -tclargs /path/to/tapasco/toolflow/vivado build/tapasco-bd 2
 ```
 
-The [benchmark build](../../benchmarks/images/tapasco/README.md#image-build) performs full implementation and retains timing, clock, CDC and utilization reports.
+The [benchmark build](../../benchmarks/device/tapasco/README.md#device-build) performs full implementation and retains timing, clock, CDC and utilization reports.
 Block design validation and behavioral simulation do not establish routed timing or physical link behavior for a new application.
 
 ## CI toolflow preparation

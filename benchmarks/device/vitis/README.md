@@ -1,4 +1,4 @@
-# Vitis benchmark images
+# Vitis benchmark device design
 
 This project links EthernetFlow with one sender and one receiver per CMAC port.
 It uses the shared [benchmark kernels](../../kernels) with 512 bit streams.
@@ -9,7 +9,7 @@ The [XRT benchmark host](../../host/xrt/README.md) provides traffic cases and me
 Configure from the repository root.
 
 ```fish
-cmake -S benchmarks/images/vitis -B work/build -DBUILD_TARGET=hw
+cmake -S benchmarks/device/vitis -B work/build -DBUILD_TARGET=hw
 ```
 
 Build the image inside a compute allocation.
@@ -38,7 +38,7 @@ The [Vitis integration](../../../integrations/vitis/README.md) packages the Ethe
 Configure a separate emulation build directory.
 
 ```fish
-cmake -S benchmarks/images/vitis -B work/emu -DBUILD_TARGET=sw_emu
+cmake -S benchmarks/device/vitis -B work/emu -DBUILD_TARGET=sw_emu
 ```
 
 Build the image, host, device description and software switch.
@@ -59,5 +59,5 @@ The hardware build wrapper uses the CI environment and writes `work/build-hw/eth
 Submit it from the repository root and replace `YOUR_ACCOUNT` with the Slurm account.
 
 ```fish
-sbatch --account=YOUR_ACCOUNT benchmarks/images/vitis/build.sh
+sbatch --account=YOUR_ACCOUNT benchmarks/device/vitis/build.sh
 ```

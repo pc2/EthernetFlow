@@ -1,6 +1,6 @@
 # TaPaSCo benchmark host
 
-Run these commands from the repository root with the [four port benchmark image](../../images/tapasco/README.md) loaded on an allocated FPGA.
+Run these commands from the repository root with the [four port benchmark image](../../device/tapasco/README.md) loaded on an allocated FPGA.
 The runtime sweep enables PFC priority three by default.
 The [control utility guide](../../../host/rust/tapasco/README.md) covers standalone configuration and diagnostics.
 

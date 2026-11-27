@@ -626,7 +626,7 @@ EthernetFlow/
 ├── host/cpp/{common,xrt}/
 ├── host/rust/{common,tapasco}/
 ├── benchmarks/kernels/
-├── benchmarks/images/{vitis,tapasco}/
+├── benchmarks/device/{vitis,tapasco}/
 ├── benchmarks/host/{xrt,tapasco}/
 ├── tests/{rtl,hls,host,integrations}/
 ├── tools/
@@ -637,7 +637,7 @@ EthernetFlow/
 [Integrations](integrations/README.md) package hardware for Vitis or connect it to TaPaSCo.
 [Host libraries](host/README.md) separate register control from XRT and TaPaSCo device access.
 
-[Benchmarks](benchmarks/README.md) combine shared traffic kernels with platform images and runtime applications.
+[Benchmarks](benchmarks/README.md) combine shared traffic kernels with platform device designs and runtime applications.
 [Tests](tests/README.md) check those components without a deployed benchmark image.
 
 The root Makefile, Make fragment, CMake finder and public headers remain entry points for applications.
@@ -675,7 +675,7 @@ Testbenches run in Xsim, CMAC targets also provide a `_gui` variant.
 | `run_dcmac_port_tb` | Complete DCMAC port datapath, control registers, filtering and counters |
 
 The shared padding, filter, transmit guard and IO tests accept `STREAM_TEST_WIDTH=512` or `1024`.
-The [TaPaSCo benchmark guide](benchmarks/images/tapasco/README.md) describes DCMAC image builds and direct cable validation.
+The [TaPaSCo benchmark guide](benchmarks/device/tapasco/README.md) describes DCMAC device builds and direct cable validation.
 
 ### CI
 
@@ -704,7 +704,7 @@ The evaluation renders the collected results with Quarto and Julia.
 - `analysis/dcmac.jl` loads the TaPaSCo CSV files, command statuses and routed device utilization, the book exports the measurements and their producing jobs as CSV files.
 - The page covers link state, traffic patterns, frame and message latency, frame sizes, gaps between bursts, burst depth, flow control, the soak, resource usage, timing and clock domain crossings.
 - `ci/collect-resources.py` reads the routed utilization of every compute unit from the system metadata of each collected xclbin with `xclbinutil` and `parse-vitis-report` into `kernel-resources.json`.
-- The hardware link runs `benchmarks/images/vitis/tcl/report_cores.tcl` after routing, it reports every EthernetFlow core down to its submodules, the worst path per clock inside the core and through each interface, and the clock domain crossings.
+- The hardware link runs `benchmarks/device/vitis/tcl/report_cores.tcl` after routing, it reports every EthernetFlow core down to its submodules, the worst path per clock inside the core and through each interface, and the clock domain crossings.
 - The collector adds these reports of every core to `kernel-resources.json`, the findings of Warning and Critical crossings stay in the extracted reports of the hardware build.
 - `ci/render-analysis.sh` collects resources, tests both result readers and renders the book, `ETHERNET_FLOW_RESULTS_FILE` selects a collected `hpc-ci-results.json`.
 - `ETHERNET_FLOW_ANALYSIS_CACHE` selects the writable Otus cache, `ETHERNET_FLOW_JULIA_DEPOT` and `ETHERNET_FLOW_UV_CACHE` can override its Julia and Python cache directories.

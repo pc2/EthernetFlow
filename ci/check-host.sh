@@ -29,7 +29,7 @@ fi
 # bash -n checks only its first file, so every script gets its own call.
 while IFS= read -r -d '' script; do
   bash -n "$script"
-done < <(find "$CI_PROJECT_DIR/ci" "$CI_PROJECT_DIR/benchmarks/host/xrt" "$CI_PROJECT_DIR/benchmarks/images/vitis" "$CI_PROJECT_DIR/integrations/vitis" "$CI_PROJECT_DIR/tests/hls" -type f -name "*.sh" -print0)
+done < <(find "$CI_PROJECT_DIR/ci" "$CI_PROJECT_DIR/benchmarks/host/xrt" "$CI_PROJECT_DIR/benchmarks/device/vitis" "$CI_PROJECT_DIR/integrations/vitis" "$CI_PROJECT_DIR/tests/hls" -type f -name "*.sh" -print0)
 bash -n "$CI_PROJECT_DIR/tools/topomux"
 python3 "$CI_PROJECT_DIR/ci/check_matrix.py" "$CI_PROJECT_DIR/ci/matrix" 2>&1 | tee matrix.log
 python3 "$CI_PROJECT_DIR/ci/test_collect_resources.py" 2>&1 | tee resources.log

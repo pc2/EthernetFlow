@@ -23,16 +23,16 @@ if [[ -e "$work" ]]; then
     echo "The build directory already exists: $work" >&2
     exit 1
 fi
-mkdir -p -- "$work/source/benchmarks/images" "$work/source/integrations" "$work/source/tests"
+mkdir -p -- "$work/source/benchmarks/device" "$work/source/integrations" "$work/source/tests"
 cp -a -- "$source_root/include" "$source_root/rtl" "$work/source/"
 cp -a -- "$source_root/benchmarks/kernels" "$work/source/benchmarks/"
-cp -a -- "$source_root/benchmarks/images/tapasco" "$work/source/benchmarks/images/"
+cp -a -- "$source_root/benchmarks/device/tapasco" "$work/source/benchmarks/device/"
 cp -a -- "$source_root/tests/hls" "$work/source/tests/"
 cp -a -- "$source_root/integrations/tapasco" "$work/source/integrations/"
-cp -- "$work/source/benchmarks/images/tapasco/compose.json" "$work/compose.json"
+cp -- "$work/source/benchmarks/device/tapasco/compose.json" "$work/compose.json"
 cp -a -- "$tapasco_source/toolflow/vivado" "$work/vivado"
 cp -- "$work/source/integrations/tapasco/plugin/loader.tcl" "$work/vivado/platform/v80/plugins/ethernetflow.tcl"
-cp -- "$work/source/benchmarks/images/tapasco/loader.tcl" "$work/vivado/platform/v80/plugins/ethernetflow_benchmark.tcl"
+cp -- "$work/source/benchmarks/device/tapasco/loader.tcl" "$work/vivado/platform/v80/plugins/ethernetflow_benchmark.tcl"
 cd "$work"
 exec > >(tee build.log) 2>&1
 if ! type module >/dev/null 2>&1; then
@@ -54,7 +54,7 @@ if ! grep -Eqi "^Vivado v${toolchain//./\\.}([ .]|$)" toolchain.txt; then
     exit 1
 fi
 cat toolchain.txt
-tclsh "$work/source/benchmarks/images/tapasco/prepare_kernels.tcl" "$work"
+tclsh "$work/source/benchmarks/device/tapasco/prepare_kernels.tcl" "$work"
 bash "$work/source/tests/hls/check_kernels.sh" "$work/kernel-csim"
 for kernel in eth_send_1024 eth_recv_1024; do
     tapasco --maxThreads 8 hls "$kernel" -p v80 -a axi4mm

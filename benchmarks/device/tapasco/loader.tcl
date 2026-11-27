@@ -5,7 +5,7 @@ if {[::tapasco::is_feature_enabled ETHERNETFLOW_BENCHMARK]} {
     # The base plugin must register its implementation callbacks before the benchmark reports.
     proc ::platform::load_ethernetflow_benchmark {} {
         set root [file normalize [::tapasco::get_feature_option ETHERNETFLOW source]]
-        source [file join $root benchmarks images tapasco benchmark.tcl]
+        source [file join $root benchmarks device tapasco benchmark.tcl]
     }
     ::tapasco::register_plugin ::platform::load_ethernetflow_benchmark post-init
 }

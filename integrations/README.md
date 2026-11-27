@@ -8,4 +8,4 @@ These directories contain toolflow adapters and platform requirements.
 | [TaPaSCo](tapasco/README.md) | It connects the shared RTL to the V80 platform through a plugin. |
 
 [Host runtimes](../host/README.md) provide device access separately.
-[Benchmark images](../benchmarks/README.md) add traffic kernels to those integrations.
+[Benchmark device designs](../benchmarks/README.md) add traffic kernels to those integrations.

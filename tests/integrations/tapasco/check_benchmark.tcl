@@ -15,7 +15,7 @@ namespace eval ::tapasco {
 namespace eval ::platform {
     source [file join $::tapasco platform common plugins sfpplus.tcl]
 }
-source [file join $root benchmarks images tapasco benchmark.tcl]
+source [file join $root benchmarks device tapasco benchmark.tcl]
 create_project -force benchmark_connections $output -part xcv80-lsva4737-2MHP-e-S
 set repositories {}
 foreach kind {eth_send eth_recv} {

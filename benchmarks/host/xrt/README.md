@@ -13,7 +13,7 @@ Two HLS kernels sit next to the EthernetFlow kernel, `eth_send` drives its trans
 `ETHERNET_FLOW_TEST_DATA_WIDTH` selects 512 or 1024 bits at compile time and defaults to 512.
 The stream type, keep masks, capture beat size and counter expectations follow this width.
 The payload pattern uses fixed 64 byte blocks, so both widths produce identical Ethernet frames.
-The XRT build uses 512 bits, the [TaPaSCo V80 benchmark build](../../images/tapasco/README.md) uses 1024 bits.
+The XRT build uses 512 bits, the [TaPaSCo V80 benchmark build](../../device/tapasco/README.md) uses 1024 bits.
 
 The sender writes complete Ethernet frames with a 14 byte header, a 16 byte benchmark header at byte 16 and a deterministic payload pattern from byte 32.
 The benchmark header carries a magic word, a sequence number per sender, the frame size and a source ID.
@@ -110,7 +110,7 @@ Build the executable.
 cmake --build work/host --target host
 ```
 
-The [Vitis image guide](../../images/vitis/README.md) covers hardware and emulation image builds.
+The [Vitis device guide](../../device/vitis/README.md) covers hardware and emulation image builds.
 The host defaults to QSFP port zero, `--ports` selects other ports.
 
 ## Run
