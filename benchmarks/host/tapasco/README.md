@@ -24,7 +24,12 @@ The reuse links mode never changes this shared setting.
 
 The runner initializes every selected transmitter before recovering receivers with lost alignment.
 Recovery resets the affected GT receive datapaths, waits for all four lanes to finish reset, then resets reception on the associated DCMAC cores.
-The runner checks receive alignment for 500 ms and clears the common counters before each case.
+The runner checks receive alignment for 500 ms and initializes once per invocation.
+Frame sizes and repetitions preserve link state, explicit recovery cases still exercise their requested resets.
+
+Before each measurement, all receivers drain at full speed without acknowledgements until their streams remain idle for 50 ms.
+The `--drain-idle-ms` option selects this interval, the host deadline also bounds draining.
+The CSV reports `stale_frames` and `stale_bytes` separately, common counters are cleared after draining.
 
 The control utility diagnose command reads the port state, native configuration, reset controls and current MAC, PCS and FEC status without changing configuration.
 
@@ -57,6 +62,10 @@ Payload throughput excludes the benchmark header, Ethernet overhead and padding.
 The runner checks frame and byte counts, payload errors, source identity, reordering, acknowledgements and FIFO drops.
 Each invocation records the embedded image timestamp and tool versions.
 
+FEC samples before and after draining record link health before traffic starts.
+Uncorrectable codewords, invalid counter intervals and alignment faults fail the case, corrected codewords remain informational.
+Measurement failures retain kernel status words and native register diagnostics in the case log before another case runs.
+
 The `--expect-loss` option requires loss with pause disabled, corrupt or reordered frames still fail.
 The `--expect-pause` option requires receiver pause requests and honored pauses at the sender.
 
@@ -70,6 +79,7 @@ Host completion polling has a deadline, an active kernel after a timeout require
 
 The default direct cable suite covers link checks, unicast, bidirectional traffic, frame sizes, oversized frames, burst depths, gaps, priority pause, delayed receivers, frame latency, message latency and message throughput.
 It needs one allocated FPGA and no Ethernet switch or MPI.
+Compatible cases reuse the initialized links, changing native frame limits requires initialization.
 It stops on the first failed case and retains its CSV and log, suite_status.csv records each completed case and its exit status.
 
 The optional third argument selects comma separated cases, soak is available separately.
@@ -154,6 +164,8 @@ The frame count reaches the unsigned 32 bit kernel limit, the kernels use 64 bit
 ## Runtime sweep
 
 The default cable sweep runs RS544 with PFC priority three enabled.
+Ordinary traffic cases share initialized links, changes to addresses, FEC, native pause timing or frame limits require initialization.
+Explicit recovery tests retain their resets.
 Disabled FEC remains selectable through `SWEEP_FECS`, receive alignment on the current links is not validated in that mode.
 Disabled pause, global pause and other PFC priorities remain available through an explicit `SWEEP_PAUSES` selection.
 

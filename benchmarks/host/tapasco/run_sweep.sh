@@ -65,7 +65,7 @@ run() {
 traffic() {
     local name=$1
     shift
-    run "$name" "$runner" "$device" --ports 0,1,2,3 --csv "$directory/$name.csv" "${options[@]}" "$@"
+    run "$name" "$runner" "$device" --ports 0,1,2,3 --csv "$directory/$name.csv" "${options[@]}" "${reuse[@]}" "$@"
 }
 
 for fec in "${fec_modes[@]}"; do
@@ -75,8 +75,17 @@ for fec in "${fec_modes[@]}"; do
         directory="$output/${fec}_pause_${pause}"
         mkdir -- "$directory"
         options=(--fec "$fec" --pause "$pause")
+        reuse=()
         if [[ -n "$dry_run" ]]; then options+=(--dry-run); fi
-        if ! traffic link --check-link; then
+        configuration=base
+        limits=()
+        case "${selected[0]}" in
+            maximum|functional_maximum|performance_maximum|soak|continuous)
+                configuration=maximum
+                limits=(--max-frame 9596)
+                ;;
+        esac
+        if ! traffic link --check-link "${limits[@]}"; then
             printf 'The requested link configuration failed, traffic cases were not run.\n' > "$directory/blocked.txt"
             if [[ -z "$dry_run" ]]; then
                 for port in 0 1 2 3; do
@@ -86,20 +95,38 @@ for fec in "${fec_modes[@]}"; do
             continue
         fi
         for group in "${selected[@]}"; do
+            target=base
+            case "$group" in
+                settings) target=custom ;;
+                maximum|functional_maximum|performance_maximum|soak|continuous) target=maximum ;;
+            esac
+            if [[ "$target" != custom && "$configuration" != "$target" ]]; then
+                limits=()
+                if [[ "$target" == maximum ]]; then limits=(--max-frame 9596); fi
+                reuse=()
+                if ! traffic "${group}_initialize" --check-link "${limits[@]}"; then
+                    printf 'The link configuration failed before group %s.\n' "$group" > "$directory/${group}_blocked.txt"
+                    configuration=unknown
+                    continue
+                fi
+            fi
+            configuration=$target
+            reuse=(--reuse-links)
+            if [[ "$target" == custom ]]; then reuse=(); fi
             case "$group" in
                 basic|functional_basic|performance_basic)
                     tests=unicast,bidir,sizes,oversize,depth,gaps,latency,messages,message_throughput
                     if [[ "$group" == functional_basic ]]; then tests=unicast,bidir,sizes,oversize,depth,gaps; fi
                     if [[ "$group" == performance_basic ]]; then tests=latency,messages,message_throughput; fi
                     run "$group" bash "$root/benchmarks/host/tapasco/run.sh" "$device" "$directory/$group" \
-                        "$tests" "${options[@]}" || :
+                        "$tests" "${options[@]}" "${reuse[@]}" || :
                     if [[ "$group" == functional_basic ]]; then
                         traffic acknowledgements --mode latency --sizes 64,1500 --messages 64,4096 --packets 16 || :
                     fi
                     ;;
                 extended)
                     run extended bash "$root/benchmarks/host/tapasco/run_extended.sh" "$device" "$directory/extended" \
-                        boundaries,pairs,filters,recovery "${options[@]}" || :
+                        boundaries,pairs,filters,recovery "${options[@]}" "${reuse[@]}" || :
                     ;;
                 flow)
                     expectation=--expect-pause
@@ -123,6 +150,7 @@ for fec in "${fec_modes[@]}"; do
                             --sizes 1500,9000 --packets 100000 "${args[@]}" || :
                     done
                     traffic rx_limit --sizes 512 --rx-max-frame 516 || :
+                    reuse=(--reuse-links)
                     traffic rx_oversize --sizes 513 --rx-max-frame 516 --expect-rx-oversize || :
                     ;;
                 maximum|functional_maximum|performance_maximum)

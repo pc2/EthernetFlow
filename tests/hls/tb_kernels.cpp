@@ -326,6 +326,16 @@ void listening_receiver_ends_on_idle_timeout() {
   check(rx[RX_FRAMES] == 0 && rx[RX_IDLE_TIMEOUT] == 1 && rx[RX_TOTAL_CYCLES_LO] == IDLE + 2, test, "idle exit");
 }
 
+void receiver_drains_queued_frames_until_idle() {
+  const char *test = __func__;
+  auto frames = send(64, 3, 0);
+  auto foreign = send(128, 2, 0, 0x0200, 99);
+  frames.insert(frames.end(), foreign.begin(), foreign.end());
+  auto rx = receive(frames, 64, 0);
+  check(rx[RX_FRAMES] == 3 && rx[RX_FOREIGN] == 2, test, "queued frames");
+  check(rx[RX_BYTES_LO] == 3 * 64 + 2 * 128 && rx[RX_IDLE_TIMEOUT] == 1, test, "drained bytes and idle exit");
+}
+
 void acknowledged_frames_are_timed_from_the_first_beat_to_the_acknowledgement() {
   const char *test = __func__;
   for (unsigned size : {64u, 1500u}) {
@@ -420,6 +430,7 @@ int main(int argc, char **argv) {
   swapped_frames_count_one_loss_and_one_reordering();
   frames_with_the_error_mark_are_counted_as_marked();
   listening_receiver_ends_on_idle_timeout();
+  receiver_drains_queued_frames_until_idle();
   acknowledged_frames_are_timed_from_the_first_beat_to_the_acknowledgement();
   missing_acknowledgement_ends_the_sender_after_the_timeout();
   receiver_acknowledges_accepted_frames_on_the_selected_stream();

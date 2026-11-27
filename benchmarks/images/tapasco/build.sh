@@ -49,7 +49,7 @@ export XILINX_PATH="$TAPASCO_HOME_TCL/common"
 
 printf 'TaPaSCo module: %s\nWork directory: %s\n' "$TAPASCO_VERSION" "$work"
 vivado -version > toolchain.txt 2>&1
-if ! rg -qi "^Vivado v${toolchain//./\\.}([ .]|$)" toolchain.txt; then
+if ! grep -Eqi "^Vivado v${toolchain//./\\.}([ .]|$)" toolchain.txt; then
     echo "The loaded Vivado version does not match $toolchain, inspect $work/toolchain.txt." >&2
     exit 1
 fi
@@ -60,5 +60,5 @@ for kernel in eth_send_1024 eth_recv_1024; do
     tapasco --maxThreads 8 hls "$kernel" -p v80 -a axi4mm
 done
 tapasco --maxThreads 8 --jobsFile "$work/compose.json"
-rg --files --hidden "$work/compose" | rg '\.(pdi|dcp|rpt)$|/(timing|utilization)\.txt$' > artifacts.txt
+find "$work/compose" -type f \( -name '*.pdi' -o -name '*.dcp' -o -name '*.rpt' -o -name timing.txt -o -name utilization.txt \) > artifacts.txt
 echo "Build completed, inspect $work/artifacts.txt and the timing reports before loading the image."

@@ -64,6 +64,7 @@ run_case() {
     if (( result != 0 )); then
         suite_failed=1
         if (( result == 3 || result == 101 || result >= 128 )); then exit "$result"; fi
+        if [[ "$name" == initialize ]]; then return "$result"; fi
         if [[ ${ETHERNETFLOW_KEEP_GOING:-0} == 1 ]]; then return 0; fi
     fi
     return "$result"

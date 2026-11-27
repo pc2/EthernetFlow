@@ -262,7 +262,7 @@ fn write_header(csv: &mut impl Write) -> Result<()> {
     for &(name, _, _) in COUNTER_LAYOUT {
         write!(csv, ",{name}")?;
     }
-    writeln!(csv, ",rx_payload_gbps,rx_messages_per_second,tx_payload_gbps,fec_codewords,fec_corrected_codewords,fec_uncorrectable_codewords,rx_phy_history,rx_fec_history,filter_case,group_index,recovery_port,fec,fec_statistics_active,rx_pause,tx_pause,pause_quanta,pause_refresh,max_frame,rx_max_frame,source_mac,passed")?;
+    writeln!(csv, ",rx_payload_gbps,rx_messages_per_second,tx_payload_gbps,fec_codewords,fec_corrected_codewords,fec_uncorrectable_codewords,rx_phy_history,rx_fec_history,filter_case,group_index,recovery_port,fec,fec_statistics_active,rx_pause,tx_pause,pause_quanta,pause_refresh,max_frame,rx_max_frame,source_mac,stale_frames,stale_bytes,passed")?;
     Ok(())
 }
 
@@ -276,6 +276,128 @@ fn sample_fec(device: &Device, ports: &[u8], totals: &mut [hardware::FecSample])
         total.fec_history = sample.fec_history;
     }
     Ok(())
+}
+
+#[derive(Default)]
+struct DrainSample {
+    frames: u64,
+    bytes: u64,
+}
+
+fn drain_receivers(
+    device: &Device,
+    config: &Config,
+    kernels: &mut [Kernel],
+    hz: f64,
+) -> Result<Vec<DrainSample>> {
+    let drain_config = config.drain_config();
+    let cycles = (hz * f64::from(config.drain_idle_ms) / 1000.0).ceil();
+    if !(1.0..=f64::from(u32::MAX)).contains(&cycles) {
+        return Err(invalid(
+            "The drain idle timeout exceeds the kernel cycle counter.",
+        ));
+    }
+    let shape = Shape::new(64, 0, 0)?;
+    for kernel in kernels.iter_mut().filter(|kernel| kernel.receiver) {
+        kernel.prepare(&drain_config, shape, cycles as u32)?;
+        kernel.start()?;
+    }
+    let started = Instant::now();
+    loop {
+        let mut done = true;
+        for kernel in kernels.iter_mut().filter(|kernel| kernel.receiver) {
+            done &= kernel.poll()?;
+        }
+        if done {
+            break;
+        }
+        if started.elapsed() >= Duration::from_millis(config.timeout_ms) {
+            return Err(invalid(
+                "The receive streams did not become idle before the host timeout.",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let mut samples = Vec::new();
+    for &port in &config.ports {
+        let kernel = kernels
+            .iter()
+            .find(|kernel| kernel.receiver && kernel.port == port)
+            .unwrap();
+        let sample = DrainSample {
+            frames: u64::from(kernel.words[0]) + u64::from(kernel.words[5]),
+            bytes: pair(&kernel.words, 3),
+        };
+        eprintln!(
+            "phase=drain port={port} stale_frames={} stale_bytes={}",
+            sample.frames, sample.bytes
+        );
+        samples.push(sample);
+        hardware::clear_counters(device, port)?;
+    }
+    Ok(samples)
+}
+
+fn fec_errors(
+    state: &hardware::Status,
+    sample: &hardware::FecSample,
+    expected: Fec,
+) -> Vec<String> {
+    let mut errors = Vec::new();
+    if !state.aligned
+        || state.fec != expected
+        || sample.phy_history & 5 != 5
+        || state.fec == Fec::Rs544 && sample.fec_history & 3 != 1
+    {
+        errors.push("receive alignment".into());
+    }
+    if sample.uncorrectable != 0 {
+        errors.push("uncorrectable FEC codewords".into());
+    }
+    if state.fec == Fec::Rs544
+        && (sample.codewords == 0
+            || sample.corrected > sample.codewords
+            || sample.uncorrectable > sample.codewords)
+    {
+        errors.push("invalid FEC counter interval".into());
+    }
+    errors
+}
+
+fn check_fec(device: &Device, config: &Config, phase: &str) -> Result<()> {
+    let mut failed = false;
+    for &port in &config.ports {
+        let sample = hardware::sample_fec(device, port)?;
+        let state = hardware::status(device, port)?;
+        let errors = fec_errors(&state, &sample, config.settings.fec);
+        eprintln!("phase={phase} port={port} fec_codewords={} fec_corrected={} fec_uncorrectable={} rx_phy_history={:#x} rx_fec_history={:#x} passed={} {}",
+            sample.codewords, sample.corrected, sample.uncorrectable, sample.phy_history, sample.fec_history, errors.is_empty(), errors.join(", "));
+        failed |= !errors.is_empty();
+    }
+    if failed {
+        return Err(invalid(
+            "Link health failed before traffic, inspect the FEC samples and diagnostics.",
+        ));
+    }
+    Ok(())
+}
+
+fn failure_diagnostics(device: &Device, ports: &[u8]) {
+    for &port in ports {
+        eprintln!("phase=failure_diagnostics port={port}");
+        match hardware::status(device, port) {
+            Ok(status) => eprintln!("{status:?}"),
+            Err(error) => eprintln!("Status read failed: {error}"),
+        }
+        match hardware::diagnostic_registers(device, port) {
+            Ok(registers) => {
+                for (name, value) in registers {
+                    eprintln!("{name}={value:#010x}");
+                }
+            }
+            Err(error) => eprintln!("Diagnostic register read failed: {error}"),
+        }
+    }
 }
 
 fn measure(
@@ -295,7 +417,11 @@ fn measure(
         ));
     }
     config.validate_shape(shape)?;
-    if initialize_link {
+    eprintln!(
+        "phase=measurement_prepare iteration={iteration} size={} packets={} message_bytes={}",
+        shape.size, shape.packets, shape.message_bytes
+    );
+    if initialize_link || config.recover_port.is_some() {
         initialize(device, config)?;
         if let Some(port) = config.recover_port {
             hardware::exercise_rx_recovery(device, port)?;
@@ -305,11 +431,10 @@ fn measure(
                 hardware::begin_fec_monitoring(device, port)?;
             }
         }
-    } else {
-        for &port in &config.ports {
-            hardware::clear_counters(device, port)?;
-        }
     }
+    check_fec(device, config, "preflight_start")?;
+    let stale = drain_receivers(device, config, kernels, hz)?;
+    check_fec(device, config, "preflight_ready")?;
     let mut fec: Vec<_> = config
         .ports
         .iter()
@@ -374,7 +499,7 @@ fn measure(
     std::thread::sleep(Duration::from_millis(2));
     sample_fec(device, &config.ports, &mut fec)?;
     let mut passed = true;
-    for (&port, fec) in config.ports.iter().zip(&fec) {
+    for ((&port, fec), stale) in config.ports.iter().zip(&fec).zip(&stale) {
         let tx = &kernels
             .iter()
             .find(|kernel| kernel.port == port && !kernel.receiver)
@@ -387,23 +512,7 @@ fn measure(
             .words;
         let state = hardware::status(device, port)?;
         let mut errors = failures(config, shape, port, tx, rx);
-        if !state.aligned
-            || state.fec != config.settings.fec
-            || fec.phy_history & 5 != 5
-            || state.fec == Fec::Rs544 && fec.fec_history & 3 != 1
-        {
-            errors.push("receive alignment".into());
-        }
-        if fec.uncorrectable != 0 {
-            errors.push("uncorrectable FEC codewords".into());
-        }
-        if state.fec == Fec::Rs544
-            && (fec.codewords == 0
-                || fec.corrected > fec.codewords
-                || fec.uncorrectable > fec.codewords)
-        {
-            errors.push("invalid FEC counter interval".into());
-        }
+        errors.extend(fec_errors(&state, fec, config.settings.fec));
         for name in ["tx_foreign_source_frames", "rx_cut_frames"] {
             if counter(&state, name) != 0 {
                 errors.push(name.into());
@@ -458,6 +567,9 @@ fn measure(
         }
         let ok = errors.is_empty();
         passed &= ok;
+        if !ok {
+            eprintln!("port={port} tx_status={tx:?} rx_status={rx:?}");
+        }
         let elapsed = pair(rx, 14).saturating_sub(pair(rx, 12)) + 1;
         let gbps = pair(rx, 3) as f64 * 8.0 * hz / elapsed as f64 / 1e9;
         let ns = 1e9 / hz;
@@ -500,7 +612,7 @@ fn measure(
             config.filter_case, config.group_index, config.recover_port.map_or_else(String::new, |port| port.to_string()))?;
         writeln!(
             csv,
-            ",{},{},{},{},{},{},{},{},{:012x},{ok}",
+            ",{},{},{},{},{},{},{},{},{:012x},{},{},{ok}",
             state.fec,
             state.fec == Fec::Rs544,
             config.settings.rx_pause,
@@ -509,7 +621,9 @@ fn measure(
             config.settings.pause_refresh,
             config.settings.max_frame,
             config.settings.rx_max_frame,
-            config.source_address(port)
+            config.source_address(port),
+            stale.frames,
+            stale.bytes
         )?;
         eprintln!("port={port} peer={} size={} message_bytes={} frames={}/{} tx={} rx_frame_gbps={gbps:.3} rx_payload_gbps={payload_gbps:.3} latency_mean_ns={mean:.1} fec_corrected={} fec_uncorrectable={} passed={ok} {}",
             peer(port), shape.size, shape.message_bytes, rx[0], if config.receives(port) && !config.rejects_frames() { shape.frames } else { 0 }, tx[0], fec.corrected, fec.uncorrectable, errors.join(", "));
@@ -547,6 +661,7 @@ fn usage() {
   --expect-pause --expect-loss    Select the required congestion result.
   --expect-oversize               Require truncated and marked frames.
   --expect-rx-oversize            Require native RX truncation with TX within its limit.
+  --drain-idle-ms 50              Drain receivers before each measurement.
   --idle-timeout-ms 1000 --timeout-ms 30000 --link-timeout-ms 30000
   --csv results.csv
   --check-link                    Initialize and check links without traffic.
@@ -603,18 +718,28 @@ fn run() -> Result<bool> {
         device.status().timestamp,
         device.status().versions
     );
+    let result = run_benchmarks(&device, &config, hz, &shapes);
+    if !matches!(result, Ok(true)) {
+        failure_diagnostics(&device, &config.ports);
+    }
+    result
+}
+
+fn run_benchmarks(device: &Device, config: &Config, hz: f64, shapes: &[Shape]) -> Result<bool> {
     if config.check_link {
-        initialize(&device, &config)?;
+        initialize(device, config)?;
         for &port in &config.ports {
             if !config.reuse_links {
-                hardware::begin_fec_monitoring(&device, port)?;
+                hardware::begin_fec_monitoring(device, port)?;
             }
             println!(
                 "port={port} peer={} {:?}",
                 peer(port),
-                hardware::status(&device, port)?
+                hardware::status(device, port)?
             );
         }
+        std::thread::sleep(Duration::from_millis(50));
+        check_fec(device, config, "link_ready")?;
         return Ok(true);
     }
     let file = File::options()
@@ -630,9 +755,11 @@ fn run() -> Result<bool> {
         }
     }
     if config.soak_seconds > 0 {
-        initialize(&device, &config)?;
-        for &port in &config.ports {
-            hardware::begin_fec_monitoring(&device, port)?;
+        initialize(device, config)?;
+        if !config.reuse_links {
+            for &port in &config.ports {
+                hardware::begin_fec_monitoring(device, port)?;
+            }
         }
         let started = Instant::now();
         let mut iteration = 0;
@@ -643,8 +770,8 @@ fn run() -> Result<bool> {
                 config.soak_seconds
             );
             if !measure(
-                &device,
-                &config,
+                device,
+                config,
                 &mut kernels,
                 shapes[0],
                 iteration,
@@ -662,20 +789,22 @@ fn run() -> Result<bool> {
         );
         return Ok(true);
     }
-    for shape in shapes {
+    let mut initialize_link = true;
+    for &shape in shapes {
         for iteration in 0..config.iterations {
             if !measure(
-                &device,
-                &config,
+                device,
+                config,
                 &mut kernels,
                 shape,
                 iteration,
                 hz,
                 &mut csv,
-                true,
+                initialize_link,
             )? {
                 return Ok(false);
             }
+            initialize_link = false;
         }
     }
     Ok(true)

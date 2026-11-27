@@ -18,7 +18,7 @@ pub fn peer(port: u8) -> u8 {
     port ^ 2
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Config {
     pub device: u32,
     pub ports: Vec<u8>,
@@ -35,6 +35,7 @@ pub struct Config {
     pub gap_frames: u32,
     pub gap_cycles: u32,
     pub idle_ms: u32,
+    pub drain_idle_ms: u32,
     pub timeout_ms: u64,
     pub link_timeout_ms: u64,
     pub expect_pause: bool,
@@ -78,6 +79,7 @@ impl Config {
             gap_frames: 0,
             gap_cycles: 1024,
             idle_ms: 1000,
+            drain_idle_ms: 50,
             timeout_ms: 30000,
             link_timeout_ms: 30000,
             expect_pause: false,
@@ -156,6 +158,7 @@ impl Config {
                 "--gap-frames" => config.gap_frames = value.parse()?,
                 "--gap-cycles" => config.gap_cycles = value.parse()?,
                 "--idle-timeout-ms" => config.idle_ms = value.parse()?,
+                "--drain-idle-ms" => config.drain_idle_ms = value.parse()?,
                 "--timeout-ms" => config.timeout_ms = value.parse()?,
                 "--link-timeout-ms" => config.link_timeout_ms = value.parse()?,
                 "--csv" => config.csv = value.clone(),
@@ -188,6 +191,7 @@ impl Config {
             || config.iterations == 0
             || config.rx_interval == 0
             || config.idle_ms == 0
+            || config.drain_idle_ms == 0
         {
             return Err(invalid(
                 "Use frame sizes from 32 to 9600 and positive counts, intervals and idle timeouts.",
@@ -244,9 +248,10 @@ impl Config {
             .rx_delay_ms
             .checked_add(u64::from(config.idle_ms))
             .is_none_or(|minimum| config.timeout_ms <= minimum)
+            || config.timeout_ms <= u64::from(config.drain_idle_ms)
             || config.link_timeout_ms < 500
         {
-            return Err(invalid("The host timeout must exceed receiver delay plus idle timeout, the link timeout must be at least 500 ms."));
+            return Err(invalid("The host timeout must exceed receiver delay plus idle timeout and the drain idle timeout, the link timeout must be at least 500 ms."));
         }
         if config.expect_pause && (!config.settings.rx_pause || !config.settings.tx_pause)
             || config.expect_loss
@@ -292,6 +297,14 @@ impl Config {
                 )),
             },
         }
+    }
+
+    pub fn drain_config(&self) -> Self {
+        let mut config = self.clone();
+        config.mode = "bidir".into();
+        config.rx_interval = 1;
+        config.rx_delay_ms = 0;
+        config
     }
 
     pub fn source_address(&self, port: u8) -> u64 {
@@ -529,6 +542,35 @@ mod tests {
             assert_eq!(unicast.sends(port), port < 2);
             assert_eq!(unicast.receives(port), port >= 2);
         }
+    }
+
+    #[test]
+    fn draining_reads_all_ports_without_throttling_or_acknowledgements() {
+        let config = config(&[
+            "--mode",
+            "latency",
+            "--rx-interval",
+            "64",
+            "--rx-delay-ms",
+            "1000",
+        ])
+        .unwrap();
+        let drain = config.drain_config();
+        assert_eq!(drain.rx_interval, 1);
+        assert_eq!(drain.rx_delay_ms, 0);
+        assert_eq!(drain.ack_mode(), 0);
+        assert!(drain.ports.iter().all(|&port| drain.receives(port)));
+        assert_eq!(drain.settings.address, config.settings.address);
+    }
+
+    #[test]
+    fn drain_idle_time_fits_inside_the_host_deadline() {
+        assert!(config(&["--drain-idle-ms", "0"]).is_err());
+        assert!(config(&["--drain-idle-ms", "30000"]).is_err());
+        assert_eq!(
+            config(&["--drain-idle-ms", "100"]).unwrap().drain_idle_ms,
+            100
+        );
     }
 
     #[test]
