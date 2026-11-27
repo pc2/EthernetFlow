@@ -47,7 +47,8 @@ module ethernet_flow_dcmac_port_tb;
     wire gt_rx_reset;
     reg [3:0] gt_rx_done = 15;
     reg [3:0] gt_tx_done = 15;
-    ethernet_flow_dcmac_port #(
+    reg gt_startup_reset = 1;
+    ethernet_flow_dcmac_port_bd #(
         .RX_FIFO_BYTES(65536), .RX_HIGH_BYTES(16384), .RX_LOW_BYTES(4096),
         .DCMAC_INDEX(1), .DCMAC_PORT(2)
     ) dut (
@@ -73,14 +74,63 @@ module ethernet_flow_dcmac_port_tb;
         .tx_axis_tuser(tx_user), .tx_axis_tvalid(tx_valid), .tx_axis_tready(tx_ready),
         .rx_axis_tdata(rx_data), .rx_axis_tkeep(rx_keep), .rx_axis_tlast(rx_last),
         .rx_axis_tuser(rx_user), .rx_axis_tvalid(rx_valid), .rx_axis_tready(rx_ready),
-        .rx_seg_data(seg_data), .rx_seg_ena(seg_ena), .rx_seg_eop(seg_eop),
-        .rx_seg_err(seg_err), .rx_seg_mty(seg_mty), .rx_seg_valid(seg_valid && seg_ready),
-        .tx_seg_data(seg_data), .tx_seg_ena(seg_ena), .tx_seg_sop(seg_sop),
-        .tx_seg_eop(seg_eop), .tx_seg_err(seg_err), .tx_seg_mty(seg_mty),
+        .rx_seg_data_0(seg_data[0 +: 128]),
+        .rx_seg_data_1(seg_data[128 +: 128]),
+        .rx_seg_data_2(seg_data[256 +: 128]),
+        .rx_seg_data_3(seg_data[384 +: 128]),
+        .rx_seg_ena_0(seg_ena[0]),
+        .rx_seg_ena_1(seg_ena[1]),
+        .rx_seg_ena_2(seg_ena[2]),
+        .rx_seg_ena_3(seg_ena[3]),
+        .rx_seg_eop_0(seg_eop[0]),
+        .rx_seg_eop_1(seg_eop[1]),
+        .rx_seg_eop_2(seg_eop[2]),
+        .rx_seg_eop_3(seg_eop[3]),
+        .rx_seg_err_0(seg_err[0]),
+        .rx_seg_err_1(seg_err[1]),
+        .rx_seg_err_2(seg_err[2]),
+        .rx_seg_err_3(seg_err[3]),
+        .rx_seg_mty_0(seg_mty[0 +: 4]),
+        .rx_seg_mty_1(seg_mty[4 +: 4]),
+        .rx_seg_mty_2(seg_mty[8 +: 4]),
+        .rx_seg_mty_3(seg_mty[12 +: 4]),
+        .tx_seg_data_0(seg_data[0 +: 128]),
+        .tx_seg_data_1(seg_data[128 +: 128]),
+        .tx_seg_data_2(seg_data[256 +: 128]),
+        .tx_seg_data_3(seg_data[384 +: 128]),
+        .tx_seg_ena_0(seg_ena[0]),
+        .tx_seg_ena_1(seg_ena[1]),
+        .tx_seg_ena_2(seg_ena[2]),
+        .tx_seg_ena_3(seg_ena[3]),
+        .tx_seg_sop_0(seg_sop[0]),
+        .tx_seg_sop_1(seg_sop[1]),
+        .tx_seg_sop_2(seg_sop[2]),
+        .tx_seg_sop_3(seg_sop[3]),
+        .tx_seg_eop_0(seg_eop[0]),
+        .tx_seg_eop_1(seg_eop[1]),
+        .tx_seg_eop_2(seg_eop[2]),
+        .tx_seg_eop_3(seg_eop[3]),
+        .tx_seg_err_0(seg_err[0]),
+        .tx_seg_err_1(seg_err[1]),
+        .tx_seg_err_2(seg_err[2]),
+        .tx_seg_err_3(seg_err[3]),
+        .tx_seg_mty_0(seg_mty[0 +: 4]),
+        .tx_seg_mty_1(seg_mty[4 +: 4]),
+        .tx_seg_mty_2(seg_mty[8 +: 4]),
+        .tx_seg_mty_3(seg_mty[12 +: 4]),
+        .rx_seg_valid(seg_valid && seg_ready),
         .tx_seg_valid(seg_valid), .tx_seg_ready(seg_ready),
         .pause_stop(pause_stop), .paused(paused), .pause_honored(honored),
         .tx_pause_req(pause_request), .tx_pause_enable(), .channel_flush(flush),
-        .gt_rx_reset(gt_rx_reset), .gt_rx_reset_done(gt_rx_done), .gt_tx_reset_done(gt_tx_done)
+        .gt_rx_reset(gt_rx_reset), .gt_startup_reset(gt_startup_reset),
+        .gt_rx_reset_done_0(gt_rx_done[0]),
+        .gt_rx_reset_done_1(gt_rx_done[1]),
+        .gt_rx_reset_done_2(gt_rx_done[2]),
+        .gt_rx_reset_done_3(gt_rx_done[3]),
+        .gt_tx_reset_done_0(gt_tx_done[0]),
+        .gt_tx_reset_done_1(gt_tx_done[1]),
+        .gt_tx_reset_done_2(gt_tx_done[2]),
+        .gt_tx_reset_done_3(gt_tx_done[3])
     );
     task automatic write_register(input [11:0] address, input [31:0] value);
         @(negedge ap_clk);
@@ -182,6 +232,8 @@ module ethernet_flow_dcmac_port_tb;
     endtask
     initial begin
         repeat (40) @(negedge ap_clk);
+        if (gt_rx_reset !== 1) $fatal(1, "Startup reset did not reach the GT receive lanes");
+        gt_startup_reset = 0;
         rst_n = 1;
         repeat (40) @(negedge ap_clk);
         expect_register('h000, 'h45464c57);
@@ -194,12 +246,26 @@ module ethernet_flow_dcmac_port_tb;
         expect_register('h04c, 1);
         expect_register('h050, 0);
         expect_register('h054, 'hff);
+        for (integer lane = 0; lane < 4; lane = lane + 1) begin
+            gt_rx_done = 15 ^ (1 << lane);
+            repeat (8) @(negedge ap_clk);
+            expect_register('h054, {24'b0, gt_tx_done, gt_rx_done});
+            gt_rx_done = 15;
+            gt_tx_done = 15 ^ (1 << lane);
+            repeat (8) @(negedge ap_clk);
+            expect_register('h054, {24'b0, gt_tx_done, gt_rx_done});
+            gt_tx_done = 15;
+        end
         write_register('h050, 1);
         if (!gt_rx_reset || flush) $fatal(1, "GT receive reset changed the MAC channel flush");
         gt_rx_done = 0;
         repeat (8) @(negedge ap_clk);
         expect_register('h054, 'hf0);
+        gt_startup_reset = 1;
         write_register('h050, 0);
+        if (!gt_rx_reset) $fatal(1, "Software released an active GT startup reset");
+        gt_startup_reset = 0;
+        #1;
         if (gt_rx_reset) $fatal(1, "GT receive reset did not release");
         gt_rx_done = 15;
         repeat (8) @(negedge ap_clk);

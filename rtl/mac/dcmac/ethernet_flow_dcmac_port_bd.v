@@ -71,18 +71,51 @@ module ethernet_flow_dcmac_port_bd #(
     output wire rx_axis_tuser,
     output wire rx_axis_tvalid,
     input wire rx_axis_tready,
-    input wire [511:0] rx_seg_data,
-    input wire [3:0] rx_seg_ena,
-    input wire [3:0] rx_seg_eop,
-    input wire [3:0] rx_seg_err,
-    input wire [15:0] rx_seg_mty,
+    input wire [127:0] rx_seg_data_0,
+    input wire [127:0] rx_seg_data_1,
+    input wire [127:0] rx_seg_data_2,
+    input wire [127:0] rx_seg_data_3,
+    input wire rx_seg_ena_0,
+    input wire rx_seg_ena_1,
+    input wire rx_seg_ena_2,
+    input wire rx_seg_ena_3,
+    input wire rx_seg_eop_0,
+    input wire rx_seg_eop_1,
+    input wire rx_seg_eop_2,
+    input wire rx_seg_eop_3,
+    input wire rx_seg_err_0,
+    input wire rx_seg_err_1,
+    input wire rx_seg_err_2,
+    input wire rx_seg_err_3,
+    input wire [3:0] rx_seg_mty_0,
+    input wire [3:0] rx_seg_mty_1,
+    input wire [3:0] rx_seg_mty_2,
+    input wire [3:0] rx_seg_mty_3,
     input wire rx_seg_valid,
-    output wire [511:0] tx_seg_data,
-    output wire [3:0] tx_seg_ena,
-    output wire [3:0] tx_seg_sop,
-    output wire [3:0] tx_seg_eop,
-    output wire [3:0] tx_seg_err,
-    output wire [15:0] tx_seg_mty,
+    output wire [127:0] tx_seg_data_0,
+    output wire [127:0] tx_seg_data_1,
+    output wire [127:0] tx_seg_data_2,
+    output wire [127:0] tx_seg_data_3,
+    output wire tx_seg_ena_0,
+    output wire tx_seg_ena_1,
+    output wire tx_seg_ena_2,
+    output wire tx_seg_ena_3,
+    output wire tx_seg_sop_0,
+    output wire tx_seg_sop_1,
+    output wire tx_seg_sop_2,
+    output wire tx_seg_sop_3,
+    output wire tx_seg_eop_0,
+    output wire tx_seg_eop_1,
+    output wire tx_seg_eop_2,
+    output wire tx_seg_eop_3,
+    output wire tx_seg_err_0,
+    output wire tx_seg_err_1,
+    output wire tx_seg_err_2,
+    output wire tx_seg_err_3,
+    output wire [3:0] tx_seg_mty_0,
+    output wire [3:0] tx_seg_mty_1,
+    output wire [3:0] tx_seg_mty_2,
+    output wire [3:0] tx_seg_mty_3,
     output wire tx_seg_valid,
     input wire tx_seg_ready,
     input wire pause_stop,
@@ -94,9 +127,45 @@ module ethernet_flow_dcmac_port_bd #(
     (* X_INTERFACE_INFO = "xilinx.com:signal:reset:1.0 gt_rx_reset RST" *)
     (* X_INTERFACE_PARAMETER = "POLARITY ACTIVE_HIGH" *)
     output wire gt_rx_reset,
-    input wire [3:0] gt_rx_reset_done,
-    input wire [3:0] gt_tx_reset_done
+    (* X_INTERFACE_INFO = "xilinx.com:signal:reset:1.0 gt_startup_reset RST" *)
+    (* X_INTERFACE_PARAMETER = "POLARITY ACTIVE_HIGH" *)
+    input wire gt_startup_reset,
+    input wire gt_rx_reset_done_0,
+    input wire gt_rx_reset_done_1,
+    input wire gt_rx_reset_done_2,
+    input wire gt_rx_reset_done_3,
+    input wire gt_tx_reset_done_0,
+    input wire gt_tx_reset_done_1,
+    input wire gt_tx_reset_done_2,
+    input wire gt_tx_reset_done_3
 );
+    wire [511:0] rx_seg_data;
+    wire [3:0] rx_seg_ena;
+    wire [3:0] rx_seg_eop;
+    wire [3:0] rx_seg_err;
+    wire [15:0] rx_seg_mty;
+    wire [511:0] tx_seg_data;
+    wire [3:0] tx_seg_ena;
+    wire [3:0] tx_seg_sop;
+    wire [3:0] tx_seg_eop;
+    wire [3:0] tx_seg_err;
+    wire [15:0] tx_seg_mty;
+    wire gt_rx_request;
+
+    // Segment zero carries the least significant data and sideband bits.
+    assign rx_seg_data = {rx_seg_data_3, rx_seg_data_2, rx_seg_data_1, rx_seg_data_0};
+    assign rx_seg_ena = {rx_seg_ena_3, rx_seg_ena_2, rx_seg_ena_1, rx_seg_ena_0};
+    assign rx_seg_eop = {rx_seg_eop_3, rx_seg_eop_2, rx_seg_eop_1, rx_seg_eop_0};
+    assign rx_seg_err = {rx_seg_err_3, rx_seg_err_2, rx_seg_err_1, rx_seg_err_0};
+    assign rx_seg_mty = {rx_seg_mty_3, rx_seg_mty_2, rx_seg_mty_1, rx_seg_mty_0};
+    assign {tx_seg_data_3, tx_seg_data_2, tx_seg_data_1, tx_seg_data_0} = tx_seg_data;
+    assign {tx_seg_ena_3, tx_seg_ena_2, tx_seg_ena_1, tx_seg_ena_0} = tx_seg_ena;
+    assign {tx_seg_sop_3, tx_seg_sop_2, tx_seg_sop_1, tx_seg_sop_0} = tx_seg_sop;
+    assign {tx_seg_eop_3, tx_seg_eop_2, tx_seg_eop_1, tx_seg_eop_0} = tx_seg_eop;
+    assign {tx_seg_err_3, tx_seg_err_2, tx_seg_err_1, tx_seg_err_0} = tx_seg_err;
+    assign {tx_seg_mty_3, tx_seg_mty_2, tx_seg_mty_1, tx_seg_mty_0} = tx_seg_mty;
+    assign gt_rx_reset = gt_startup_reset | gt_rx_request;
+
     ethernet_flow_dcmac_port #(
         .RX_FIFO_BYTES(RX_FIFO_BYTES),
         .TX_FIFO_BYTES(TX_FIFO_BYTES),
@@ -106,9 +175,9 @@ module ethernet_flow_dcmac_port_bd #(
         .DCMAC_INDEX(DCMAC_INDEX),
         .DCMAC_PORT(DCMAC_PORT)
     ) core (
-        .gt_rx_reset(gt_rx_reset),
-        .gt_rx_reset_done(gt_rx_reset_done),
-        .gt_tx_reset_done(gt_tx_reset_done),
+        .gt_rx_reset(gt_rx_request),
+        .gt_rx_reset_done({gt_rx_reset_done_3, gt_rx_reset_done_2, gt_rx_reset_done_1, gt_rx_reset_done_0}),
+        .gt_tx_reset_done({gt_tx_reset_done_3, gt_tx_reset_done_2, gt_tx_reset_done_1, gt_tx_reset_done_0}),
         .ap_clk(ap_clk),
         .ap_rst_n(ap_rst_n),
         .mac_clk(mac_clk),

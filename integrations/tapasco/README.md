@@ -2,7 +2,7 @@
 
 This plugin connects EthernetFlow to the TaPaSCo V80 platform.
 The validated toolchains use DCMAC 2.5 with Vivado 2024.2.2 and DCMAC 3.0 with Vivado 2025.1.
-Vivado 2025.1 block design validation covers one, two and four ports.
+Block design validation covers one, two and four ports in both Vivado versions.
 Before image generation, the plugin sets the hard DCMAC attribute `CTL_RSVD7` to zero for immediate TREADY backpressure.
 The [main README](../../README.md#dcmac-design) defines the DCMAC datapath, framing, buffering, flow control and runtime constraints.
 The [host guide](control/README.md) covers Rust configuration and diagnostics, the [benchmark guide](benchmarks.md) covers image builds and direct cable tests.
@@ -46,7 +46,7 @@ Application interfaces carry ordinary 1024 bit AXI streams with 128 keep bits, l
 The benchmark image uses a 250 MHz application clock.
 Stream registers and FIFO behavior follow the [DCMAC design](../../README.md#dcmac-design).
 
-The host GT receive reset request is combined with the platform startup reset.
+The port RTL wrapper combines the host GT receive reset request with the platform startup reset.
 The platform startup reset drives all six bits of the DCMAC 3.0 GT reset input, DCMAC 2.5 uses its scalar input.
 Transmit reset and clock generation retain the TaPaSCo wiring.
 GT reset status crosses into the application clock through two synchronizer stages.
@@ -67,6 +67,8 @@ The status core publishes the following platform components relative to the V80 
 
 Only enabled components appear.
 Physical ports zero and one share DCMAC zero, physical ports two and three share DCMAC one.
+DCMAC zero occupies `DCMAC_X1Y1` in clock region `X9Y6`, DCMAC one occupies `DCMAC_X0Y2` in clock region `X0Y7`.
+Both hard blocks lie in SLR1, on opposite sides of the device.
 The host reads common register 0x048 to find the native core and port, the [register map](../../README.md#dcmac-version-two) defines its fields and the GT reset controls.
 With all four ports enabled, the V80 reference maps physical ports zero and one to DCMAC zero channels zero and two, and physical ports two and three to DCMAC one channels two and zero.
 The reversed order on the second core follows the board GT wiring.

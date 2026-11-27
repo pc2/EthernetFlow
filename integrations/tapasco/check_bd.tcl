@@ -55,10 +55,12 @@ for {set n 0} {$n < $count} {incr n} {
 proc same_net {first second} {
     set a [get_bd_nets -of_objects [get_bd_pins $first]]
     set b [get_bd_nets -of_objects [get_bd_pins $second]]
-    if {[llength $a] != 1 || $a ne $b} {error "The GT control connection is incorrect: $first and $second."}
+    if {[llength $a] != 1 || $a ne $b} {error "The network connection is incorrect: $first and $second."}
 }
 foreach core [get_bd_cells -hier -filter {VLNV =~ xilinx.com:ip:dcmac:*}] {
     set parent [file dirname $core]
+    same_net $core/rx_channel_flush $parent/ethernetflow_pause/channel_flush
+    same_net $core/tx_channel_flush $parent/ethernetflow_pause/channel_flush
     if {[get_property VLNV $core] eq "xilinx.com:ip:dcmac:3.0"} {
         foreach {parameter expected} {IS_GT_WIZ_OLD 1 USE_AXIS_ALMOSTFULL_INDICATION 0 ENABLE_ALL_PORTS 0} {
             if {[get_property CONFIG.$parameter $core] != $expected} {error "The DCMAC setting $parameter is incorrect."}
@@ -76,16 +78,24 @@ for {set physical 0} {$physical < $count} {incr physical} {
     set core [expr {$physical / 2}]
     set native [expr {$physical < 2 ? $physical * 2 : (3 - $physical) * 2}]
     set parent /network/dcmac$core
-    set reset $parent/gt_rx_reset_$physical
-    same_net $reset/Op1 $parent/proc_sys_reset/peripheral_reset
-    same_net $reset/Op2 $parent/ethernetflow_$physical/gt_rx_reset
+    set port $parent/ethernetflow_$physical
+    same_net $port/gt_startup_reset $parent/proc_sys_reset/peripheral_reset
+    same_net $port/pause_honored $parent/ethernetflow_pause/honored_$native
+    same_net $port/paused $parent/ethernetflow_pause/paused_$native
+    same_net $port/pause_stop $parent/ethernetflow_pause/stop_$native
+    same_net $port/channel_flush $parent/ethernetflow_pause/flush_$native
+    same_net $port/channel_flush $parent/ethernetflow_pause/flush_[expr {$native + 1}]
     for {set lane 0} {$lane < 4} {incr lane} {
         set gt [expr {$native * 2 + $lane}]
-        same_net $reset/Res $parent/dcmac$core/gt_reset_rx_datapath_in_$gt
+        same_net $port/gt_rx_reset $parent/dcmac$core/gt_reset_rx_datapath_in_$gt
         same_net $parent/proc_sys_reset/peripheral_reset $parent/dcmac$core/gt_reset_tx_datapath_in_$gt
         foreach direction {rx tx} {
-            same_net $parent/gt_${direction}_done_$physical/In$lane $parent/dcmac$core/gt_${direction}_reset_done_out_$gt
+            same_net $port/gt_${direction}_reset_done_$lane $parent/dcmac$core/gt_${direction}_reset_done_out_$gt
+            foreach {field suffix} {data tdata ena tuser_ena eop tuser_eop err tuser_err mty tuser_mty} {
+                same_net $port/${direction}_seg_${field}_$lane $parent/dcmac$core/${direction}_axis_${suffix}$gt
+            }
         }
+        same_net $port/tx_seg_sop_$lane $parent/dcmac$core/tx_axis_tuser_sop$gt
     }
 }
 current_bd_instance /

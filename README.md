@@ -457,10 +457,17 @@ It verifies the register readback and leaves port configuration and resets uncha
 ### Stream conversion
 
 The adapters support coupled, nonchannelized 200G ports of DCMAC 2.5 and 3.0.
+With two 200G links per core, native port resources zero and one form the first link, resources two and three form the second, resources four and five are unused.
+All four used resources remain enabled, FEC and pause are configured for the combined links through native ports zero and two.
+Companion ports one and three do not represent additional Ethernet links.
 The native interface carries four 128 bit segments per MAC cycle, the ordinary AXI stream carries 1024 bits.
 Both adapters run in the MAC AXI clock, packet FIFOs cross to the application clock.
 Frames exclude FCS and carry their error mark on the final segment or beat.
 Channelized operation and 400G ports are outside this interface contract.
+
+The block design wrappers expose individual native segment and GT status pins, segment zero and GT lane zero occupy the least significant packed bits.
+The shared wrapper groups pause controls by native port index and flushes both native channels belonging to a 200G port together.
+Unused pause channels are tied low, unused channel flush inputs follow the platform startup reset.
 
 The transmit and receive segmented AXI sections of PG369 versions 2.5 and 3.0 define the legal framing patterns.
 A fresh frame starts in segment zero, another start within a cycle immediately follows an end.

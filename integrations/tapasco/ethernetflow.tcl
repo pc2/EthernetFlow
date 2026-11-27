@@ -59,32 +59,6 @@ namespace eval ::platform::ethernetflow {
         }
     }
 
-    proc constant {name width value} {
-        set cell [create_bd_cell -type inline_hdl -vlnv xilinx.com:inline_hdl:ilconstant:1.0 $name]
-        set_property -dict [list CONFIG.CONST_WIDTH $width CONFIG.CONST_VAL $value] $cell
-        return [get_bd_pins $cell/dout]
-    }
-
-    proc concat_bus {name inputs output} {
-        set cell [create_bd_cell -type inline_hdl -vlnv xilinx.com:inline_hdl:ilconcat:1.0 $name]
-        set_property CONFIG.NUM_PORTS [llength $inputs] $cell
-        set n 0
-        foreach input $inputs {
-            connect_bd_net $input [get_bd_pins $cell/In$n]
-            incr n
-        }
-        connect_bd_net [get_bd_pins $cell/dout] $output
-        return $cell
-    }
-
-    proc slice_bus {name input width first count output} {
-        set cell [create_bd_cell -type ip -vlnv xilinx.com:ip:xlslice:1.0 $name]
-        set_property -dict [list CONFIG.DIN_WIDTH $width CONFIG.DIN_FROM [expr {$first + $count - 1}] \
-            CONFIG.DIN_TO $first CONFIG.DOUT_WIDTH $count] $cell
-        connect_bd_net $input [get_bd_pins $cell/Din]
-        connect_bd_net [get_bd_pins $cell/Dout] $output
-    }
-
     proc expose_control {name interface offset size} {
         variable controls
         set parent [current_bd_instance .]
@@ -109,14 +83,8 @@ namespace eval ::platform::ethernetflow {
         foreach signal {rx_channel_flush tx_channel_flush} {
             set pin [get_bd_pins $core/$signal]
             disconnect_bd_net [get_bd_nets -of_objects $pin] $pin
+            connect_bd_net [get_bd_pins $shared/channel_flush] $pin
         }
-        foreach name {honored paused flush} {
-            set cell [create_bd_cell -type inline_hdl -vlnv xilinx.com:inline_hdl:ilconcat:1.0 ethernetflow_$name]
-            set_property CONFIG.NUM_PORTS 6 $cell
-        }
-        connect_bd_net [get_bd_pins ethernetflow_honored/dout] [get_bd_pins $shared/honored]
-        connect_bd_net [get_bd_pins ethernetflow_paused/dout] [get_bd_pins $shared/paused]
-        connect_bd_net [get_bd_pins ethernetflow_flush/dout] [get_bd_pins $core/rx_channel_flush] [get_bd_pins $core/tx_channel_flush]
         expose_control DCMAC$index [get_bd_intf_pins $core/s_axi] [expr {0x100000 + $index * 0x40000}] 0x40000
     }
 
@@ -130,7 +98,7 @@ namespace eval ::platform::ethernetflow {
         connect_bd_net [get_bd_pins axi_aresetn] [get_bd_pins $cell/ap_rst_n]
         connect_bd_net $clk [get_bd_pins $cell/mac_clk]
         connect_bd_net $rst_n [get_bd_pins $cell/mac_rst_n]
-        lappend gt_ports [list $cell $name $lane]
+        lappend gt_ports [list $cell $lane]
         expose_control ETHERNETFLOW$physical [get_bd_intf_pins $cell/s_axi_control] [expr {0x40000 + $physical * 0x10000}] 0x1000
         set rx [create_bd_intf_pin -mode Master -vlnv xilinx.com:interface:axis_rtl:1.0 RX$name]
         set tx [create_bd_intf_pin -mode Slave -vlnv xilinx.com:interface:axis_rtl:1.0 TX$name]
@@ -138,63 +106,57 @@ namespace eval ::platform::ethernetflow {
         connect_bd_intf_net $rx [get_bd_intf_pins /network/AXIS_RX_$name]
         connect_bd_intf_net $tx [get_bd_intf_pins $cell/tx_axis]
         connect_bd_intf_net $tx [get_bd_intf_pins /network/AXIS_TX_$name]
-        foreach {field suffix width} {data tdata 128 ena tuser_ena 1 eop tuser_eop 1 err tuser_err 1 mty tuser_mty 4} {
-            set inputs {}
+        foreach {field suffix} {data tdata ena tuser_ena eop tuser_eop err tuser_err mty tuser_mty} {
             for {set s 0} {$s < 4} {incr s} {
-                lappend inputs [get_bd_pins $core/rx_axis_${suffix}[expr {$lane + $s}]]
+                connect_bd_net [get_bd_pins $core/rx_axis_${suffix}[expr {$lane + $s}]] \
+                    [get_bd_pins $cell/rx_seg_${field}_$s]
             }
-            concat_bus rx_${name}_$field $inputs [get_bd_pins $cell/rx_seg_$field]
         }
-        foreach {field suffix width} {data tdata 128 ena tuser_ena 1 sop tuser_sop 1 eop tuser_eop 1 err tuser_err 1 mty tuser_mty 4} {
+        foreach {field suffix} {data tdata ena tuser_ena sop tuser_sop eop tuser_eop err tuser_err mty tuser_mty} {
             for {set s 0} {$s < 4} {incr s} {
-                slice_bus tx_${name}_${field}_$s [get_bd_pins $cell/tx_seg_$field] [expr {4 * $width}] \
-                    [expr {$s * $width}] $width [get_bd_pins $core/tx_axis_${suffix}[expr {$lane + $s}]]
+                connect_bd_net [get_bd_pins $cell/tx_seg_${field}_$s] \
+                    [get_bd_pins $core/tx_axis_${suffix}[expr {$lane + $s}]]
             }
         }
         connect_bd_net [get_bd_pins $core/rx_axis_tvalid_$port] [get_bd_pins $cell/rx_seg_valid]
         connect_bd_net [get_bd_pins $core/tx_axis_tvalid_$port] [get_bd_pins $cell/tx_seg_valid]
         connect_bd_net [get_bd_pins $core/tx_axis_tready_$port] [get_bd_pins $cell/tx_seg_ready]
-        connect_bd_net [get_bd_pins $cell/pause_honored] [get_bd_pins ethernetflow_honored/In$port] [get_bd_pins $core/c${port}_ctl_rx_pause_enable]
-        connect_bd_net [get_bd_pins $cell/paused] [get_bd_pins ethernetflow_paused/In$port]
+        connect_bd_net [get_bd_pins $cell/pause_honored] [get_bd_pins ethernetflow_pause/honored_$port] [get_bd_pins $core/c${port}_ctl_rx_pause_enable]
+        connect_bd_net [get_bd_pins $cell/paused] [get_bd_pins ethernetflow_pause/paused_$port]
         connect_bd_net [get_bd_pins $cell/tx_pause_req] [get_bd_pins $core/tx_pause_req_$port]
         connect_bd_net [get_bd_pins $cell/tx_pause_enable] [get_bd_pins $core/c${port}_ctl_tx_pause_enable]
-        connect_bd_net [get_bd_pins $cell/channel_flush] [get_bd_pins ethernetflow_flush/In$port] [get_bd_pins ethernetflow_flush/In[expr {$port + 1}]]
-        slice_bus stop_$name [get_bd_pins ethernetflow_pause/stop] 6 $port 1 [get_bd_pins $cell/pause_stop]
+        connect_bd_net [get_bd_pins $cell/channel_flush] [get_bd_pins ethernetflow_pause/flush_$port] [get_bd_pins ethernetflow_pause/flush_[expr {$port + 1}]]
+        connect_bd_net [get_bd_pins ethernetflow_pause/stop_$port] [get_bd_pins $cell/pause_stop]
         return $cell
     }
 
     proc finish_shared {core active rst} {
         variable gt_ports
         foreach entry $gt_ports {
-            lassign $entry cell name lane
-            set gt_reset [create_bd_cell -type ip -vlnv xilinx.com:ip:util_vector_logic:2.0 gt_rx_reset_$name]
-            set_property -dict [list CONFIG.C_SIZE 1 CONFIG.C_OPERATION or] $gt_reset
-            connect_bd_net $rst [get_bd_pins $gt_reset/Op1]
-            connect_bd_net [get_bd_pins $cell/gt_rx_reset] [get_bd_pins $gt_reset/Op2]
-            set rx_done {}
-            set tx_done {}
+            lassign $entry cell lane
+            connect_bd_net $rst [get_bd_pins $cell/gt_startup_reset]
             for {set s 0} {$s < 4} {incr s} {
                 set gt [expr {$lane + $s}]
                 set pin [get_bd_pins $core/gt_reset_rx_datapath_in_$gt]
                 disconnect_bd_net [get_bd_nets -of_objects $pin] $pin
-                connect_bd_net [get_bd_pins $gt_reset/Res] $pin
-                lappend rx_done [get_bd_pins $core/gt_rx_reset_done_out_$gt]
-                lappend tx_done [get_bd_pins $core/gt_tx_reset_done_out_$gt]
+                connect_bd_net [get_bd_pins $cell/gt_rx_reset] $pin
+                foreach direction {rx tx} {
+                    connect_bd_net [get_bd_pins $core/gt_${direction}_reset_done_out_$gt] \
+                        [get_bd_pins $cell/gt_${direction}_reset_done_$s]
+                }
             }
-            concat_bus gt_rx_done_$name $rx_done [get_bd_pins $cell/gt_rx_reset_done]
-            concat_bus gt_tx_done_$name $tx_done [get_bd_pins $cell/gt_tx_reset_done]
         }
-        set zero [constant ethernetflow_zero 1 0]
-        set zero9 [constant ethernetflow_zero9 9 0]
+        set zero [get_bd_pins ethernetflow_pause/zero]
+        set zero9 [get_bd_pins ethernetflow_pause/zero9]
         for {set p 0} {$p < 6} {incr p} {
             connect_bd_net $zero [get_bd_pins $core/tx_resend_pause_$p]
             if {$p ni $active} {
-                connect_bd_net $zero [get_bd_pins ethernetflow_paused/In$p]
-                connect_bd_net $zero9 [get_bd_pins ethernetflow_honored/In$p] \
+                connect_bd_net $zero [get_bd_pins ethernetflow_pause/paused_$p]
+                connect_bd_net $zero9 [get_bd_pins ethernetflow_pause/honored_$p] \
                     [get_bd_pins $core/tx_pause_req_$p] [get_bd_pins $core/c${p}_ctl_tx_pause_enable] [get_bd_pins $core/c${p}_ctl_rx_pause_enable]
             }
-            if {[llength [get_bd_nets -quiet -of_objects [get_bd_pins ethernetflow_flush/In$p]]] == 0} {
-                connect_bd_net $rst [get_bd_pins ethernetflow_flush/In$p]
+            if {[llength [get_bd_nets -quiet -of_objects [get_bd_pins ethernetflow_pause/flush_$p]]] == 0} {
+                connect_bd_net $rst [get_bd_pins ethernetflow_pause/flush_$p]
             }
         }
     }

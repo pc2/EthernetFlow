@@ -493,10 +493,13 @@ xsim.dir/work/xpm_fifo_axis.sdb: $(XPM_FIFO)
 xsim.dir/work/ethernet_flow_dcmac_pause.sdb: $(ETHERNET_FLOW_DIR)/rtl/mac/dcmac/ethernet_flow_dcmac_pause.sv
 	xvlog -sv $<
 
+xsim.dir/work/ethernet_flow_dcmac_pause_bd.sdb: $(ETHERNET_FLOW_DIR)/rtl/mac/dcmac/ethernet_flow_dcmac_pause_bd.v
+	xvlog $<
+
 xsim.dir/work/ethernet_flow_dcmac_pause_tb.sdb: $(ETHERNET_FLOW_DIR)/rtl/tb/ethernet_flow_dcmac_pause_tb.sv
 	xvlog -sv $<
 
-xsim.dir/dcmac_pause_tb/xsimk: xsim.dir/work/ethernet_flow_dcmac_pause.sdb xsim.dir/work/ethernet_flow_dcmac_pause_tb.sdb
+xsim.dir/dcmac_pause_tb/xsimk: xsim.dir/work/ethernet_flow_dcmac_pause.sdb xsim.dir/work/ethernet_flow_dcmac_pause_bd.sdb xsim.dir/work/ethernet_flow_dcmac_pause_tb.sdb
 	xelab -mt 4 -timescale 1ns/1ps -debug typical ethernet_flow_dcmac_pause_tb -s dcmac_pause_tb
 
 dcmac_pause_tb: xsim.dir/dcmac_pause_tb/xsimk
@@ -506,6 +509,9 @@ run_dcmac_pause_tb: dcmac_pause_tb
 
 xsim.dir/work/ethernet_flow_dcmac_port.sdb: $(ETHERNET_FLOW_DIR)/rtl/mac/dcmac/ethernet_flow_dcmac_port.sv $(BUILD_DIR)/rtl/ethernet_flow_define.v
 	xvlog -sv $< -i $(BUILD_DIR)/rtl
+
+xsim.dir/work/ethernet_flow_dcmac_port_bd.sdb: $(ETHERNET_FLOW_DIR)/rtl/mac/dcmac/ethernet_flow_dcmac_port_bd.v $(BUILD_DIR)/rtl/ethernet_flow_define.v
+	xvlog $< -i $(BUILD_DIR)/rtl
 
 xsim.dir/work/ethernet_flow_dcmac_monitor.sdb: $(ETHERNET_FLOW_DIR)/rtl/mac/dcmac/ethernet_flow_dcmac_monitor.sv
 	xvlog -sv $<
@@ -519,7 +525,7 @@ xsim.dir/work/ethernet_flow_sync_bus.sdb: $(ETHERNET_FLOW_DIR)/rtl/core/ethernet
 xsim.dir/work/ethernet_flow_dcmac_port_tb.sdb: $(ETHERNET_FLOW_DIR)/rtl/tb/ethernet_flow_dcmac_port_tb.sv
 	xvlog -sv $<
 
-xsim.dir/dcmac_port_tb/xsimk: xsim.dir/work/ethernet_flow_dcmac_port.sdb xsim.dir/work/ethernet_flow_dcmac_monitor.sdb xsim.dir/work/ethernet_flow_application_monitor.sdb xsim.dir/work/ethernet_flow_dcmac_port_tb.sdb xsim.dir/work/ethernet_flow_dcmac_rx.sdb xsim.dir/work/ethernet_flow_dcmac_tx.sdb xsim.dir/work/ethernet_flow_control_s_axi.sdb xsim.dir/work/ethernet_flow_sync_bus.sdb xsim.dir/work/ethernet_flow_register_slice.sdb xsim.dir/work/ethernet_flow_padding.sdb xsim.dir/work/ethernet_flow_tx_guard.sdb xsim.dir/work/ethernet_flow_io.sdb xsim.dir/work/ethernet_flow_filter.sdb xsim.dir/work/ethernet_flow_pause.sdb xsim.dir/work/xpm_cdc_single.sdb xsim.dir/work/xpm_memory_base.sdb xsim.dir/work/xpm_fifo_axis.sdb xsim.dir/work/glbl.sdb
+xsim.dir/dcmac_port_tb/xsimk: xsim.dir/work/ethernet_flow_dcmac_port.sdb xsim.dir/work/ethernet_flow_dcmac_port_bd.sdb xsim.dir/work/ethernet_flow_dcmac_monitor.sdb xsim.dir/work/ethernet_flow_application_monitor.sdb xsim.dir/work/ethernet_flow_dcmac_port_tb.sdb xsim.dir/work/ethernet_flow_dcmac_rx.sdb xsim.dir/work/ethernet_flow_dcmac_tx.sdb xsim.dir/work/ethernet_flow_control_s_axi.sdb xsim.dir/work/ethernet_flow_sync_bus.sdb xsim.dir/work/ethernet_flow_register_slice.sdb xsim.dir/work/ethernet_flow_padding.sdb xsim.dir/work/ethernet_flow_tx_guard.sdb xsim.dir/work/ethernet_flow_io.sdb xsim.dir/work/ethernet_flow_filter.sdb xsim.dir/work/ethernet_flow_pause.sdb xsim.dir/work/xpm_cdc_single.sdb xsim.dir/work/xpm_memory_base.sdb xsim.dir/work/xpm_fifo_axis.sdb xsim.dir/work/glbl.sdb
 	xelab -mt 4 -timescale 1ns/1ps -debug typical ethernet_flow_dcmac_port_tb glbl -s dcmac_port_tb
 
 dcmac_port_tb: xsim.dir/dcmac_port_tb/xsimk
