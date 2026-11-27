@@ -169,7 +169,7 @@ include:
       env_file: "ci/tapasco-env.sh"
       precheck_runner_tag: "otus-shell"
       matrix_file: "ci/matrix/dcmac-build.txt"
-      source_paths: "rtl/core rtl/mac/dcmac include/EthernetFlowFrame.hpp test/hls test/scripts/check_kernels.sh integrations/tapasco/ethernetflow.tcl integrations/tapasco/benchmark.tcl integrations/tapasco/prepare_benchmark.tcl integrations/tapasco/build_benchmark.sh integrations/tapasco/prepare_toolflow.sh integrations/tapasco/patches"
+      source_paths: "rtl/core rtl/mac/dcmac include/EthernetFlowFrame.hpp test/hls test/scripts/check_kernels.sh integrations/tapasco/ethernetflow.tcl integrations/tapasco/benchmark.tcl integrations/tapasco/compose.json integrations/tapasco/prepare_benchmark.tcl integrations/tapasco/build_benchmark.sh integrations/tapasco/prepare_toolflow.sh integrations/tapasco/patches"
       slurm_runner_tag: "otus-slurm"
       slurm_parameters: "-A $OTUS_ACCOUNT -p normal -t 08:00:00 -n 1 --cpus-per-task={BUILD_CPUS} --mem=128G"
       publish_paths: "ethernetflow.pdi image-status.json image.sha256 toolchain.txt reports"

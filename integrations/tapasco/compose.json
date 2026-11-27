@@ -1,0 +1,70 @@
+[
+  {
+    "Job": "Compose",
+    "Composition": {
+      "Composition": [
+        {"Kernel": "eth_send_1024", "Count": 4},
+        {"Kernel": "eth_recv_1024", "Count": 4}
+      ]
+    },
+    "Design Frequency": 250,
+    "Implementation": "Vivado",
+    "Architectures": ["axi4mm"],
+    "Platforms": ["v80"],
+    "Features": [
+      {
+        "Feature": "ETHERNETFLOW",
+        "Properties": {
+          "source": "$::env(TAPASCO_WORK_DIR)/source",
+          "benchmark": true
+        }
+      },
+      {
+        "Feature": "SFPPLUS",
+        "Properties": {
+          "Mode": "200G",
+          "Ports": [
+            {"name": "network0", "physical_port": "0", "mode": "singular", "ic_sync": false},
+            {"name": "network1", "physical_port": "1", "mode": "singular", "ic_sync": false},
+            {"name": "network2", "physical_port": "2", "mode": "singular", "ic_sync": false},
+            {"name": "network3", "physical_port": "3", "mode": "singular", "ic_sync": false}
+          ],
+          "PEs": [
+            {
+              "ID": "eth_send_1024", "Count": "1",
+              "mappings": [{"interface": "tx_axis", "direction": "tx", "port": "network0"}]
+            },
+            {
+              "ID": "eth_recv_1024", "Count": "1",
+              "mappings": [{"interface": "rx_axis", "direction": "rx", "port": "network0"}]
+            },
+            {
+              "ID": "eth_send_1024", "Count": "1",
+              "mappings": [{"interface": "tx_axis", "direction": "tx", "port": "network1"}]
+            },
+            {
+              "ID": "eth_recv_1024", "Count": "1",
+              "mappings": [{"interface": "rx_axis", "direction": "rx", "port": "network1"}]
+            },
+            {
+              "ID": "eth_send_1024", "Count": "1",
+              "mappings": [{"interface": "tx_axis", "direction": "tx", "port": "network2"}]
+            },
+            {
+              "ID": "eth_recv_1024", "Count": "1",
+              "mappings": [{"interface": "rx_axis", "direction": "rx", "port": "network2"}]
+            },
+            {
+              "ID": "eth_send_1024", "Count": "1",
+              "mappings": [{"interface": "tx_axis", "direction": "tx", "port": "network3"}]
+            },
+            {
+              "ID": "eth_recv_1024", "Count": "1",
+              "mappings": [{"interface": "rx_axis", "direction": "rx", "port": "network3"}]
+            }
+          ]
+        }
+      }
+    ]
+  }
+]

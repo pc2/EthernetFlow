@@ -27,6 +27,7 @@ mkdir -p -- "$work/source/test" "$work/source/integrations"
 cp -a -- "$source_root/include" "$source_root/rtl" "$work/source/"
 cp -a -- "$source_root/test/hls" "$source_root/test/scripts" "$work/source/test/"
 cp -a -- "$source_root/integrations/tapasco" "$work/source/integrations/"
+cp -- "$work/source/integrations/tapasco/compose.json" "$work/compose.json"
 cp -a -- "$tapasco_source/toolflow/vivado" "$work/vivado"
 cd "$work"
 exec > >(tee build.log) 2>&1

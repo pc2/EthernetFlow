@@ -53,32 +53,4 @@ create_clock -period %s
 config_rtl -reset_level low
 } [expr {1000.0 / $frequency}]]
 }
-set ports {}
-set mappings {}
-for {set port 0} {$port < 4} {incr port} {
-    lappend ports [format {{"name":"network%d","physical_port":"%d","mode":"singular","ic_sync":false}} $port $port]
-    foreach {kernel interface direction} {eth_send tx_axis tx eth_recv rx_axis rx} {
-        lappend mappings [format {{"ID":"%s_1024","Count":"1","mappings":[{"interface":"%s","direction":"%s","port":"network%d"}]}} $kernel $interface $direction $port]
-    }
-}
-write_text [file join $output compose.json] [format {
-[
-  {
-    "Job":"Compose",
-    "Composition":{"Composition":[{"Kernel":"eth_send_1024","Count":4},{"Kernel":"eth_recv_1024","Count":4}]},
-    "Design Frequency":%s,
-    "Implementation":"Vivado",
-    "Architectures":["axi4mm"],
-    "Platforms":["v80"],
-    "Features":[
-      {"Feature":"ETHERNETFLOW","Properties":{"source":%s,"benchmark":true}},
-      {"Feature":"SFPPLUS","Properties":{
-        "Mode":"200G",
-        "Ports":[%s],
-        "PEs":[%s]
-      }}
-    ]
-  }
-]
-} $frequency [quote_json $root] [join $ports ,] [join $mappings ,]]
-puts "Prepared the 1024 bit benchmark kernels and four port $frequency MHz composition in $output."
+puts "Prepared the 1024 bit benchmark kernels for $frequency MHz in $output."

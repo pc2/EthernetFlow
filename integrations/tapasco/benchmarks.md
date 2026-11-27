@@ -16,7 +16,10 @@ ACK_PAIR connects each receiver to the sender of its cable partner, ACK_LOOPBACK
 Latency measurements use ACK_PAIR, the acknowledgement streams carry completion tokens inside the FPGA.
 
 The build script snapshots its source inputs, runs both kernel simulations, synthesizes the HLS IP and composes the V80 image.
-It uses the installed TaPaSCo executable with the patched Vivado sources and preserves the allocation temporary directory.
+The checked in [compose.json](compose.json) defines the composition and is copied unchanged to the build directory.
+Its source path resolves through `TAPASCO_WORK_DIR` to the build directory's `source` snapshot.
+The preparation script generates the HLS kernel descriptions and directives.
+The build uses the installed TaPaSCo executable with the patched Vivado sources and preserves the allocation temporary directory.
 It retains a routed checkpoint and timing, clock, CDC and utilization reports.
 Negative setup, hold or pulse width slack stops image generation.
 Submit from the EthernetFlow repository and supply absolute paths to both source repositories.
