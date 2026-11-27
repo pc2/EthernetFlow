@@ -5,5 +5,5 @@ edition = "2021"
 license = "MIT"
 
 [dependencies]
-ethernetflow-common = { path = "../common" }
-tapasco = "=1.0.0"
+ethernetflow-common.workspace = true
+tapasco.workspace = true

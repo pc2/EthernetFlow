@@ -28,8 +28,7 @@
 #   ETHERNET_FLOW_DPI_SRC        - DPI-C source path (pass to v++ --vivado.prop for hw_emu)
 #
 # Notes:
-#   Vivado and v++ are not driven natively by CMake. The ethernet_flow_build_*
-#   functions wrap add_custom_command invocations of the library Makefile.
+# The build functions delegate dependency checks and generation to the Vitis Makefile.
 #
 
 if(NOT DEFINED ETHERNET_FLOW_DIR)
@@ -76,100 +75,43 @@ foreach(var BOARD PLATFORM FEC MAX_FRAME PAUSE_PRIORITY RX_FILTER RX_FILTER_GROU
     endif()
 endforeach()
 
-if(NOT DEFINED ETHERNET_FLOW_BOARD)
-    set(ETHERNET_FLOW_BOARD u280)
+find_program(_ETHERNET_FLOW_MAKE NAMES gmake make)
+if(NOT _ETHERNET_FLOW_MAKE)
+    message(FATAL_ERROR "EthernetFlow kernel builds require GNU Make.")
 endif()
-set(_ETHERNET_FLOW_RTL
-    ${ETHERNET_FLOW_DIR}/integrations/vitis/rtl/ethernet_flow.v.template.v
-    ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_control_s_axi.v
-    ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_configuration.v
-    ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_drp.v
-    ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_filter.v
-    ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_io.v
-    ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_monitor.v
-    ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_padding.v
-    ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_pause.v
-    ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_register_slice.v
-    ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_sync_bus.v
-    ${ETHERNET_FLOW_DIR}/rtl/core/ethernet_flow_tx_guard.v
-    ${ETHERNET_FLOW_DIR}/rtl/mac/cmac_usplus/ethernet_flow_link.v
-)
+mark_as_advanced(_ETHERNET_FLOW_MAKE)
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28)
+    set(_ETHERNET_FLOW_JOB_SERVER JOB_SERVER_AWARE TRUE)
+endif()
+
+# Make owns the source dependencies and checks parameter changes on every invocation.
+function(_ethernet_flow_build target make_target)
+    if(NOT TARGET ${target})
+        add_custom_target(${target}
+            COMMAND ${_ETHERNET_FLOW_MAKE} -f ${ETHERNET_FLOW_DIR}/integrations/vitis/Makefile
+                    ${make_target} ${_ETHERNET_FLOW_MAKE_ARGS}
+            BYPRODUCTS ${ARGN}
+            ${_ETHERNET_FLOW_JOB_SERVER}
+            COMMENT "Checking EthernetFlow ${make_target} outputs"
+            VERBATIM
+        )
+    endif()
+endfunction()
 
 function(ethernet_flow_build_hw)
-    add_custom_command(
-        OUTPUT ${ETHERNET_FLOW_XOS_HW}
-        COMMAND $(MAKE) -C ${ETHERNET_FLOW_DIR} ethernet_hw ${_ETHERNET_FLOW_MAKE_ARGS}
-        DEPENDS
-            ${ETHERNET_FLOW_DIR}/Makefile
-            ${ETHERNET_FLOW_DIR}/integrations/vitis/Makefile
-            ${ETHERNET_FLOW_DIR}/cmake/FindEthernetFlow.cmake
-            ${_ETHERNET_FLOW_RTL}
-            ${ETHERNET_FLOW_DIR}/rtl/mac/cmac_usplus/ethernet_flow_reset.v
-            ${ETHERNET_FLOW_DIR}/integrations/vitis/tcl/pack_kernel.tcl
-            ${ETHERNET_FLOW_DIR}/integrations/vitis/tcl/create_cmac_ip.tcl
-            ${ETHERNET_FLOW_DIR}/boards/${ETHERNET_FLOW_BOARD}/board.mk
-            ${ETHERNET_FLOW_DIR}/boards/${ETHERNET_FLOW_BOARD}/cmac_usplus_0.xdc
-            ${ETHERNET_FLOW_DIR}/boards/${ETHERNET_FLOW_BOARD}/cmac_usplus_1.xdc
-        COMMENT "Building EthernetFlow hw kernels"
-        VERBATIM
-    )
-    if(NOT TARGET ethernet_flow_hw_kernels)
-        add_custom_target(ethernet_flow_hw_kernels DEPENDS ${ETHERNET_FLOW_XOS_HW})
-    endif()
+    _ethernet_flow_build(ethernet_flow_hw_kernels ethernet_hw ${ETHERNET_FLOW_XOS_HW})
 endfunction()
 
 function(ethernet_flow_build_hw_emu)
-    add_custom_command(
-        OUTPUT ${ETHERNET_FLOW_XOS_HW_EMU}
-        COMMAND $(MAKE) -C ${ETHERNET_FLOW_DIR} ethernet_hw_emu ${_ETHERNET_FLOW_MAKE_ARGS}
-        DEPENDS
-            ${ETHERNET_FLOW_DIR}/Makefile
-            ${ETHERNET_FLOW_DIR}/integrations/vitis/Makefile
-            ${ETHERNET_FLOW_DIR}/cmake/FindEthernetFlow.cmake
-            ${_ETHERNET_FLOW_RTL}
-            ${ETHERNET_FLOW_DIR}/rtl/mac/stub/ethernet_flow_cmac_stub.sv
-            ${ETHERNET_FLOW_DIR}/rtl/mac/stub/ethernet_flow_dpi.c
-            ${ETHERNET_FLOW_DIR}/integrations/vitis/tcl/pack_kernel.tcl
-        COMMENT "Building EthernetFlow hw_emu kernels"
-        VERBATIM
-    )
-    if(NOT TARGET ethernet_flow_hw_emu_kernels)
-        add_custom_target(ethernet_flow_hw_emu_kernels DEPENDS ${ETHERNET_FLOW_XOS_HW_EMU})
-    endif()
+    _ethernet_flow_build(ethernet_flow_hw_emu_kernels ethernet_hw_emu ${ETHERNET_FLOW_XOS_HW_EMU})
 endfunction()
 
 function(ethernet_flow_build_sw_emu)
-    add_custom_command(
-        OUTPUT ${ETHERNET_FLOW_XO_SW_EMU}
-        COMMAND $(MAKE) -C ${ETHERNET_FLOW_DIR} ethernet_sw_emu ${_ETHERNET_FLOW_MAKE_ARGS}
-        DEPENDS
-            ${ETHERNET_FLOW_DIR}/Makefile
-            ${ETHERNET_FLOW_DIR}/integrations/vitis/Makefile
-            ${ETHERNET_FLOW_DIR}/integrations/vitis/hls/ethernet_flow_sw_emu.cpp
-            ${ETHERNET_FLOW_DIR}/include/ethernet_flow_pipe.h
-        COMMENT "Building EthernetFlow sw_emu kernel"
-        VERBATIM
-    )
-    if(NOT TARGET ethernet_flow_sw_emu_kernel)
-        add_custom_target(ethernet_flow_sw_emu_kernel DEPENDS ${ETHERNET_FLOW_XO_SW_EMU})
-    endif()
+    _ethernet_flow_build(ethernet_flow_sw_emu_kernel ethernet_sw_emu ${ETHERNET_FLOW_XO_SW_EMU})
 endfunction()
 
 function(ethernet_flow_build_switch)
-    add_custom_command(
-        OUTPUT ${ETHERNET_FLOW_SWITCH}
-        COMMAND $(MAKE) -C ${ETHERNET_FLOW_DIR} ethernet_switch ${_ETHERNET_FLOW_MAKE_ARGS}
-        DEPENDS
-            ${ETHERNET_FLOW_DIR}/Makefile
-            ${ETHERNET_FLOW_DIR}/integrations/vitis/Makefile
-            ${ETHERNET_FLOW_DIR}/tools/ethernet_switch/switch.c
-            ${ETHERNET_FLOW_DIR}/include/ethernet_flow_pipe.h
-        COMMENT "Building EthernetFlow software switch"
-        VERBATIM
-    )
-    if(NOT TARGET ethernet_flow_switch)
-        add_custom_target(ethernet_flow_switch DEPENDS ${ETHERNET_FLOW_SWITCH})
-    endif()
+    _ethernet_flow_build(ethernet_flow_switch ethernet_switch ${ETHERNET_FLOW_SWITCH})
 endfunction()
 
 include(FindPackageHandleStandardArgs)

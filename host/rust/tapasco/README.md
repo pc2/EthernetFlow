@@ -2,6 +2,7 @@
 
 The Rust host uses the existing TaPaSCo runtime and platform component APIs.
 It provides `ethernetflow-ctl` for configuration and diagnostics.
+
 The [benchmark application](../../../benchmarks/host/tapasco/README.md) uses this library to run the traffic kernels.
 The [main README](../../../README.md#dcmac-design) defines DCMAC framing, limits, FEC, pause and reset requirements.
 
@@ -27,16 +28,23 @@ The [platform component map](../../../integrations/tapasco/README.md#platform-co
 build/tapasco-control/debug/ethernetflow-ctl list
 ```
 
+## Port initialization
+
 Commands require exclusive TaPaSCo device access.
+
 Run `prepare-core` once per DCMAC before port initialization when its native backpressure threshold is nonzero.
 The physical port selects the core, every EthernetFlow transmitter on that core must be disabled and stopped.
+
 The operation sets the shared threshold to zero and verifies readback, it does nothing if the value is already zero.
 It leaves port controls and resets unchanged and refuses to modify a core with an enabled transmitter.
+
 Initialize both ends of each cable before starting traffic.
 
 ```fish
 build/tapasco-control/debug/ethernetflow-ctl 0 0 prepare-core
 ```
+
+Initialize the selected physical port with its own address and PFC priority.
 
 ```fish
 build/tapasco-control/debug/ethernetflow-ctl 0 0 init 02:00:00:00:00:01 3
@@ -44,14 +52,17 @@ build/tapasco-control/debug/ethernetflow-ctl 0 0 init 02:00:00:00:00:01 3
 
 Initialization accepts the chosen unicast address and broadcasts, clears multicast memberships and enables transmission.
 The final argument selects the pause priority, the default is PFC priority three.
+
 The operation flushes the selected port and refuses already asserted port, core, channel or SerDes resets and incompatible FCS settings.
 It leaves shared DCMAC and GT resets unchanged.
+
 A failure after stopping transmission leaves it disabled and preserves reset controls at the failed stage for inspection.
 
 ## Settings API
 
 The Rust `Settings` type configures one physical port through `hardware::initialize_settings`.
 Serialize operations on ports sharing a DCMAC because they access the same native register aperture.
+
 Settings cover the own address, multicast memberships, filter controls, native FEC, independent receive and transmit pause enables, pause priority, quanta, refresh and frame limits.
 
 | Operation | Functions |
@@ -70,12 +81,20 @@ The `configure` command applies a complete configuration, `set` changes one sett
 The `settings` command reads back the configuration, `status` reports common counters, actual native FEC and live alignment.
 
 ```fish
-build/tapasco-control/debug/ethernetflow-ctl 0 0 configure 02:00:00:00:00:01 --fec rs544 --pause 3 --max-frame 9596 --rx-max-frame 9600
+build/tapasco-control/debug/ethernetflow-ctl 0 0 configure 02:00:00:00:00:01 \
+    --fec rs544 \
+    --pause 3 \
+    --max-frame 9596 \
+    --rx-max-frame 9600
 ```
+
+Change one setting on an initialized port with stopped traffic.
 
 ```fish
 build/tapasco-control/debug/ethernetflow-ctl 0 0 set rx-pause off
 ```
+
+Read the status and counters.
 
 ```fish
 build/tapasco-control/debug/ethernetflow-ctl 0 0 status
@@ -85,6 +104,7 @@ build/tapasco-control/debug/ethernetflow-ctl 0 0 status
 
 `diagnose` reads native configuration, resets and current MAC, PCS and FEC status without changing configuration.
 `trace-init` takes the same arguments as `init` and samples both native ports between initialization steps, adding one millisecond of settling time per sample.
+
 `disable` stops transmission at a frame boundary, `clear-counters` clears only the EthernetFlow counters.
 
 Run recovery with stopped application traffic and after transmit initialization has finished on both ends of the cable.

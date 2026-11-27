@@ -94,7 +94,7 @@ add_custom_command(
             ${LINK_OPTIONS}
             --output ${XCLBIN}
             ${MAC_XO} ${ETH_SEND_XO} ${ETH_RECV_XO}
-    DEPENDS ${MAC_XO} ${ETH_SEND_XO} ${ETH_RECV_XO} ${LINK_HOOKS}
+    DEPENDS ${MAC_KERNELS} ${MAC_XO} ${ETH_SEND_XO} ${ETH_RECV_XO} ${LINK_HOOKS}
             ${CMAKE_CURRENT_SOURCE_DIR}/cfg/ethernet_flow_test_${BUILD_TARGET}.cfg
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
     COMMENT "Linking ethernet_flow_test_${BUILD_TARGET}.xclbin"

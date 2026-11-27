@@ -5,6 +5,6 @@ edition = "2021"
 license = "MIT"
 
 [dependencies]
-ethernetflow-common = { path = "../../../host/rust/common" }
-ethernetflow-ctl = { path = "../../../host/rust/tapasco" }
-tapasco = "=1.0.0"
+ethernetflow-common.workspace = true
+ethernetflow-ctl.workspace = true
+tapasco.workspace = true

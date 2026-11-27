@@ -3,30 +3,39 @@
 The validation measures the raw Ethernet path of an Alveo U280, the EthernetFlow kernels on both QSFP ports behind the PC2 Ethernet switch.
 It answers how many frames arrive, where they get lost and how fast the link runs, without any transport protocol on top.
 The results validate the library and feed the switched Ethernet path of the streaming collectives router.
+
 All commands run from the repository root.
 
 ## Measurement
 
 Two HLS kernels sit next to the EthernetFlow kernel, `eth_send` drives its transmit stream and `eth_recv` drains its receive stream.
-ETHERNET_FLOW_TEST_DATA_WIDTH selects 512 or 1024 bits at compile time and defaults to 512.
+
+`ETHERNET_FLOW_TEST_DATA_WIDTH` selects 512 or 1024 bits at compile time and defaults to 512.
 The stream type, keep masks, capture beat size and counter expectations follow this width.
 The payload pattern uses fixed 64 byte blocks, so both widths produce identical Ethernet frames.
 The XRT build uses 512 bits, the [TaPaSCo V80 benchmark build](../../images/tapasco/README.md) uses 1024 bits.
+
 The sender writes complete Ethernet frames with a 14 byte header, a 16 byte benchmark header at byte 16 and a deterministic payload pattern from byte 32.
 The benchmark header carries a magic word, a sequence number per sender, the frame size and a source ID.
 Multicast identifies sources by sender port, other modes use the sender rank.
+
 Every payload lane is a function of the sequence number, the beat index and the lane, so no memory is read while sending and every received byte is checked in the kernel.
 
 The receiver accepts frames for its own MAC, up to two configured group MACs and broadcast with the benchmark ethertype and counts everything else as foreign.
 Before every case the receiver drains frames that arrived after the previous kernel exited and reports them as stale frames.
 It keeps one expected sequence number per source, so losses, reorderings and the first lost sequence are counted per sender in incast and multicast traffic.
+
 It also counts header, payload and length errors, frames with the error mark of EthernetFlow, bytes and beats, cycles from the first to the last beat and total cycles, and copies the first beats into a capture buffer.
 It ends when the expected frame count arrived or when the stream stayed idle for the configured time, so a lost frame never hangs a run.
+
 The sender counts frames, beats, stalled cycles while the kernel withholds ready and its active cycles.
 `--gap-frames N` lets the senders of the measured cases pause for `--gap-cycles` kernel cycles after every N frames, so the TX FIFO runs empty and the next frame starts into an empty FIFO.
+
 In the latency mode the sender sends one frame at a time and waits until the receive kernel on the same card acknowledges it over an on chip stream, from the same port for a looped port and from the other port with `--cross-ports`.
+
 `--messages` lists message payloads instead, every frame carries the 32 bytes of the Ethernet and benchmark headers in front of its share of the payload, so a message takes as many frames of every frame size as it needs and the last frame carries the rest.
 The receiver then acknowledges only the last frame of every message and `--packets` counts messages.
+
 The sender counts the kernel cycles from the first beat of every frame or message to its acknowledgement and reports the acknowledgements with the minimum, mean and maximum latency, a missing acknowledgement ends the sender after the idle timeout.
 Both kernels write their counters to a small status buffer that the host reads after each case.
 
@@ -44,6 +53,7 @@ Rank zero gathers all records and writes one CSV row per rank and case, the thro
 | `latency` | Every rank sends one frame or message at a time to its own card, from port p to port 1 - p with `--cross-ports`, otherwise back to the looped port. | The same rank, which acknowledges every frame or the last frame of every message to its sender. |
 
 A run takes lists of frame sizes and frame counts and measures their cross product, each case repeats its burst for the given iterations.
+
 A link counts as up once it stays aligned without local or remote fault for half a second.
 Before the measurement every rank broadcasts a few frames so the switch learns all MAC addresses, then sends a few frames to the next rank, and a frame that arrives at a third rank shows that the switch still floods the address.
 A switch port starts forwarding a few seconds after link up and learning lags behind forwarding, so the rounds repeat until both checks pass on every rank or `--warmup-timeout-ms` expires, and the host prints the rounds and seconds it took.
@@ -53,6 +63,7 @@ With one rank the sender feeds its own receiver.
 
 Every port sets its own address and accepts broadcast for the warmup, multicast receivers accept all configured sender groups, `--rx-filter off` passes every frame instead.
 The own address is also the source of the pause frames, the host sets it before waiting for the link, because the MAC takes it in a reset.
+
 With `--group-members N` each port on ranks one to N accepts only its matching sender group, the other receivers expect nothing and fail if any test frame passes their filter.
 A flooded unicast frame of the warmup counts as filtered on a third rank, so the warmup repeats until no rank filtered or received a foreign frame.
 
@@ -60,9 +71,12 @@ A flooded unicast frame of the warmup counts as filtered on a third rank, so the
 
 `--ports 0,1` drives both QSFP ports at the same time, every port with its own sender, receiver and MAC.
 Port p of rank r has the address `02:00:00:00:0p:rr` and the test group `03:00:00:00:0p:01`.
+
 Multicast through the switch accepts both sender streams on every receiving port, their combined expected frame count and separate source IDs check delivery and ordering independently.
 Other modes and multicast with `--group-members` keep traffic on matching ports, `--cross-ports` sends from port p to port 1 - p of the destination instead.
+
 The ports warm up one after another, the measured cases run on both ports together, and the CSV files carry a `port` column.
+
 `run_emu.sh` takes the number of ports the topology connects from `LINKS_PER_FPGA`, the `pair` topology connects port 0 with port 1 of every rank, so one rank with `--ports 0,1 --cross-ports` tests both ports of a single card.
 
 ## Flow Control
@@ -70,8 +84,10 @@ The ports warm up one after another, the measured cases run on both ports togeth
 `--pause` sets flow control on every rank before the warmup, `off`, `global`, or a priority from 0 to 7 for priority flow control, unset keeps the image default.
 `--rx-interval N` lets the receiver read at most one beat in N cycles, so with four it falls well below the line rate at every frame size and congests its link.
 `--rx-delay-ms N` starts the receivers of the measured cases N milliseconds after the senders, so flow control must hold every frame until the receivers read.
+
 `--expect-pause` fails a row of the measured cases unless the path congested, `receivers` must have sent pause frames, `senders` must have received pause frames and been paused, `both` asks for both.
 The warmup and the drain runs read at full speed without expectations.
+
 `--pma-loopback` loops every port back inside its transceiver, so one rank sends to itself and flow control runs without the link partner.
 The CSV records the pause setting and the read interval of every row.
 
@@ -81,66 +97,74 @@ The switch holds 100 KB of headroom on priority 3 per port, its default headroom
 
 ## Build
 
-The [Vitis image guide](../../images/vitis/README.md) describes image packaging and synthesis.
-The host can also be configured separately with `cmake -S benchmarks/host/xrt -B work/host` and built with `cmake --build work/host --target host`.
-That build requires XRT, MPI and CMake.
-It does not invoke Vitis.
-
-With the Vitis module loaded, the kernel simulation checks both widths and compares their generated frames byte for byte.
+The host requires XRT, MPI and CMake.
+Configure the host from the repository root.
 
 ```fish
-bash tests/hls/check_kernels.sh
+cmake -S benchmarks/host/xrt -B work/host
 ```
 
-```bash
-source env.sh
-cmake -S benchmarks/images/vitis -B work/build -DBUILD_TARGET=hw
-cmake --build work/build --target host xclbin
+Build the executable.
+
+```fish
+cmake --build work/host --target host
 ```
 
-The build packages the EthernetFlow kernels through `find_package(EthernetFlow)` into `work/build/ethernet-flow` and links the kernels of both ports with two HLS kernels each.
-`BUILD_TARGET=sw_emu` links the pipe kernel of the library instead, `BUILD_TARGET=hw_emu` the RTL kernel with its DPI stub, both builds add `emconfig.json` and the software switch.
-The test runs on QSFP port 0 unless `--ports` selects others.
-Synthesis runs on the compute partition, `sbatch -A <account> benchmarks/images/vitis/build.sh` writes the image to `work/build-hw/ethernet_flow_test_hw.xclbin`.
-Both sbatch wrappers find the repository through the Slurm submit directory, so submit them from the repository root.
+The [Vitis image guide](../../images/vitis/README.md) covers hardware and emulation image builds.
+The host defaults to QSFP port zero, `--ports` selects other ports.
 
 ## Run
+
+### Emulation
 
 Emulation runs on the login node and checks the kernels and the host without hardware.
 `run_emu.sh` lays out the emulated links with topomux through the pinned launcher `tools/topomux`, which needs `uv`, loopback connects every rank to itself, direct connects rank pairs without a switch, and switch starts the software switch of the library on the Ethernet switch device of the topology, then it runs one host per rank under `mpirun`.
 
-```bash
-source env.sh
-cmake -S benchmarks/images/vitis -B work/emu -DBUILD_TARGET=sw_emu
-cmake --build work/emu --target xclbin emconfig switch host
-cp work/emu/ethernet-flow/ethernet_switch work/emu/
-BUILD_DIR=work/emu benchmarks/host/xrt/scripts/run_emu.sh sw_emu direct 2 --mode bidir --sizes 64,1500 --packets 1,100 \
-  --idle-timeout-ms 200 --strict
+Use an emulation build directory containing the image, host, `emconfig.json` and `ethernet_switch`.
+
+```fish
+env BUILD_DIR=work/emu bash benchmarks/host/xrt/scripts/run_emu.sh sw_emu direct 2 \
+    --mode bidir \
+    --sizes 64,1500 \
+    --packets 1,100 \
+    --idle-timeout-ms 200 \
+    --strict
 ```
 
 The CI command files `ci/emu-build.sh` and `ci/emu-run.sh` take `TARGET`, `TOPOLOGY`, `RUN_RANKS` and the case from the environment, the optional `PAUSE`, `RX_INTERVAL` and `EXPECT_PAUSE` select a flow control case, `GROUP_MEMBERS` a multicast case with non-members and `PORTS` and `CROSS_PORTS` a two port case, `ci/matrix/emu-run.txt` lists the combinations.
+
 In hw_emu the idle timeout and the drain idle time count simulated cycles, so both stay at a millisecond, `--idle-timeout-ms 1 --drain-idle-ms 1`.
 The host polls the kernel state instead of blocking in `xrt::run::wait`, which sleeps for its whole timeout in hw_emu.
+
+### Hardware
 
 Hardware runs need an FPGA allocation and use the same command files as CI.
 One job runs the link check and then the cases listed in `TESTS` on every topology listed in `TOPOLOGIES`, `RUN_RANKS` selects the FPGAs, three per node, and `TOPOLOGIES`, `TESTS`, `SIZES` and `PKTS` take plus separated lists.
 `TOPOLOGIES` defaults to `switch`, every topology runs with the same `RUN_RANKS`.
+
 `FEC` selects the FEC mode at link up, `none` or `rs528`, its default `rs528` matches the Ethernet switch ports, `PFC_PRIORITY` selects the priority of the priority flow control cases.
 `PORTS` runs the cases on the listed ports of every card, `0+1` uses both planes, and `WORK_DIR` replaces the work directory of the job.
+
 `FIXED_LINKS=1` marks nodes whose ports are cabled to the Ethernet switch without the optical switch, the link step then leaves the cabling alone and only the switch and loopback topologies are possible.
 
-```bash
-sbatch -A <account> -N 1 -n 3 --ntasks-per-node=3 \
+Replace `YOUR_ACCOUNT` with the Slurm account.
+
+```fish
+sbatch --account=YOUR_ACCOUNT -N 1 -n 3 --ntasks-per-node=3 \
   --export=ALL,TESTS=bidir+multicast+unicast,RUN_RANKS=3,SIZES=1500,PKTS=1000,ITERATIONS=10,STRICT=1 \
   benchmarks/host/xrt/run.sh work/build-hw/ethernet_flow_test_hw.xclbin
 ```
 
 Every case resets the cards, lets topomux connect their ports through the optical switch as its topology needs and runs the host under `mpirun`.
 A failed link check skips the traffic cases of its topology.
+
 Results land in `work/<job>-hw/<topology>/<test>/results.csv` and `link.csv`, `host.log` holds one summary line per rank and case.
+
 A row fails when its port received damaged or marked frames, `--tolerate-link-errors` passes such a port when it missed at most that many frames and nothing else failed.
+
 `--fec none|rs528|rs544` selects the FEC at link up, `--max-frame` the transmit limit of the kernels, a longer frame leaves cut and marked.
 A sending row fails when the transmit limit cut its frames, the summary line counts them as `oversize`.
+
 `--strict` makes the host exit with status 2 when any rank saw loss, errors, reordering or a timeout, the job exits with the status of the first failing case.
 `--check-link` writes the link CSV and exits.
 
@@ -176,5 +200,6 @@ A sending row fails when the transmit limit cut its frames, the summary line cou
 
 The matrix in `ci/matrix/hw-run.txt` defines 21 jobs with `FIXED_LINKS=1`, so CI runs the switch cases on both ports of all three cards of n2fpga01 and the loopback cases on both ports of one card, `ci/check_matrix.py` validates it.
 The switch keeps the six ports of n2fpga01 in one VLAN with priority flow control on priority 3, so every case except `sizes` and `nopause` runs strict.
+
 The direct, pair and multi node cases stay in the matrix as comments for nodes behind the optical switch.
 The CI pipeline and the evaluation book are described in the [library README](../../../README.md).
