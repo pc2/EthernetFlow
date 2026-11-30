@@ -1,5 +1,5 @@
 use crate::{identify, invalid, Registers, Result, CONTROL, COUNTER_LAYOUT, RESET, STATUS};
-use crate::{settings, Fec, Settings};
+use crate::{settings, terminal, Fec, Settings};
 use std::collections::BTreeMap;
 use std::sync::atomic::{fence, Ordering};
 use std::time::{Duration, Instant};
@@ -97,7 +97,17 @@ pub fn prepare_core(device: &Device, port: u8) -> Result<()> {
         device.get_platform_component_memory(&format!("PLATFORM_COMPONENT_DCMAC{core}"))?
     });
     if let Some(previous) = settings::prepare_core(&mut native, &ports)? {
-        eprintln!("dcmac={core} axis_taf_bp_thresh={previous:#010x}->0x00000000");
+        eprint!(
+            "{}",
+            terminal::table(
+                ["DCMAC", "AXIS TAF BP threshold before", "After"],
+                [[
+                    core.to_string(),
+                    format!("{previous:#010x}"),
+                    "0x00000000".into(),
+                ]]
+            )
+        );
     }
     Ok(())
 }
@@ -135,27 +145,52 @@ pub fn initialize_settings(
         let observe = |stage: &str, common: &Mmio<'_>, native: &Mmio<'_>| -> Result<()> {
             if trace {
                 std::thread::sleep(Duration::from_millis(1));
-                println!(
-                    "init_port={port} stage={stage} elapsed_us={} control={:#04x} reset={} status={:#010x}",
-                    started.elapsed().as_micros(),
-                    common.read(CONTROL)?,
-                    common.read(RESET)?,
-                    common.read(STATUS)?
+                print!(
+                    "{}",
+                    terminal::table(
+                        ["Port", "Stage", "Elapsed us", "Control", "Reset", "Status"],
+                        [[
+                            port.to_string(),
+                            stage.into(),
+                            started.elapsed().as_micros().to_string(),
+                            format!("{:#04x}", common.read(CONTROL)?),
+                            common.read(RESET)?.to_string(),
+                            format!("{:#010x}", common.read(STATUS)?),
+                        ]]
+                    )
                 );
+                let mut rows = Vec::new();
                 for channel in [0, 2] {
                     let address = 0x1000 + channel * 0x1000;
-                    println!(
-                        "native_port={channel} rx_phy={:#010x} rx_fec={:#010x} lane_mapping={:#010x} rx_mac={:#010x} tx_fec={:#010x} tx_mac={:#010x} rx_reset={:#010x} tx_reset={:#010x}",
-                        native.read(address + 0xc04)?,
-                        native.read(address + 0xc38)?,
-                        native.read(address + 0xc3c)?,
-                        native.read(address + 0x144)?,
-                        native.read(address + 0x810)?,
-                        native.read(address + 0x104)?,
-                        native.read(address + 0x0f0)?,
-                        native.read(address + 0x0f8)?
-                    );
+                    rows.push([
+                        channel.to_string(),
+                        format!("{:#010x}", native.read(address + 0xc04)?),
+                        format!("{:#010x}", native.read(address + 0xc38)?),
+                        format!("{:#010x}", native.read(address + 0xc3c)?),
+                        format!("{:#010x}", native.read(address + 0x144)?),
+                        format!("{:#010x}", native.read(address + 0x810)?),
+                        format!("{:#010x}", native.read(address + 0x104)?),
+                        format!("{:#010x}", native.read(address + 0x0f0)?),
+                        format!("{:#010x}", native.read(address + 0x0f8)?),
+                    ]);
                 }
+                print!(
+                    "{}",
+                    terminal::table(
+                        [
+                            "Native port",
+                            "RX PHY",
+                            "RX FEC",
+                            "Lane mapping",
+                            "RX MAC",
+                            "TX FEC",
+                            "TX MAC",
+                            "RX reset",
+                            "TX reset"
+                        ],
+                        rows
+                    )
+                );
             }
             Ok(())
         };
@@ -431,7 +466,13 @@ pub fn configure_filter(
 }
 
 pub fn exercise_rx_recovery(device: &Device, port: u8) -> Result<()> {
-    eprintln!("recovery_port={port} stage=assert_gt_rx_reset");
+    eprint!(
+        "{}",
+        terminal::table(
+            ["Recovery port", "Stage"],
+            [[port.to_string(), "assert_gt_rx_reset".into()]]
+        )
+    );
     with_port(device, port, |common, _, _| {
         require_gt(common)?;
         if common.read(RESET)? != 0
@@ -451,9 +492,16 @@ pub fn exercise_rx_recovery(device: &Device, port: u8) -> Result<()> {
             if common.read(GT_RESET_DONE)? & 0xf0 != 0xf0 {
                 return Err(invalid("GT transmit lanes were affected by receive reset."));
             }
-            eprintln!(
-                "recovery_port={port} stage=reset_observed rx_phy={:#x}",
-                native.read(base + 0xc04)?
+            eprint!(
+                "{}",
+                terminal::table(
+                    ["Recovery port", "Stage", "RX PHY"],
+                    [[
+                        port.to_string(),
+                        "reset_observed".into(),
+                        format!("{:#x}", native.read(base + 0xc04)?),
+                    ]]
+                )
             );
             Ok(())
         })?;
@@ -481,7 +529,13 @@ pub fn exercise_rx_recovery(device: &Device, port: u8) -> Result<()> {
     for other in 0..4 {
         with_port(device, other, |_, native, base| wait_rx(native, base))?;
     }
-    eprintln!("recovery_port={port} stage=all_links_aligned");
+    eprint!(
+        "{}",
+        terminal::table(
+            ["Recovery port", "Stage"],
+            [[port.to_string(), "all_links_aligned".into()]]
+        )
+    );
     Ok(())
 }
 

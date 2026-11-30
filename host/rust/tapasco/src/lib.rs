@@ -3,3 +3,4 @@
 
 pub use ethernetflow_common::*;
 pub mod hardware;
+pub mod output;

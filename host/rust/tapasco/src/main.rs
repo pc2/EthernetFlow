@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 use ethernetflow_ctl::{
-    hardware, invalid, parse_address, parse_mac, Result, Settings, COUNTER_LAYOUT,
+    hardware, invalid, output, parse_address, parse_mac, terminal, Result, Settings,
 };
 use std::collections::HashMap;
 use tapasco::tlkm::{tlkm_access, TLKM};
@@ -22,14 +22,22 @@ fn run() -> Result<()> {
     if args == ["list"] {
         let tlkm = TLKM::new()?;
         for device in tlkm.device_enum(&HashMap::new())? {
-            println!("device={} name={}", device.id(), device.name());
+            print!(
+                "{}",
+                terminal::fields([
+                    ("Device", device.id().to_string()),
+                    ("Name", device.name().to_string()),
+                ])
+            );
+            let mut components = Vec::new();
             for name in device.get_available_platform_components() {
                 if name.starts_with("PLATFORM_COMPONENT_ETHERNETFLOW")
                     || name.starts_with("PLATFORM_COMPONENT_DCMAC")
                 {
-                    println!("  {name}");
+                    components.push([name]);
                 }
             }
+            print!("{}", terminal::table(["Platform component"], components));
         }
         return Ok(());
     }
@@ -91,7 +99,10 @@ fn run() -> Result<()> {
     }
     match command {
         "prepare-core" => hardware::prepare_core(&device, port)?,
-        "settings" => println!("{:#?}", hardware::read_settings(&device, port)?),
+        "settings" => print!(
+            "{}",
+            output::settings(&hardware::read_settings(&device, port)?)
+        ),
         "configure" => {
             hardware::initialize_settings(&device, port, requested.as_ref().unwrap(), false)?
         }
@@ -105,35 +116,24 @@ fn run() -> Result<()> {
         "leave-group" => hardware::leave_group(&device, port, parse_address(&args[3])?)?,
         "status" | "diagnose" => {
             let state = hardware::status(&device, port)?;
-            let phy = state.rx_phy;
-            println!(
-                "physical_port={port} dcmac={} native_port={}",
-                state.core, state.native_port
-            );
-            println!(
-                "control={:#04x} status={:#010x} fifo={:#04x}",
-                state.control, state.status, state.fifo
-            );
-            println!(
-                "rx_ready={} rx_phy={phy:#010x} tx_mac={:#010x}",
-                state.aligned, state.tx_mac
-            );
-            println!(
-                "fec={} rx_fec={:#010x} max_frame={}",
-                state.fec, state.rx_fec, state.max_frame
-            );
-            for ((name, _, _), value) in COUNTER_LAYOUT.iter().zip(state.counters) {
-                println!("{name}={value}");
-            }
+            print!("{}", output::status(port, &state));
             if command == "diagnose" {
-                println!(
-                    "image_timestamp={} image_versions={:?}",
-                    device.status().timestamp,
-                    device.status().versions
+                print!(
+                    "{}",
+                    terminal::fields([
+                        ("Image timestamp", device.status().timestamp.to_string()),
+                        ("Image versions", format!("{:?}", device.status().versions)),
+                    ])
                 );
-                for (name, value) in hardware::diagnostic_registers(&device, port)? {
-                    println!("{name}={value:#010x}");
-                }
+                print!(
+                    "{}",
+                    terminal::table(
+                        ["Register", "Value"],
+                        hardware::diagnostic_registers(&device, port)?
+                            .into_iter()
+                            .map(|(name, value)| [name.to_string(), format!("{value:#010x}")])
+                    )
+                );
             }
         }
         "init" | "trace-init" => {

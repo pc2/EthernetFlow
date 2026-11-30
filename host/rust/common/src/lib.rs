@@ -5,6 +5,7 @@ use std::error::Error;
 use std::io;
 
 pub mod settings;
+pub mod terminal;
 pub use settings::{Fec, Settings};
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -70,10 +71,17 @@ pub fn parse_address(text: &str) -> Result<u64> {
 }
 
 pub fn identify(common: &impl Registers) -> Result<(u32, usize)> {
-    if common.read(0)? != 0x4546_4c57 || common.read(4)? != 2 {
-        return Err(invalid(
-            "This utility requires EthernetFlow register version 2.",
-        ));
+    let id = common.read(0)?;
+    if id != 0x4546_4c57 {
+        return Err(invalid(&format!(
+            "EthernetFlow identification read returned {id:#010x}, expected 0x45464c57."
+        )));
+    }
+    let version = common.read(4)?;
+    if version != 2 {
+        return Err(invalid(&format!(
+            "EthernetFlow register version read returned {version:#010x}, expected 0x00000002."
+        )));
     }
     if common.read(8)? != 0x0480_0c82 || common.read(0x0c)? != 0x0020_0000 {
         return Err(invalid(

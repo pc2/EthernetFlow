@@ -1,7 +1,7 @@
 use ethernetflow_bench::{
     failures, kernel_id, pair, peer, Config, Shape, ETHERTYPE, GROUP_MAC, SEED, STATUS_WORDS,
 };
-use ethernetflow_ctl::{hardware, invalid, Fec, Result, COUNTER_LAYOUT};
+use ethernetflow_ctl::{hardware, invalid, output, terminal, Fec, Result, COUNTER_LAYOUT};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -203,7 +203,7 @@ fn wait_links(device: &Device, config: &Config) -> Result<()> {
         }
         if now >= deadline {
             for &port in &config.ports {
-                eprintln!("port={port} {:?}", hardware::status(device, port)?);
+                eprint!("{}", output::status(port, &hardware::status(device, port)?));
             }
             return Err(invalid(
                 "The paired ports did not remain aligned for 500 ms.",
@@ -328,13 +328,21 @@ fn drain_receivers(
             frames: u64::from(kernel.words[0]) + u64::from(kernel.words[5]),
             bytes: pair(&kernel.words, 3),
         };
-        eprintln!(
-            "phase=drain port={port} stale_frames={} stale_bytes={}",
-            sample.frames, sample.bytes
-        );
         samples.push(sample);
         hardware::clear_counters(device, port)?;
     }
+    eprintln!("Drain results.");
+    eprint!(
+        "{}",
+        terminal::table(
+            ["Port", "Stale frames", "Stale bytes"],
+            config.ports.iter().zip(&samples).map(|(port, sample)| [
+                port.to_string(),
+                sample.frames.to_string(),
+                sample.bytes.to_string(),
+            ])
+        )
+    );
     Ok(samples)
 }
 
@@ -366,14 +374,40 @@ fn fec_errors(
 
 fn check_fec(device: &Device, config: &Config, phase: &str) -> Result<()> {
     let mut failed = false;
+    let mut rows = Vec::new();
     for &port in &config.ports {
         let sample = hardware::sample_fec(device, port)?;
         let state = hardware::status(device, port)?;
         let errors = fec_errors(&state, &sample, config.settings.fec);
-        eprintln!("phase={phase} port={port} fec_codewords={} fec_corrected={} fec_uncorrectable={} rx_phy_history={:#x} rx_fec_history={:#x} passed={} {}",
-            sample.codewords, sample.corrected, sample.uncorrectable, sample.phy_history, sample.fec_history, errors.is_empty(), errors.join(", "));
+        rows.push([
+            port.to_string(),
+            sample.codewords.to_string(),
+            sample.corrected.to_string(),
+            sample.uncorrectable.to_string(),
+            format!("{:#x}", sample.phy_history),
+            format!("{:#x}", sample.fec_history),
+            errors.is_empty().to_string(),
+            errors.join(", "),
+        ]);
         failed |= !errors.is_empty();
     }
+    eprintln!("FEC check, {phase}.");
+    eprint!(
+        "{}",
+        terminal::table(
+            [
+                "Port",
+                "Codewords",
+                "Corrected",
+                "Uncorrectable",
+                "RX PHY history",
+                "RX FEC history",
+                "Passed",
+                "Errors"
+            ],
+            rows
+        )
+    );
     if failed {
         return Err(invalid(
             "Link health failed before traffic, inspect the FEC samples and diagnostics.",
@@ -384,16 +418,22 @@ fn check_fec(device: &Device, config: &Config, phase: &str) -> Result<()> {
 
 fn failure_diagnostics(device: &Device, ports: &[u8]) {
     for &port in ports {
-        eprintln!("phase=failure_diagnostics port={port}");
+        eprintln!("Failure diagnostics for port {port}.");
         match hardware::status(device, port) {
-            Ok(status) => eprintln!("{status:?}"),
+            Ok(status) => eprint!("{}", output::status(port, &status)),
             Err(error) => eprintln!("Status read failed: {error}"),
         }
         match hardware::diagnostic_registers(device, port) {
             Ok(registers) => {
-                for (name, value) in registers {
-                    eprintln!("{name}={value:#010x}");
-                }
+                eprint!(
+                    "{}",
+                    terminal::table(
+                        ["Register", "Value"],
+                        registers
+                            .into_iter()
+                            .map(|(name, value)| [name.to_string(), format!("{value:#010x}")])
+                    )
+                );
             }
             Err(error) => eprintln!("Diagnostic register read failed: {error}"),
         }
@@ -417,9 +457,18 @@ fn measure(
         ));
     }
     config.validate_shape(shape)?;
-    eprintln!(
-        "phase=measurement_prepare iteration={iteration} size={} packets={} message_bytes={}",
-        shape.size, shape.packets, shape.message_bytes
+    eprintln!("Measurement preparation.");
+    eprint!(
+        "{}",
+        terminal::table(
+            ["Iteration", "Frame bytes", "Packets", "Message bytes"],
+            [[
+                iteration.to_string(),
+                shape.size.to_string(),
+                shape.packets.to_string(),
+                shape.message_bytes.to_string(),
+            ]]
+        )
     );
     if initialize_link || config.recover_port.is_some() {
         initialize(device, config)?;
@@ -483,12 +532,34 @@ fn measure(
             sampled = Instant::now();
         }
         if reported.elapsed() >= Duration::from_secs(30) {
+            let mut rows = Vec::new();
             for (&port, fec) in config.ports.iter().zip(&fec) {
                 let state = hardware::status(device, port)?;
-                eprintln!("progress_seconds={:.1} port={port} tx_frames={} rx_frames={} fec_corrected={} fec_uncorrectable={}",
-                    start.elapsed().as_secs_f64(), counter(&state, "application_tx_frames"),
-                    counter(&state, "application_rx_frames"), fec.corrected, fec.uncorrectable);
+                rows.push([
+                    port.to_string(),
+                    counter(&state, "application_tx_frames").to_string(),
+                    counter(&state, "application_rx_frames").to_string(),
+                    fec.corrected.to_string(),
+                    fec.uncorrectable.to_string(),
+                ]);
             }
+            eprintln!(
+                "Progress after {:.1} seconds.",
+                start.elapsed().as_secs_f64()
+            );
+            eprint!(
+                "{}",
+                terminal::table(
+                    [
+                        "Port",
+                        "TX frames",
+                        "RX frames",
+                        "FEC corrected",
+                        "FEC uncorrectable"
+                    ],
+                    rows
+                )
+            );
             reported = Instant::now();
         }
         if start.elapsed() >= Duration::from_millis(config.timeout_ms) {
@@ -499,6 +570,8 @@ fn measure(
     std::thread::sleep(Duration::from_millis(2));
     sample_fec(device, &config.ports, &mut fec)?;
     let mut passed = true;
+    let mut delivery = Vec::new();
+    let mut performance = Vec::new();
     for ((&port, fec), stale) in config.ports.iter().zip(&fec).zip(&stale) {
         let tx = &kernels
             .iter()
@@ -568,7 +641,18 @@ fn measure(
         let ok = errors.is_empty();
         passed &= ok;
         if !ok {
-            eprintln!("port={port} tx_status={tx:?} rx_status={rx:?}");
+            eprintln!("Kernel status for port {port}.");
+            eprint!(
+                "{}",
+                terminal::table(
+                    ["Word", "TX", "RX"],
+                    tx.iter().zip(rx).enumerate().map(|(index, (tx, rx))| [
+                        index.to_string(),
+                        tx.to_string(),
+                        rx.to_string()
+                    ])
+                )
+            );
         }
         let elapsed = pair(rx, 14).saturating_sub(pair(rx, 12)) + 1;
         let gbps = pair(rx, 3) as f64 * 8.0 * hz / elapsed as f64 / 1e9;
@@ -625,9 +709,64 @@ fn measure(
             stale.frames,
             stale.bytes
         )?;
-        eprintln!("port={port} peer={} size={} message_bytes={} frames={}/{} tx={} rx_frame_gbps={gbps:.3} rx_payload_gbps={payload_gbps:.3} latency_mean_ns={mean:.1} fec_corrected={} fec_uncorrectable={} passed={ok} {}",
-            peer(port), shape.size, shape.message_bytes, rx[0], if config.receives(port) && !config.rejects_frames() { shape.frames } else { 0 }, tx[0], fec.corrected, fec.uncorrectable, errors.join(", "));
+        delivery.push([
+            port.to_string(),
+            peer(port).to_string(),
+            tx[0].to_string(),
+            rx[0].to_string(),
+            (if config.receives(port) && !config.rejects_frames() {
+                shape.frames
+            } else {
+                0
+            })
+            .to_string(),
+            fec.corrected.to_string(),
+            fec.uncorrectable.to_string(),
+            ok.to_string(),
+            errors.join(", "),
+        ]);
+        performance.push([
+            port.to_string(),
+            shape.size.to_string(),
+            shape.message_bytes.to_string(),
+            format!("{gbps:.3}"),
+            format!("{payload_gbps:.3}"),
+            format!("{mean:.1}"),
+        ]);
     }
+    eprintln!("Delivery results.");
+    eprint!(
+        "{}",
+        terminal::table(
+            [
+                "Port",
+                "Peer",
+                "TX frames",
+                "RX frames",
+                "Expected RX",
+                "FEC corrected",
+                "FEC uncorrectable",
+                "Passed",
+                "Errors"
+            ],
+            delivery
+        )
+    );
+    eprintln!("Performance results.");
+    eprint!(
+        "{}",
+        terminal::table(
+            [
+                "Port",
+                "Frame bytes",
+                "Message bytes",
+                "RX frame Gbit/s",
+                "RX payload Gbit/s",
+                "Mean latency ns"
+            ],
+            performance
+        )
+    );
     csv.flush()?;
     Ok(passed)
 }
@@ -687,10 +826,63 @@ fn run() -> Result<bool> {
         }
     }
     if config.dry_run {
-        println!("{config:?}");
-        for shape in shapes {
-            println!("{shape:?}");
-        }
+        print!(
+            "{}",
+            terminal::fields([
+                ("Device", config.device.to_string()),
+                ("Ports", format!("{:?}", config.ports)),
+                ("Mode", config.mode.clone()),
+                ("Iterations", config.iterations.to_string()),
+                ("Pause", config.pause.clone()),
+                ("RX interval", config.rx_interval.to_string()),
+                ("RX delay ms", config.rx_delay_ms.to_string()),
+                ("Gap frames", config.gap_frames.to_string()),
+                ("Gap cycles", config.gap_cycles.to_string()),
+                ("Idle timeout ms", config.idle_ms.to_string()),
+                ("Drain idle ms", config.drain_idle_ms.to_string()),
+                ("Host timeout ms", config.timeout_ms.to_string()),
+                ("Link timeout ms", config.link_timeout_ms.to_string()),
+                ("Expect pause", config.expect_pause.to_string()),
+                ("Expect loss", config.expect_loss.to_string()),
+                ("Expect oversize", config.expect_oversize.to_string()),
+                ("Expect RX oversize", config.expect_rx_oversize.to_string()),
+                ("Soak seconds", config.soak_seconds.to_string()),
+                ("Reuse links", config.reuse_links.to_string()),
+                ("Filter case", config.filter_case.clone()),
+                ("Group index", config.group_index.to_string()),
+                (
+                    "Recovery port",
+                    config
+                        .recover_port
+                        .map_or_else(|| "none".into(), |port| port.to_string())
+                ),
+                ("Check link", config.check_link.to_string()),
+                ("Dry run", config.dry_run.to_string()),
+                ("CSV", config.csv.clone()),
+            ])
+        );
+        print!("{}", output::settings(&config.settings));
+        print!(
+            "{}",
+            terminal::table(
+                [
+                    "Frame bytes",
+                    "Packets",
+                    "Message bytes",
+                    "Message frames",
+                    "Frames",
+                    "Last frame bytes"
+                ],
+                shapes.iter().map(|shape| [
+                    shape.size.to_string(),
+                    shape.packets.to_string(),
+                    shape.message_bytes.to_string(),
+                    shape.message_frames.to_string(),
+                    shape.frames.to_string(),
+                    shape.last_bytes.to_string()
+                ])
+            )
+        );
         return Ok(true);
     }
     let tlkm = TLKM::new()?;
@@ -709,14 +901,15 @@ fn run() -> Result<bool> {
             "The image has no valid application clock frequency.",
         ));
     }
-    eprintln!(
-        "device={} ports={:?} application_clock_hz={hz:.0}",
-        config.device, config.ports
-    );
-    eprintln!(
-        "image_timestamp={} image_versions={:?}",
-        device.status().timestamp,
-        device.status().versions
+    eprint!(
+        "{}",
+        terminal::fields([
+            ("Device", config.device.to_string()),
+            ("Ports", format!("{:?}", config.ports)),
+            ("Application clock Hz", format!("{hz:.0}")),
+            ("Image timestamp", device.status().timestamp.to_string()),
+            ("Image versions", format!("{:?}", device.status().versions)),
+        ])
     );
     let result = run_benchmarks(&device, &config, hz, &shapes);
     if !matches!(result, Ok(true)) {
@@ -732,11 +925,8 @@ fn run_benchmarks(device: &Device, config: &Config, hz: f64, shapes: &[Shape]) -
             if !config.reuse_links {
                 hardware::begin_fec_monitoring(device, port)?;
             }
-            println!(
-                "port={port} peer={} {:?}",
-                peer(port),
-                hardware::status(device, port)?
-            );
+            println!("Port {port} is paired with port {}.", peer(port));
+            print!("{}", output::status(port, &hardware::status(device, port)?));
         }
         std::thread::sleep(Duration::from_millis(50));
         check_fec(device, config, "link_ready")?;
@@ -764,10 +954,17 @@ fn run_benchmarks(device: &Device, config: &Config, hz: f64, shapes: &[Shape]) -
         let started = Instant::now();
         let mut iteration = 0;
         while started.elapsed() < Duration::from_secs(config.soak_seconds) {
-            eprintln!(
-                "soak_iteration={iteration} elapsed_seconds={:.1} target_seconds={}",
-                started.elapsed().as_secs_f64(),
-                config.soak_seconds
+            eprintln!("Soak progress.");
+            eprint!(
+                "{}",
+                terminal::table(
+                    ["Iteration", "Elapsed seconds", "Target seconds"],
+                    [[
+                        iteration.to_string(),
+                        format!("{:.1}", started.elapsed().as_secs_f64()),
+                        config.soak_seconds.to_string(),
+                    ]]
+                )
             );
             if !measure(
                 device,
@@ -783,9 +980,16 @@ fn run_benchmarks(device: &Device, config: &Config, hz: f64, shapes: &[Shape]) -
             }
             iteration += 1;
         }
-        eprintln!(
-            "soak_completed=true iterations={iteration} elapsed_seconds={:.1}",
-            started.elapsed().as_secs_f64()
+        eprintln!("Soak completed.");
+        eprint!(
+            "{}",
+            terminal::table(
+                ["Iterations", "Elapsed seconds"],
+                [[
+                    iteration.to_string(),
+                    format!("{:.1}", started.elapsed().as_secs_f64()),
+                ]]
+            )
         );
         return Ok(true);
     }

@@ -30,7 +30,7 @@ suite_failed=0
 snapshot() {
     local phase=$1 port result=0
     for port in 0 1 2 3; do
-        printf 'phase=%s physical_port=%s\n' "$phase" "$port"
+        printf '| Phase | Physical port |\n| %s | %s |\n' "$phase" "$port"
         "$control" "$device" "$port" diagnose || result=$?
     done
     return "$result"

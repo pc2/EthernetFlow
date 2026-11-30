@@ -61,6 +61,7 @@ Payload throughput excludes the benchmark header, Ethernet overhead and padding.
 
 The runner checks frame and byte counts, payload errors, source identity, reordering, acknowledgements and FIFO drops.
 Each invocation records the embedded image timestamp and tool versions.
+Terminal tables show configuration, link health, delivery and performance results.
 
 FEC samples before and after draining record link health before traffic starts.
 Uncorrectable codewords, invalid counter intervals and alignment faults fail the case, corrected codewords remain informational.
