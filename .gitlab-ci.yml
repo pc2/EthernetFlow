@@ -165,9 +165,9 @@ include:
       source_paths: "rtl/core rtl/mac/dcmac include/EthernetFlowFrame.hpp benchmarks/kernels tests/hls integrations/tapasco/plugin benchmarks/device/tapasco/benchmark.tcl benchmarks/device/tapasco/loader.tcl benchmarks/device/tapasco/compose.json benchmarks/device/tapasco/prepare_kernels.tcl benchmarks/device/tapasco/build.sh integrations/tapasco/prepare_toolflow.sh integrations/tapasco/patches"
       slurm_runner_tag: "otus-slurm"
       slurm_parameters: "-A $OTUS_ACCOUNT -p normal -t 08:00:00 -n 1 --cpus-per-task={BUILD_CPUS} --mem=128G"
-      publish_paths: "ethernetflow.pdi image-status.json image.sha256 toolchain.txt reports"
+      publish_paths: "ethernetflow.pdi image-status.json image.sha256 toolchain.txt reports synthesis"
       extract_paths: "image-status.json image.sha256 toolchain.txt reports/*"
-      failure_paths: "synthesis/**/*.log synthesis/**/*.jou synthesis/**/*.rpt synthesis/toolchain.txt"
+      failure_paths: "synthesis"
 
   - component: $CI_SERVER_FQDN/pc2-ci/hpc-ci-component/matrix-step@ed6f5350c02757102843133cb941a882119847ec
     inputs:
@@ -343,6 +343,7 @@ eval:
     exclude:
       - collected/**/*.xclbin
       - collected/**/*.pdi
+      - collected/dcmac-build/**/synthesis/**/*
     when: on_success
     expire_in: 1 month
 
