@@ -196,9 +196,12 @@ A sending row fails when the transmit limit cut its frames, the summary line cou
 | `pfc_incast` | `switch` | Senders into one port with priority flow control, the switch must pause the senders, at least three ranks. |
 | `late_receiver` | All | The receiver starts two seconds after the sender with priority flow control, which must hold every frame, strict. |
 | `latency` | `switch`, `pair`, `loopback` | One frame at a time back to the own card, through the switch from one port of every card to its other port, strict. |
-| `messages` | `switch`, `pair`, `loopback` | One message at a time on the path of `latency` with payloads from 64 bytes to 1 MiB in frames of six sizes, strict. |
+| `messages` | `switch`, `pair`, `loopback` | One message at a time on the path of `latency` with payloads from 64 bytes to 1 MiB, strict. |
 
-The matrix in `ci/matrix/hw-run.txt` defines 21 jobs with `FIXED_LINKS=1`, so CI runs the switch cases on both ports of all three cards of n2fpga01 and the loopback cases on both ports of one card, `ci/check_matrix.py` validates it.
+The matrix in `ci/matrix/hw-run.txt` defines 25 jobs with `FIXED_LINKS=1`, so CI runs the switch cases on both ports of all three cards of n2fpga01 and the loopback cases on both ports of one card, `ci/check_matrix.py` validates it.
+The performance sweep uses frame sizes of 64, 128, 129, 256, 512, 1024, 1500, 4096 and 9000 bytes, matching the DCMAC sweep.
+Message payload sizes cover every power of two from 64 bytes through 1 MiB.
+The 9596 byte performance cases use transceiver loopback because the switch has a lower frame limit.
 The switch keeps the six ports of n2fpga01 in one VLAN with priority flow control on priority 3, so every case except `sizes` and `nopause` runs strict.
 
 The direct, pair and multi node cases stay in the matrix as comments for nodes behind the optical switch.

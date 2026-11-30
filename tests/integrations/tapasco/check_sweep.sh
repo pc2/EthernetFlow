@@ -51,7 +51,7 @@ export FAIL_CASE=maximum_frames
 status=0
 FAIL_CODE=2 bash "$root/benchmarks/host/tapasco/run_sweep.sh" 0 "$output/measurement_failure" --dry-run > "$output/measurement_failure.log" 2>&1 || status=$?
 [[ "$status" == 1 ]]
-grep -q '^rs544,3,maximum_throughput,0,' "$output/measurement_failure/sweep_status.csv"
+grep -q '^rs544,3,maximum_throughput_1048576,0,' "$output/measurement_failure/sweep_status.csv"
 
 status=0
 FAIL_CODE=3 bash "$root/benchmarks/host/tapasco/run_sweep.sh" 0 "$output/active_kernel" --dry-run > "$output/active_kernel.log" 2>&1 || status=$?

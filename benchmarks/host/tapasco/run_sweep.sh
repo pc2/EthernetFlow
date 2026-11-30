@@ -19,7 +19,9 @@ if [[ ! -x "$runner" || ! -x "$control" || -e "$output" ]]; then
 fi
 IFS=, read -r -a fec_modes <<< "${SWEEP_FECS:-rs544}"
 IFS=, read -r -a pause_modes <<< "${SWEEP_PAUSES:-3}"
+IFS=, read -r -a rx_intervals <<< "${SWEEP_RX_INTERVALS:-2,4,8,16,64}"
 groups=${SWEEP_GROUPS:-basic,extended,flow,settings,maximum,soak,continuous}
+message_sizes=64,128,256,512,1024,2048,4096,8192,16384,32768,65536,131072,262144,524288,1048576
 IFS=, read -r -a selected <<< "$groups"
 expanded=()
 for group in "${selected[@]}"; do
@@ -131,7 +133,7 @@ for fec in "${fec_modes[@]}"; do
                 flow)
                     expectation=--expect-pause
                     if [[ "$pause" == off ]]; then expectation=--expect-loss; fi
-                    for interval in 2 4 8 16 64; do
+                    for interval in "${rx_intervals[@]}"; do
                         traffic "backpressure_$interval" --sizes 64,129,1500,9000 --packets 100000 \
                             --rx-interval "$interval" "$expectation" || :
                     done
@@ -160,8 +162,11 @@ for fec in "${fec_modes[@]}"; do
                     fi
                     if [[ "$group" != functional_maximum ]]; then
                     traffic maximum_latency --max-frame 9596 --sizes 9596 --mode latency --packets 1000 || :
-                    traffic maximum_messages --max-frame 9596 --sizes 9596 --mode latency --messages 64,1024,65536,1048576 --packets 100 || :
-                    traffic maximum_throughput --max-frame 9596 --sizes 9596 --messages 1048576 --packets 128 || :
+                    traffic maximum_messages --max-frame 9596 --sizes 9596 --mode latency --messages "$message_sizes" --packets 100 || :
+                    for bytes in ${message_sizes//,/ }; do
+                        traffic "maximum_throughput_$bytes" --max-frame 9596 --sizes 9596 \
+                            --messages "$bytes" --packets "$((134217728 / bytes))" || :
+                    done
                     fi
                     ;;
                 soak)

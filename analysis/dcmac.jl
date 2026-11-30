@@ -108,7 +108,7 @@ function dcmac_section(test)
     name in ("unicast", "bidir", "baseline", "mac_and_filter") && return :patterns
     (startswith(name, "ports_") || startswith(name, "filter_")) && return :patterns
     name in ("messages", "acknowledgements", "maximum_messages", "maximum_throughput") && return :throughput
-    startswith(name, "message_throughput") && return :throughput
+    (startswith(name, "message_throughput") || startswith(name, "maximum_throughput_")) && return :throughput
     name in ("latency", "maximum_latency") && return :latency
     name in ("sizes", "boundaries", "oversize", "gaps", "rx_limit", "rx_oversize", "maximum_frames", "beyond_maximum") && return :sizes
     name == "depth" && return :depth

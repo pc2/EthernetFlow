@@ -8,6 +8,8 @@ tests=${3:-check_link,unicast,bidir,sizes,oversize,depth,gaps,pfc,late_receiver,
 shift "$(( $# < 3 ? $# : 3 ))"
 options=()
 reuse=()
+performance_sizes=64,128,129,256,512,1024,1500,4096,9000
+message_sizes=64,128,256,512,1024,2048,4096,8192,16384,32768,65536,131072,262144,524288,1048576
 base_limit=9216
 previous=
 for option in "$@"; do
@@ -70,8 +72,8 @@ for test in "${selected[@]}"; do
         pfc) args=(--sizes 1500,9000 --packets 100000 --pause 3 --rx-interval 4 --expect-pause) ;;
         nopause) args=(--sizes 1500,9000 --packets 100000 --pause off --rx-interval 4 --expect-loss) ;;
         late_receiver) args=(--sizes 1500 --packets 100000 --rx-delay-ms 2000 --expect-pause) ;;
-        latency) args=(--mode latency --sizes 64,128,129,512,1500,9000 --packets 1000) ;;
-        messages) args=(--mode latency --sizes 64,128,129,512,1500,9000 --messages 64,1024,65536,1048576 --packets 100) ;;
+        latency) args=(--mode latency --sizes "$performance_sizes" --packets 1000) ;;
+        messages) args=(--mode latency --sizes "$performance_sizes" --messages "$message_sizes" --packets 100) ;;
         message_throughput) args=() ;;
         soak) args=(--max-frame 9596 --sizes 9596 --packets 100000000 --soak-seconds "${SOAK_SECONDS:-1800}") ;;
         *) echo "Unknown direct cable test: $test" >&2; exit 1 ;;
@@ -89,8 +91,8 @@ for test in "${selected[@]}"; do
         if [[ "$test" == check_link ]]; then continue; fi
     fi
     if [[ "$test" == message_throughput ]]; then
-        for bytes in 64 1024 65536 1048576; do
-            run_case "message_throughput_$bytes" --mode bidir --sizes 64,128,129,512,1500,9000 \
+        for bytes in ${message_sizes//,/ }; do
+            run_case "message_throughput_$bytes" --mode bidir --sizes "$performance_sizes" \
                 --messages "$bytes" --packets "$((134217728 / bytes))"
         done
         continue

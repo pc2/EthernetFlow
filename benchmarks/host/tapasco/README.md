@@ -94,7 +94,9 @@ The sizes case uses valid frames from 32 through 9216 bytes, short frames arrive
 The oversize case sends 9217 and 9600 byte frames and requires the transmit guard to truncate and mark every frame, with receive error marks and length errors.
 DCMAC error code insertion can alter an aborted frame, so this case permits at most one payload mismatch per frame.
 
-The message_throughput case streams 128 MiB of payload per port for each combination of four message lengths and six frame sizes.
+The performance sweep uses frame sizes of 64, 128, 129, 256, 512, 1024, 1500, 4096 and 9000 bytes, with 9596 bytes tested separately.
+Message payload sizes cover every power of two from 64 bytes through 1 MiB, matching the CMAC sweep.
+The message_throughput case streams 128 MiB of payload per port for each combination of message length and frame size.
 The suite makes no minimum frame rate assertion.
 
 ## Soak
@@ -206,6 +208,7 @@ The script `tests/integrations/tapasco/check_sweep.sh` checks failure reporting 
 | --- | --- |
 | `SWEEP_FECS`, `SWEEP_PAUSES` | They select comma separated FEC and pause values. |
 | `SWEEP_GROUPS` | It selects `basic`, `extended`, `flow`, `settings`, `maximum`, `soak`, `continuous`, `functional` or `performance`. |
+| `SWEEP_RX_INTERVALS` | It selects comma separated receive intervals for the congestion tests, the default is `2,4,8,16,64`. |
 | `SOAK_SECONDS` | It sets the burst soak duration. |
 | `CONTINUOUS_PACKETS` | It sets the continuous frame count. |
 | `CONTINUOUS_TIMEOUT_MS` | It sets the continuous run deadline. |
