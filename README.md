@@ -695,6 +695,8 @@ Every step is content addressed and a cached result skips its Slurm job.
 - `eval` runs on `otus-shell`, reads Noctua2 results through `/scratch-n2` and Otus results from `/scratch`, then renders one book into `public` for `pages`.
 - The book retains failure diagnostics and lists unavailable jobs without treating them as successful tests.
 - `SKIP_HW=true` or `[skip hw]` skips the hardware stages, `SKIP_HW_RUN=true` or `[skip hw-run]` skips only the runs and the evaluation.
+- `SKIP_DCMAC_RUN` defaults to `true` and disables DCMAC hardware execution, set it to `false` to enable it with compatible cabling.
+- The DCMAC precheck remains active to supply its result index for evaluation, U280 runs and DCMAC checks and builds remain enabled.
 
 ### Evaluation
 

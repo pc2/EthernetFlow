@@ -32,6 +32,7 @@ variables:
   HPC_CI_STORAGE_DIR: "/scratch/hpc-prf-devccl/router/ethernet/storage"
 
   OTUS_ACCOUNT: "hpc-prf-devccl"
+  SKIP_DCMAC_RUN: "true"
   HPC_CI_STORAGE_DIR_DCMAC_CHECK: "/scratch/hpc-prf-devccl/ethernet/storage"
   HPC_CI_STORAGE_DIR_DCMAC_HOST: "/scratch/hpc-prf-devccl/ethernet/storage"
   HPC_CI_STORAGE_DIR_DCMAC_BUILD: "/scratch/hpc-prf-devccl/ethernet/storage"
@@ -296,6 +297,7 @@ dcmac-build-precheck:
 dcmac-build:
   extends: [.hw_only, .otus_storage]
 
+# The precheck supplies the result index for evaluation even when hardware runs are disabled.
 dcmac-run-precheck:
   extends: [.hw_run_only, .otus_storage]
   needs:
@@ -310,6 +312,10 @@ dcmac-run-precheck:
 
 dcmac-run:
   extends: [.hw_run_only, .otus_storage]
+  rules:
+    - if: '$SKIP_DCMAC_RUN == "true"'
+      when: never
+    - !reference [.hw_run_only, rules]
 
 eval:
   extends: [.ethernet-flow-results, .hw_run_only]
