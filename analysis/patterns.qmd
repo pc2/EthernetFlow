@@ -88,7 +88,7 @@ end
 multicast = nrow(patterns) == 0 ? patterns : patterns[patterns.label .== "multicast", :]
 selective = nrow(multicast) == 0 ? Bool[] : [row.senders > 1 && row.expected == row.receivers * row.packets * row.iterations for row in eachrow(multicast)]
 multicast_result = if !isempty(selective) && all(selective)
-    "Each receiver accepts the matching stream and filters the other, yielding about half line rate."
+    "Each receiver expects its matching stream, the matrix records whether VLANs separate the streams."
 elseif any(selective)
     "Collected cases accept one or both streams per receiver, expected counts identify the configuration."
 else
@@ -100,8 +100,8 @@ println("""
 | Unicast | Rank 0 sends to rank 1 on matching ports. | Each receiver reaches line rate. |
 | Bidirectional | Every rank sends to its next neighbour. | All six receivers reach line rate. |
 | Incast | Ranks 1 and 2 send to rank 0. | Receivers reach line rate, priority flow control pauses senders. |
-| Multicast | Rank 0 sends one multicast stream per port, the switch forwards both to every port on ranks 1 and 2. | $multicast_result |
-| Filter | Rank 0 sends the same streams to every port on ranks 1 and 2. | Rank 1 accepts the matching stream and filters the other, rank 2 filters both. |
+| Multicast | Rank 0 sends one multicast stream per port, the switch forwards each stream within its VLAN. | $multicast_result |
+| Filter | Rank 0 sends one multicast stream per port within its VLAN. | Rank 1 accepts the matching stream, rank 2 filters every arriving test group. |
 """)
 ```
 

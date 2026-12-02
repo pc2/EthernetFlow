@@ -2,11 +2,13 @@
 # TOPOLOGY connects every port to the Ethernet switch with switch, to the same port of another card with direct, to the other port of its card with pair or back into itself inside its transceiver with loopback.
 # FIXED_LINKS=1 runs on the node in PC2_FIXED_LINKS_NODES, whose ports are cabled to the Ethernet switch without the optical switch.
 # Such a node allows switch and loopback cases with at most three ranks.
-# The switch keeps the six ports of that node in one VLAN with priority flow control on priority 3, so every case uses both ports of all three cards.
+# The switch keeps matching ports in one VLAN each with priority flow control on priority 3.
+# The shared VLAN matrix retains the cases that send between port 0 and port 1.
 
 # Link state of both ports of every card.
 TEST=check_link
 TOPOLOGY=switch
+SWITCH_LAYOUT=per_port
 RUN_RANKS=3
 PORTS=0+1
 SIZES=64
@@ -15,9 +17,22 @@ ITERATIONS=1
 STRICT=1
 FIXED_LINKS=1
 
+# Broadcasts reach matching ports on every other card and never reach the other VLAN.
+TEST=vlan_isolation
+TOPOLOGY=switch
+SWITCH_LAYOUT=per_port
+RUN_RANKS=3
+PORTS=0+1
+SIZES=64
+PKTS=256
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
 # One rank to another, every rank to its neighbour, two senders into one port and one sender to two receivers.
 TEST=unicast,bidir,incast,multicast
 TOPOLOGY=switch
+SWITCH_LAYOUT=per_port
 RUN_RANKS=3
 PORTS=0+1
 SIZES=64+1500+9000
@@ -26,24 +41,14 @@ ITERATIONS=10
 STRICT=1
 FIXED_LINKS=1
 
-# Each port on rank one accepts its matching group, rank two filters both groups.
+# Each port on rank one accepts its matching group, rank two filters that group.
 TEST=filter
 TOPOLOGY=switch
+SWITCH_LAYOUT=per_port
 RUN_RANKS=3
 PORTS=0+1
 SIZES=64+1500+9000
 PKTS=10000
-ITERATIONS=1
-STRICT=1
-FIXED_LINKS=1
-
-# One frame at a time from one port of a card to its other port through the switch.
-TEST=latency
-TOPOLOGY=switch
-RUN_RANKS=3
-PORTS=0+1
-SIZES=64+128+129+256+512+1024+1500+4096+9000
-PKTS=100000
 ITERATIONS=1
 STRICT=1
 FIXED_LINKS=1
@@ -59,9 +64,10 @@ ITERATIONS=1
 STRICT=1
 FIXED_LINKS=1
 
-# Messages use acknowledgements for latency and stream continuously for throughput.
-TEST=messages,message_throughput
+# Messages stream continuously between matching ports on different cards.
+TEST=message_throughput
 TOPOLOGY=switch
+SWITCH_LAYOUT=per_port
 RUN_RANKS=3
 PORTS=0+1
 SIZES=64+128+129+256+512+1024+1500+4096+9000
@@ -110,6 +116,7 @@ FIXED_LINKS=1
 # Frames below 60 bytes arrive padded, the switch drops the 9600 byte frames above the transmit limit.
 TEST=sizes
 TOPOLOGY=switch
+SWITCH_LAYOUT=per_port
 RUN_RANKS=3
 PORTS=0+1
 SIZES=32+33+59+60+61+63+64+65+127+128+255+256+511+512+1023+1024+1500+1518+2047+2048+4095+4096+8191+8192+9000+9216+9600
@@ -122,6 +129,7 @@ FIXED_LINKS=1
 # The TX FIFO delays the count of a complete frame into the MAC clock, so frames of two to seven beats never start before their last beat, 64, 449 and 1500 bytes are the controls.
 TEST=gaps
 TOPOLOGY=switch
+SWITCH_LAYOUT=per_port
 RUN_RANKS=3
 PORTS=0+1
 SIZES=64+65+127+128+129+193+257+321+385+448+449+1500
@@ -133,6 +141,7 @@ FIXED_LINKS=1
 # Burst depth into one receiver.
 TEST=depth
 TOPOLOGY=switch
+SWITCH_LAYOUT=per_port
 RUN_RANKS=3
 PORTS=0+1
 SIZES=64+1500+9000
@@ -180,6 +189,7 @@ FIXED_LINKS=1
 # Priority flow control through the switch, a slow receiver pauses the switch, which pauses the sender.
 TEST=pfc
 TOPOLOGY=switch
+SWITCH_LAYOUT=per_port
 RUN_RANKS=3
 PORTS=0+1
 SIZES=64+1500+9000
@@ -191,6 +201,7 @@ FIXED_LINKS=1
 # Two senders into one port, the switch pauses both senders.
 TEST=pfc_incast
 TOPOLOGY=switch
+SWITCH_LAYOUT=per_port
 RUN_RANKS=3
 PORTS=0+1
 SIZES=64+1500+9000
@@ -202,6 +213,7 @@ FIXED_LINKS=1
 # The receivers start two seconds after the senders, priority flow control holds every frame through the switch.
 TEST=late_receiver
 TOPOLOGY=switch
+SWITCH_LAYOUT=per_port
 RUN_RANKS=3
 PORTS=0+1
 SIZES=64+1500+9000
@@ -260,6 +272,7 @@ FIXED_LINKS=1
 # More than one node, the optical switch connects the cards of all nodes to the Ethernet switch.
 # TEST=bidir
 # TOPOLOGY=switch
+# SWITCH_LAYOUT=shared
 # RUN_RANKS=6,9
 # SIZES=64+1500+9000
 # PKTS=10000
@@ -268,6 +281,7 @@ FIXED_LINKS=1
 #
 # TEST=incast,multicast
 # TOPOLOGY=switch
+# SWITCH_LAYOUT=shared
 # RUN_RANKS=5,9
 # SIZES=64+1500+9000
 # PKTS=10000
@@ -276,6 +290,7 @@ FIXED_LINKS=1
 #
 # TEST=filter
 # TOPOLOGY=switch
+# SWITCH_LAYOUT=shared
 # RUN_RANKS=9
 # SIZES=64+1500+9000
 # PKTS=10000
@@ -284,6 +299,7 @@ FIXED_LINKS=1
 #
 # TEST=pfc_incast
 # TOPOLOGY=switch
+# SWITCH_LAYOUT=shared
 # RUN_RANKS=9
 # SIZES=1500+9000
 # PKTS=100000

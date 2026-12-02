@@ -16,6 +16,17 @@ late_receiver_ms=2000
 # The Ethernet switch ports run with RS(528,514), both ends of a link must agree.
 fec="${FEC:-rs528}"
 links="${TOPOLOGY:?TOPOLOGY required, switch, direct, pair or loopback}"
+switch_layout="${SWITCH_LAYOUT:-per_port}"
+case "$switch_layout" in
+  shared|per_port) ;;
+  *) echo "unknown SWITCH_LAYOUT: $switch_layout" >&2; exit 1 ;;
+esac
+if [[ "$TOPOLOGY" == switch && "$switch_layout" == per_port ]]; then
+  case "$TEST" in
+    latency|messages) echo "$TEST requires a shared VLAN between both ports" >&2; exit 1 ;;
+  esac
+  host_args+=(--multicast-per-port)
+fi
 case "$TOPOLOGY" in
   switch|direct) ;;
   # Port 0 and port 1 of every card are connected to each other, so frames from port p arrive at port 1 - p.
@@ -29,6 +40,12 @@ slow_expect=both
 if [[ "$TOPOLOGY" == switch ]]; then slow_expect=receivers; fi
 case "$TEST" in
   check_link) mode=unicast; host_args+=(--check-link) ;;
+  vlan_isolation)
+    if [[ "$TOPOLOGY" != switch || "$switch_layout" != per_port || ( "$port_list" != 0+1 && "$port_list" != 1+0 ) || "$RUN_RANKS" -lt 2 || "${STRICT:-0}" != 1 ]]; then
+      echo "vlan_isolation requires switch, SWITCH_LAYOUT=per_port, PORTS=0+1, at least two ranks and STRICT=1" >&2
+      exit 1
+    fi
+    mode=unicast; host_args+=(--check-vlan-isolation) ;;
   unicast|sizes|depth) mode=unicast ;;
   bidir|message_throughput) mode=bidir ;;
   # A pause of 64 kernel cycles after every 16 frames lets the TX FIFO run empty.

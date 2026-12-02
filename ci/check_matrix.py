@@ -3,7 +3,7 @@ import itertools
 import sys
 from pathlib import Path
 
-TESTS = {'check_link', 'unicast', 'bidir', 'incast', 'multicast', 'filter', 'sizes', 'depth', 'soak', 'gaps',
+TESTS = {'check_link', 'vlan_isolation', 'unicast', 'bidir', 'incast', 'multicast', 'filter', 'sizes', 'depth', 'soak', 'gaps',
          'latency', 'messages', 'message_throughput', 'pfc', 'pfc_incast', 'late_receiver'}
 # Several senders or receivers share a port only through the switch.
 SWITCH_TESTS = {'incast', 'multicast', 'filter', 'pfc_incast'}
@@ -77,46 +77,59 @@ def check_topology(topology, ranks, ports):
 
 def main(directory):
     directory = Path(directory)
-    count = 0
-    for combination in groups(directory / 'hw-run.txt'):
-        check_run(combination, {'TEST', 'TOPOLOGY', 'RUN_RANKS', 'SIZES', 'PKTS', 'ITERATIONS', 'STRICT'},
-                  {'PORTS', 'FIXED_LINKS', 'MESSAGES', 'MAX_FRAME', 'PAUSE'})
-        test, topology, ranks = combination['TEST'], combination['TOPOLOGY'], int(combination['RUN_RANKS'])
-        ports = combination.get('PORTS', '0').split('+')
-        if test not in TESTS:
-            raise ValueError('unknown TEST {}'.format(test))
-        check_topology(topology, ranks, ports)
-        if ('MESSAGES' in combination) != (test in MESSAGE_TESTS):
-            raise ValueError('MESSAGES belongs to the message tests and they need it')
-        if combination.get('FIXED_LINKS', '0') not in ('0', '1'):
-            raise ValueError('FIXED_LINKS must be 0 or 1')
-        if combination.get('FIXED_LINKS') == '1':
-            if topology in ('direct', 'pair'):
-                raise ValueError('{} links need the optical switch, fixed links reach only the Ethernet switch'.format(topology))
-            if ranks > 3:
-                raise ValueError('fixed links run on one node with three cards')
-        if topology == 'switch' and test != 'check_link' and ranks < 2:
-            raise ValueError('{} through the switch needs at least two ranks'.format(test))
-        if test in SWITCH_TESTS and topology != 'switch':
-            raise ValueError('{} shares a port between several ranks, which needs the switch'.format(test))
-        if test in RETURN_TESTS and topology == 'direct':
-            raise ValueError('{} frames return to the own card, which a direct link does not reach'.format(test))
-        if test in RETURN_TESTS and topology == 'switch' and len(ports) != 2:
-            raise ValueError('{} sends from one port of a card to its other port, so it needs both ports'.format(test))
-        if test == 'pfc_incast' and ranks < 3:
-            raise ValueError('incast through the switch needs at least two senders')
-        if test == 'filter' and ranks < 3:
-            raise ValueError('filter needs a sender, a member and a nonmember')
-        if 'MAX_FRAME' in combination:
-            numbers(combination['MAX_FRAME'], 'maximum frame size', 64, 9596)
-            if topology == 'switch' and int(combination['MAX_FRAME']) > 9216:
-                raise ValueError('the switch limits frames to 9216 bytes')
-        if combination.get('PAUSE', '3') != '3':
-            raise ValueError('hardware sweeps use PFC priority 3')
-        if combination['STRICT'] not in ('0', '1'):
-            raise ValueError('STRICT must be 0 or 1')
-        count += 1
-    print('hw-run: {} jobs'.format(count))
+    paths = [directory / 'hw-run.txt', *sorted(directory.glob('hw-run-*.txt'))]
+    for path in paths:
+        count = 0
+        for combination in groups(path):
+            check_run(combination, {'TEST', 'TOPOLOGY', 'RUN_RANKS', 'SIZES', 'PKTS', 'ITERATIONS', 'STRICT'},
+                      {'PORTS', 'FIXED_LINKS', 'MESSAGES', 'MAX_FRAME', 'PAUSE', 'SWITCH_LAYOUT'})
+            test, topology, ranks = combination['TEST'], combination['TOPOLOGY'], int(combination['RUN_RANKS'])
+            ports = combination.get('PORTS', '0').split('+')
+            layout = combination.get('SWITCH_LAYOUT')
+            if topology == 'switch':
+                if layout not in ('shared', 'per_port'):
+                    raise ValueError('switch cases require SWITCH_LAYOUT shared or per_port')
+                if layout == 'per_port' and test in RETURN_TESTS:
+                    raise ValueError('{} needs a shared VLAN between both ports'.format(test))
+            elif layout is not None:
+                raise ValueError('SWITCH_LAYOUT belongs to switch cases')
+            if test == 'vlan_isolation' and (topology != 'switch' or layout != 'per_port' or
+                                             len(ports) != 2 or combination['STRICT'] != '1'):
+                raise ValueError('vlan_isolation needs per_port switch links, both ports and STRICT=1')
+            if test not in TESTS:
+                raise ValueError('unknown TEST {}'.format(test))
+            check_topology(topology, ranks, ports)
+            if ('MESSAGES' in combination) != (test in MESSAGE_TESTS):
+                raise ValueError('MESSAGES belongs to the message tests and they need it')
+            if combination.get('FIXED_LINKS', '0') not in ('0', '1'):
+                raise ValueError('FIXED_LINKS must be 0 or 1')
+            if combination.get('FIXED_LINKS') == '1':
+                if topology in ('direct', 'pair'):
+                    raise ValueError('{} links need the optical switch, fixed links reach only the Ethernet switch'.format(topology))
+                if ranks > 3:
+                    raise ValueError('fixed links run on one node with three cards')
+            if topology == 'switch' and test != 'check_link' and ranks < 2:
+                raise ValueError('{} through the switch needs at least two ranks'.format(test))
+            if test in SWITCH_TESTS and topology != 'switch':
+                raise ValueError('{} shares a port between several ranks, which needs the switch'.format(test))
+            if test in RETURN_TESTS and topology == 'direct':
+                raise ValueError('{} frames return to the own card, which a direct link does not reach'.format(test))
+            if test in RETURN_TESTS and topology == 'switch' and len(ports) != 2:
+                raise ValueError('{} sends from one port of a card to its other port, so it needs both ports'.format(test))
+            if test == 'pfc_incast' and ranks < 3:
+                raise ValueError('incast through the switch needs at least two senders')
+            if test == 'filter' and ranks < 3:
+                raise ValueError('filter needs a sender, a member and a nonmember')
+            if 'MAX_FRAME' in combination:
+                numbers(combination['MAX_FRAME'], 'maximum frame size', 64, 9596)
+                if topology == 'switch' and int(combination['MAX_FRAME']) > 9216:
+                    raise ValueError('the switch limits frames to 9216 bytes')
+            if combination.get('PAUSE', '3') != '3':
+                raise ValueError('hardware sweeps use PFC priority 3')
+            if combination['STRICT'] not in ('0', '1'):
+                raise ValueError('STRICT must be 0 or 1')
+            count += 1
+        print('{}: {} jobs'.format(path.stem, count))
     count = 0
     for combination in groups(directory / 'emu-run.txt'):
         check_run(combination, {'TARGET', 'TOPOLOGY', 'RUN_RANKS', 'MODE', 'SIZES', 'PKTS', 'ITERATIONS'},
@@ -182,7 +195,7 @@ def main(directory):
 
 if __name__ == '__main__':
     try:
-        main(sys.argv[1] if len(sys.argv) > 1 else 'scripts/matrix')
+        main(sys.argv[1] if len(sys.argv) > 1 else 'ci/matrix')
     except ValueError as error:
         print('invalid matrix: {}'.format(error), file=sys.stderr)
         sys.exit(1)

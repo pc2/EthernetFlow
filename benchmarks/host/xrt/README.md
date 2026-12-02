@@ -48,7 +48,7 @@ Rank zero gathers all records and writes one CSV row per rank and case, the thro
 | --- | --- | --- |
 | `unicast` | Rank zero sends to rank one. | Rank one. |
 | `bidir` | Every rank sends to the next rank. | Every rank. |
-| `multicast` | Rank zero sends one multicast stream per active port. | Every port on the other ranks accepts all sender streams. |
+| `multicast` | Rank zero sends one multicast stream per active port. | Every port on the other ranks accepts all sender streams, `--multicast-per-port` restricts reception to the matching stream. |
 | `incast` | Every other rank sends to rank zero. | Rank zero expects the sum of all senders. |
 | `latency` | Every rank sends one frame or message at a time to its own card, from port p to port 1 - p with `--cross-ports`, otherwise back to the looped port. | The same rank, which acknowledges every frame or the last frame of every message to its sender. |
 
@@ -73,6 +73,7 @@ A flooded unicast frame of the warmup counts as filtered on a third rank, so the
 Port p of rank r has the address `02:00:00:00:0p:rr` and the test group `03:00:00:00:0p:01`.
 
 Multicast through the switch accepts both sender streams on every receiving port, their combined expected frame count and separate source IDs check delivery and ordering independently.
+`--multicast-per-port` accepts and expects only the matching stream when the switch puts each port number in a separate VLAN.
 Other modes and multicast with `--group-members` keep traffic on matching ports, `--cross-ports` sends from port p to port 1 - p of the destination instead.
 
 The ports warm up one after another, the measured cases run on both ports together, and the CSV files carry a `port` column.
@@ -94,6 +95,38 @@ The CSV records the pause setting and the read interval of every row.
 The PC2 Ethernet switch is a Huawei CloudEngine 9860, its FPGA ports run priority flow control on priority 3 with port priority 3, so the untagged test frames land in the lossless queue.
 The switch holds 100 KB of headroom on priority 3 per port, its default headroom lost 64 byte frames at line rate.
 `PFC_PRIORITY` selects another priority for the hardware cases.
+
+## Switch VLANs
+
+The fixed CI cabling connects three cards to six switch interfaces.
+All port 0 links belong to one VLAN and all port 1 links belong to another VLAN.
+The benchmark sends untagged frames, access interfaces assign the VLAN on ingress and remove the tag on egress, as described in the [Huawei VLAN guide](https://info.support.huawei.com/info-finder/encyclopedia/en/VLAN.html).
+Keep the existing FEC, priority 3 classification, PFC and headroom settings on all six interfaces.
+
+These Huawei CLI commands use example VLANs 100 and 101 and example interfaces for one card.
+Replace the interface names with the actual cabling and repeat each interface configuration for the matching port on every card.
+The [Huawei command reference](https://e.huawei.com/~/media/EBG/Download_Files/loc/service/Huawei%20Cisco%20Xref%20Switch%20CLI.pdf) describes the access VLAN commands.
+
+```text
+system-view
+vlan batch 100 101
+interface 100GE1/0/1
+port link-type access
+port default vlan 100
+quit
+interface 100GE1/0/2
+port link-type access
+port default vlan 101
+quit
+commit
+return
+save
+```
+
+CloudEngine configurations that use candidate changes require `commit`, omit it on VRP versions that apply changes immediately.
+Inspect each interface with `display this` before changing it, existing trunk or hybrid membership may need removal before changing the link type.
+Verify the membership with `display port vlan`, `display vlan 100` and `display vlan 101`.
+These VLANs need no VLANIF interfaces for the benchmark.
 
 ## Build
 
@@ -146,6 +179,8 @@ One job runs the link check and then the cases listed in `TESTS` on every topolo
 `PORTS` runs the cases on the listed ports of every card, `0+1` uses both planes, and `WORK_DIR` replaces the work directory of the job.
 
 `FIXED_LINKS=1` marks nodes whose ports are cabled to the Ethernet switch without the optical switch, the link step then leaves the cabling alone and only the switch and loopback topologies are possible.
+`SWITCH_LAYOUT` defaults to `per_port` for separate VLANs, set it to `shared` for one VLAN.
+This setting describes the switch configuration and does not change it.
 
 Replace `YOUR_ACCOUNT` with the Slurm account.
 
@@ -182,6 +217,7 @@ A sending row fails when the transmit limit cut its frames, the summary line cou
 | Test | Topologies | Purpose |
 | --- | --- | --- |
 | `check_link` | All | Link state and FEC of every port. |
+| `vlan_isolation` | `switch` | Broadcasts on each port number in turn, every matching port on another rank must receive the frames and every opposite port must receive none, both ports and strict mode are required. |
 | `unicast`, `bidir` | All | Lossless baseline, `bidir` lets every port send and receive at once, strict. |
 | `sizes` | All | Frame sizes from 32 to 9600 bytes, frames below 60 bytes arrive padded, 9600 bytes exceed the transmit limit of 9216 bytes and leave cut and marked. |
 | `depth` | All | Bursts from one to a million frames into one receiver to find where loss starts. |
@@ -198,11 +234,23 @@ A sending row fails when the transmit limit cut its frames, the summary line cou
 | `latency` | `switch`, `pair`, `loopback` | One frame at a time back to the own card, through the switch from one port of every card to its other port, strict. |
 | `messages` | `switch`, `pair`, `loopback` | One message at a time on the path of `latency` with payloads from 64 bytes to 1 MiB, strict. |
 
-The matrix in `ci/matrix/hw-run.txt` defines 25 jobs with `FIXED_LINKS=1`, so CI runs the switch cases on both ports of all three cards of n2fpga01 and the loopback cases on both ports of one card, `ci/check_matrix.py` validates it.
+The default matrix in `ci/matrix/hw-run.txt` defines 24 jobs with `FIXED_LINKS=1` and separate VLANs for the two port numbers.
+CI defaults to `HPC_CI_ON_CACHE_HIT=skip`, so unchanged bitstreams and successful test results are reused even when jobs are retried.
+CI runs the switch cases on both ports of all three cards of n2fpga01 and the loopback cases on both ports of one card.
+The isolation case checks both directions with broadcast frames that the FPGA receive filters accept, so filtering cannot hide traffic between VLANs.
+Its CSV labels `vlan_isolation_0` and `vlan_isolation_1` identify the sending port number.
+The check verifies delivery and isolation, the numeric VLAN IDs must be checked on the switch.
+`ci/check_matrix.py` validates both hardware matrices and rejects switched latency cases with separate VLANs.
+
+Set the GitLab pipeline variable `PC2_HW_RUN_MATRIX` to `ci/matrix/hw-run-shared-vlan.txt` to select all 25 shared VLAN cases after configuring the switch accordingly.
+That profile retains multicast reception from both sender ports and the switched `latency` and `messages` cases that return through the other port of the same card.
+Both profiles retain transceiver loopback latency, message latency and message throughput.
+`SWITCH_LAYOUT` is a matrix dimension, so shared and separate VLAN measurements have different cache keys.
+
 The performance sweep uses frame sizes of 64, 128, 129, 256, 512, 1024, 1500, 4096 and 9000 bytes, matching the DCMAC sweep.
 Message payload sizes cover every power of two from 64 bytes through 1 MiB.
 The 9596 byte performance cases use transceiver loopback because the switch has a lower frame limit.
-The switch keeps the six ports of n2fpga01 in one VLAN with priority flow control on priority 3, so every case except `sizes` and `nopause` runs strict.
+The switch uses priority flow control on priority 3 in both profiles, every active switch case except the frame size limit sweep runs strict.
 
 The direct, pair and multi node cases stay in the matrix as comments for nodes behind the optical switch.
 The CI pipeline and the evaluation book are described in the [library README](../../../README.md).

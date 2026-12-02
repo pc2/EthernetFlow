@@ -23,9 +23,11 @@ variables:
   PC2_VITIS_EXCLUDE_NODES: "n2fpga01,n2fpga02,n2fpga04,n2fpga08,n2fpga09,n2fpga12"
   PC2_FIXED_LINKS_NODES: "n2fpga01"
   PC2_FIXED_LINKS_RESERVATION: "direct_ethernet"
+  PC2_HW_RUN_MATRIX: "ci/matrix/hw-run.txt"
 
   HPC_CI_PACKAGE_NAME: "ethernet-flow"
   HPC_CI_PACKAGE_VERSION: "1.0.0"
+  HPC_CI_ON_CACHE_HIT: "skip"
   HPC_CI_ON_REMEMBERED_FAILURE: "retry"
   HPC_CI_STORAGE_DIR: "/scratch/hpc-prf-devccl/router/ethernet/storage"
 
@@ -112,7 +114,7 @@ include:
       stage: "hw-run"
       failure_policy: "fail"
       command_files: "ci/hw-host.sh ci/hw-run.sh"
-      matrix_file: "ci/matrix/hw-run.txt"
+      matrix_file: "$PC2_HW_RUN_MATRIX"
       source_paths: "include host/cpp benchmarks/host/xrt benchmarks/kernels/protocol.hpp tools/topomux ci/slurm-hw-run.sh"
       env_file: "$PC2_VITIS_ENV"
       upstream_inputs: "hw-build"

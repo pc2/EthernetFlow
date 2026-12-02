@@ -1,0 +1,306 @@
+# Lists inside one value use plus signs, commas separate matrix combinations.
+# TOPOLOGY connects every port to the Ethernet switch with switch, to the same port of another card with direct, to the other port of its card with pair or back into itself inside its transceiver with loopback.
+# FIXED_LINKS=1 runs on the node in PC2_FIXED_LINKS_NODES, whose ports are cabled to the Ethernet switch without the optical switch.
+# Such a node allows switch and loopback cases with at most three ranks.
+# The switch keeps the six ports of that node in one VLAN with priority flow control on priority 3, so every case uses both ports of all three cards.
+
+# Link state of both ports of every card.
+TEST=check_link
+TOPOLOGY=switch
+SWITCH_LAYOUT=shared
+RUN_RANKS=3
+PORTS=0+1
+SIZES=64
+PKTS=1
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
+# One rank to another, every rank to its neighbour, two senders into one port and one sender to two receivers.
+TEST=unicast,bidir,incast,multicast
+TOPOLOGY=switch
+SWITCH_LAYOUT=shared
+RUN_RANKS=3
+PORTS=0+1
+SIZES=64+1500+9000
+PKTS=10000
+ITERATIONS=10
+STRICT=1
+FIXED_LINKS=1
+
+# Each port on rank one accepts its matching group, rank two filters both groups.
+TEST=filter
+TOPOLOGY=switch
+SWITCH_LAYOUT=shared
+RUN_RANKS=3
+PORTS=0+1
+SIZES=64+1500+9000
+PKTS=10000
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
+# One frame at a time from one port of a card to its other port through the switch.
+TEST=latency
+TOPOLOGY=switch
+SWITCH_LAYOUT=shared
+RUN_RANKS=3
+PORTS=0+1
+SIZES=64+128+129+256+512+1024+1500+4096+9000
+PKTS=100000
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
+# The same frames looped back inside the transceivers, without the switch.
+TEST=latency
+TOPOLOGY=loopback
+RUN_RANKS=1
+PORTS=0+1
+SIZES=64+128+129+256+512+1024+1500+4096+9000
+PKTS=100000
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
+# Messages use acknowledgements for latency and stream continuously for throughput.
+TEST=messages,message_throughput
+TOPOLOGY=switch
+SWITCH_LAYOUT=shared
+RUN_RANKS=3
+PORTS=0+1
+SIZES=64+128+129+256+512+1024+1500+4096+9000
+MESSAGES=64+128+256+512+1024+2048+4096+8192+16384+32768+65536+131072+262144+524288+1048576
+PKTS=10000
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
+# The same messages looped back inside the transceivers, without the switch.
+TEST=messages,message_throughput
+TOPOLOGY=loopback
+RUN_RANKS=1
+PORTS=0+1
+SIZES=64+128+129+256+512+1024+1500+4096+9000
+MESSAGES=64+128+256+512+1024+2048+4096+8192+16384+32768+65536+131072+262144+524288+1048576
+PKTS=10000
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
+# Maximum frame performance uses transceiver loopback because the switch has a lower frame limit.
+TEST=latency
+TOPOLOGY=loopback
+RUN_RANKS=1
+PORTS=0+1
+SIZES=9596
+MAX_FRAME=9596
+PKTS=100000
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
+TEST=messages,message_throughput
+TOPOLOGY=loopback
+RUN_RANKS=1
+PORTS=0+1
+SIZES=9596
+MAX_FRAME=9596
+MESSAGES=64+128+256+512+1024+2048+4096+8192+16384+32768+65536+131072+262144+524288+1048576
+PKTS=10000
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
+# Frames below 60 bytes arrive padded, the switch drops the 9600 byte frames above the transmit limit.
+TEST=sizes
+TOPOLOGY=switch
+SWITCH_LAYOUT=shared
+RUN_RANKS=3
+PORTS=0+1
+SIZES=32+33+59+60+61+63+64+65+127+128+255+256+511+512+1023+1024+1500+1518+2047+2048+4095+4096+8191+8192+9000+9216+9600
+PKTS=1000
+ITERATIONS=1
+STRICT=0
+FIXED_LINKS=1
+
+# Senders in both directions pause after every 16 frames, so the next frame starts into an empty TX FIFO.
+# The TX FIFO delays the count of a complete frame into the MAC clock, so frames of two to seven beats never start before their last beat, 64, 449 and 1500 bytes are the controls.
+TEST=gaps
+TOPOLOGY=switch
+SWITCH_LAYOUT=shared
+RUN_RANKS=3
+PORTS=0+1
+SIZES=64+65+127+128+129+193+257+321+385+448+449+1500
+PKTS=1000000
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
+# Burst depth into one receiver.
+TEST=depth
+TOPOLOGY=switch
+SWITCH_LAYOUT=shared
+RUN_RANKS=3
+PORTS=0+1
+SIZES=64+1500+9000
+PKTS=1+10+100+1000+10000+100000+1000000
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
+# A continuous maximum length transfer exercises both ports without the switch frame limit.
+TEST=soak
+TOPOLOGY=loopback
+RUN_RANKS=1
+PORTS=0+1
+SIZES=9596
+MAX_FRAME=9596
+PKTS=4294967295
+ITERATIONS=1
+PAUSE=3
+STRICT=1
+FIXED_LINKS=1
+
+# Maximum length frames cross beat boundaries before the continuous transfer is scheduled.
+TEST=sizes
+TOPOLOGY=loopback
+RUN_RANKS=1
+PORTS=0+1
+SIZES=9216+9217+9471+9472+9473+9595+9596
+MAX_FRAME=9596
+PKTS=100000
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
+# Both ports of one card loop back inside their transceivers, the slow receiver must pause its own sender without loss.
+TEST=pfc
+TOPOLOGY=loopback
+RUN_RANKS=1
+PORTS=0+1
+SIZES=64+1500+9000
+PKTS=100000
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
+# Priority flow control through the switch, a slow receiver pauses the switch, which pauses the sender.
+TEST=pfc
+TOPOLOGY=switch
+SWITCH_LAYOUT=shared
+RUN_RANKS=3
+PORTS=0+1
+SIZES=64+1500+9000
+PKTS=100000
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
+# Two senders into one port, the switch pauses both senders.
+TEST=pfc_incast
+TOPOLOGY=switch
+SWITCH_LAYOUT=shared
+RUN_RANKS=3
+PORTS=0+1
+SIZES=64+1500+9000
+PKTS=100000
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
+# The receivers start two seconds after the senders, priority flow control holds every frame through the switch.
+TEST=late_receiver
+TOPOLOGY=switch
+SWITCH_LAYOUT=shared
+RUN_RANKS=3
+PORTS=0+1
+SIZES=64+1500+9000
+PKTS=1000000
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
+# The same with both ports of one card looped back inside their transceivers.
+TEST=late_receiver
+TOPOLOGY=loopback
+RUN_RANKS=1
+PORTS=0+1
+SIZES=64+1500+9000
+PKTS=1000000
+ITERATIONS=1
+STRICT=1
+FIXED_LINKS=1
+
+# The cases below need the optical switch and run without FIXED_LINKS.
+# Point to point links between two cards and both ports of one card connected to each other.
+# TEST=check_link
+# TOPOLOGY=direct
+# RUN_RANKS=2
+# SIZES=64
+# PKTS=1
+# ITERATIONS=1
+# STRICT=1
+#
+# TEST=sizes
+# TOPOLOGY=direct
+# RUN_RANKS=2
+# SIZES=64+1500+9000
+# PKTS=1000
+# ITERATIONS=10
+# STRICT=1
+#
+# TEST=check_link,bidir
+# TOPOLOGY=pair
+# RUN_RANKS=1
+# PORTS=0+1
+# SIZES=64+1500+9000
+# PKTS=10000
+# ITERATIONS=10
+# STRICT=1
+#
+# Flow control on a point to point link, the receiver reads one beat in four cycles, below the line rate.
+# TEST=pfc
+# TOPOLOGY=direct
+# RUN_RANKS=2
+# SIZES=64+1500+9000
+# PKTS=100000
+# ITERATIONS=1
+# STRICT=1
+#
+# More than one node, the optical switch connects the cards of all nodes to the Ethernet switch.
+# TEST=bidir
+# TOPOLOGY=switch
+# SWITCH_LAYOUT=shared
+# RUN_RANKS=6,9
+# SIZES=64+1500+9000
+# PKTS=10000
+# ITERATIONS=1
+# STRICT=0
+#
+# TEST=incast,multicast
+# TOPOLOGY=switch
+# SWITCH_LAYOUT=shared
+# RUN_RANKS=5,9
+# SIZES=64+1500+9000
+# PKTS=10000
+# ITERATIONS=1
+# STRICT=0
+#
+# TEST=filter
+# TOPOLOGY=switch
+# SWITCH_LAYOUT=shared
+# RUN_RANKS=9
+# SIZES=64+1500+9000
+# PKTS=10000
+# ITERATIONS=1
+# STRICT=1
+#
+# TEST=pfc_incast
+# TOPOLOGY=switch
+# SWITCH_LAYOUT=shared
+# RUN_RANKS=9
+# SIZES=1500+9000
+# PKTS=100000
+# ITERATIONS=1
+# STRICT=0

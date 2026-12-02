@@ -96,6 +96,8 @@ public:
   uint32_t warmup_timeout_ms = 30000;
   bool strict = false;
   bool check_link = false;
+  bool check_vlan_isolation = false;
+  bool multicast_per_port = false;
   std::optional<ethernet_flow::Fec> fec; // FEC at link up, unset keeps the image default.
   uint32_t max_frame = 0; // Longest transmitted frame, zero keeps the image default.
   std::string pause;  // off, global or a priority, empty keeps the image default.
@@ -106,7 +108,7 @@ public:
   uint32_t gap_cycles = 64;
   uint32_t expect_pause = 0;
   bool rx_filter = true;
-  uint32_t group_members = 0; // Ranks one to N accept their port's group, zero accepts all sender groups on every receiver.
+  uint32_t group_members = 0; // Ranks one to N join the multicast group, zero includes every receiving rank.
   std::vector<uint32_t> ports{0};
   bool cross_ports = false;
   bool tolerate_link_errors = false;
@@ -153,6 +155,10 @@ public:
         ("strict", "Exit with status 2 when any rank reports loss, errors or timeouts",
          cxxopts::value<bool>()->default_value("false"))
         ("check-link", "Report the CMAC link state and exit", cxxopts::value<bool>()->default_value("false"))
+        ("check-vlan-isolation", "Broadcast on each port in turn, requiring delivery on matching ports and no frames on the other ports",
+         cxxopts::value<bool>()->default_value("false"))
+        ("multicast-per-port", "Each multicast receiver expects only the stream from its matching sender port",
+         cxxopts::value<bool>()->default_value("false"))
         ("fec", "FEC at link up: none, rs528 or rs544, unset keeps the image default", cxxopts::value<std::string>()->default_value(""))
         ("max-frame", "Longest transmitted frame in bytes without the frame check sequence, a longer frame leaves cut and marked, zero keeps the image default",
          cxxopts::value<uint32_t>()->default_value("0"))
@@ -171,9 +177,9 @@ public:
          cxxopts::value<std::string>()->default_value(""))
         ("rx-filter", "Receive address filter, on accepts the own address, broadcast and configured groups, off passes every frame",
          cxxopts::value<std::string>()->default_value("on"))
-        ("group-members", "In multicast mode ranks one to N accept only their matching port's group, the others receive nothing, zero accepts every sender group on each receiving port",
+        ("group-members", "In multicast mode ranks one to N accept only their matching port's group, the others receive nothing, zero accepts every sender group unless multicast-per-port is set",
          cxxopts::value<uint32_t>()->default_value("0"))
-        ("ports", "Comma separated QSFP ports that carry traffic together, multicast without group-members shares all streams across receiving ports",
+        ("ports", "Comma separated QSFP ports that carry traffic together",
          cxxopts::value<std::string>()->default_value("0"))
         ("cross-ports", "Frames from port p go to port 1 - p of the destination, which needs both ports",
          cxxopts::value<bool>()->default_value("false"))
@@ -210,6 +216,8 @@ public:
     warmup_timeout_ms = result["warmup-timeout-ms"].as<uint32_t>();
     strict = result["strict"].as<bool>();
     check_link = result["check-link"].as<bool>();
+    check_vlan_isolation = result["check-vlan-isolation"].as<bool>();
+    multicast_per_port = result["multicast-per-port"].as<bool>();
     const std::string fec_text = result["fec"].as<std::string>();
     if (fec_text == "none") fec = ethernet_flow::Fec::none;
     else if (fec_text == "rs528") fec = ethernet_flow::Fec::rs528;
@@ -243,6 +251,9 @@ public:
     if (ports.size() > 2) fail_configuration("at most two ports");
     cross_ports = result["cross-ports"].as<bool>();
     if (cross_ports && ports.size() != 2) fail_configuration("cross-ports needs both ports");
+    if (check_vlan_isolation && (ports.size() != 2 || cross_ports || pma_loopback || check_link ||
+                                 mode != "unicast" || !messages.empty() || rx_delay_ms != 0 || expect_pause != 0))
+      fail_configuration("check-vlan-isolation needs both ports, unicast frames and immediate receivers without loopback, cross-ports, check-link or pause expectations");
     tolerate_link_errors = result["tolerate-link-errors"].as<bool>();
 
     static const std::set<std::string> modes = {"unicast", "bidir", "multicast", "incast", "latency"};

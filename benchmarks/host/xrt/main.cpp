@@ -258,6 +258,11 @@ int main(int argc, char *argv[]) {
   Configuration config(argc, argv);
   const bool emulation = std::getenv("XCL_EMULATION_MODE") != nullptr;
   const bool loopback = world == 1;
+  if (config.check_vlan_isolation && loopback) {
+    if (rank == 0) std::cerr << "check-vlan-isolation needs at least two ranks" << std::endl;
+    MPI_Finalize();
+    return EXIT_FAILURE;
+  }
   if (world > int(ethernet_flow_test::MAX_SOURCES)) {
     std::cerr << "the validation supports at most " << ethernet_flow_test::MAX_SOURCES << " ranks" << std::endl;
     MPI_Abort(MPI_COMM_WORLD, EXIT_FAILURE);
@@ -283,7 +288,7 @@ int main(int argc, char *argv[]) {
   // Flow control holds for the warmup and every case, a switch with priority flow control needs its lossless priority.
   // The filter passes the own address, warmup broadcasts and configured multicast groups.
   const Roles roles = assign_roles(config.mode, rank, world, loopback, config.group_members);
-  const bool multicast_all_ports = config.mode == "multicast" && config.group_members == 0 && !loopback;
+  const bool multicast_all_ports = config.mode == "multicast" && config.group_members == 0 && !config.multicast_per_port && !loopback;
   for (auto &port : ports) {
     ethernet_flow::Settings settings;
     settings.address = MacAddress::unicast(uint32_t(rank), port->index).value();
@@ -400,41 +405,57 @@ int main(int argc, char *argv[]) {
     print_csv_header(csv);
   }
   int failures = 0, timeouts = 0;
+  // Both directions require delivery within the sending VLAN and silence on the other ports.
+  const std::vector<uint32_t> active_ports =
+      config.check_vlan_isolation ? config.ports : std::vector<uint32_t>{config.ports.front()};
   for (uint32_t size : config.sizes) {
     for (const Message &message : config.messages_for(size)) {
       for (uint32_t packets : config.packets) {
-        const uint32_t sources = multicast_all_ports ? uint32_t(config.ports.size()) : roles.sources;
-        const uint64_t expected =
-            roles.recv && roles.member ? uint64_t(packets) * config.iterations * message.frames * sources : 0;
-        if (expected > 0xffffffffull) {
-          std::cerr << "the expected receive frame count must fit 32 bits" << std::endl;
-          MPI_Abort(MPI_COMM_WORLD, EXIT_FAILURE);
-        }
-        std::vector<PortCase> cases;
-        for (auto &port : ports) {
-          const uint32_t dst_port = config.cross_ports ? 1 - port->index : port->index;
-          const MacAddress dst =
-              roles.group ? MacAddress::group(dst_port) : MacAddress::unicast(roles.dst_rank, dst_port);
-          const MacAddress second_group = multicast_all_ports && roles.member && config.ports.size() == 2
-                                              ? MacAddress::group(1 - port->index) : MacAddress{};
-          cases.push_back({port.get(), dst, roles.send, roles.recv, roles.member, uint32_t(expected), second_group});
-        }
-        std::vector<RankRecord> records = benchmark.run_case(cases, size, message, packets, config.iterations, true);
-        for (const RankRecord &record : records) print_summary(std::cout, config.label, record);
-        std::vector<RankRecord> all = gather(records, rank, world);
-        int timeout = any_timeout(records) ? 1 : 0, timeout_count = 0;
-        MPI_Allreduce(&timeout, &timeout_count, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
-        if (rank == 0) {
-          for (const RankRecord &r : all) {
-            print_csv_row(csv, config.label, config.mode, world, r);
-            if (!r.ok()) failures++;
+        for (uint32_t active_port : active_ports) {
+          const uint32_t sources = config.check_vlan_isolation ? uint32_t(world - 1) :
+                                   multicast_all_ports ? uint32_t(config.ports.size()) : roles.sources;
+          const uint64_t expected =
+              (config.check_vlan_isolation || (roles.recv && roles.member))
+                  ? uint64_t(packets) * config.iterations * message.frames * sources : 0;
+          if (expected > 0xffffffffull) {
+            std::cerr << "the expected receive frame count must fit 32 bits" << std::endl;
+            MPI_Abort(MPI_COMM_WORLD, EXIT_FAILURE);
           }
-          csv.flush();
+          std::vector<PortCase> cases;
+          for (auto &port : ports) {
+            if (config.check_vlan_isolation) {
+              const bool active = port->index == active_port;
+              cases.push_back({port.get(), MacAddress::broadcast(), active, true, active,
+                               active ? uint32_t(expected) : 0});
+              continue;
+            }
+            const uint32_t dst_port = config.cross_ports ? 1 - port->index : port->index;
+            const MacAddress dst =
+                roles.group ? MacAddress::group(dst_port) : MacAddress::unicast(roles.dst_rank, dst_port);
+            const MacAddress second_group = multicast_all_ports && roles.member && config.ports.size() == 2
+                                                ? MacAddress::group(1 - port->index) : MacAddress{};
+            cases.push_back({port.get(), dst, roles.send, roles.recv, roles.member, uint32_t(expected), second_group});
+          }
+          const std::string label = config.check_vlan_isolation
+                                        ? config.label + "_" + std::to_string(active_port) : config.label;
+          std::vector<RankRecord> records = benchmark.run_case(cases, size, message, packets, config.iterations, true);
+          for (const RankRecord &record : records) print_summary(std::cout, label, record);
+          std::vector<RankRecord> all = gather(records, rank, world);
+          int timeout = any_timeout(records) ? 1 : 0, timeout_count = 0;
+          MPI_Allreduce(&timeout, &timeout_count, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+          if (rank == 0) {
+            for (const RankRecord &r : all) {
+              print_csv_row(csv, label, config.mode, world, r);
+              if (!r.ok()) failures++;
+            }
+            csv.flush();
+          }
+          if (timeout_count) {
+            timeouts++;
+            break;
+          }
         }
-        if (timeout_count) {
-          timeouts++;
-          break;
-        }
+        if (timeouts) break;
       }
       if (timeouts) break;
     }
