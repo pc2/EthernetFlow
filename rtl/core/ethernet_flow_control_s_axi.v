@@ -30,7 +30,8 @@
 //   0x050 GT receive reset  RW  bit zero holds the receive datapath of the port transceivers in reset.
 //   0x054 GT reset status   RO  receive reset completion in bits 3:0 and transmit reset completion in bits 7:4.
 //   0x100 filter            RW  bit 0 drop frames for addresses not accepted, bit 1 accept broadcast, bit 2 accept every group
-//   0x104 own address low   RW  last four bytes of the own unicast address, an address of zero is unset
+//   0x104 own address low   RW  last four bytes of the own unicast address, an address of zero is unset,
+//                               the configuration reset loads OWN_ADDRESS_DEFAULT
 //   0x108 own address high  RW  bits 15:0 first two bytes of the own unicast address
 //   0x110 group table       RW  two words per entry, the low word like the own address, the high word bits 15:0
 //                               the first two bytes and bit 31 valid
@@ -45,7 +46,8 @@ module ethernet_flow_control_s_axi #(
     parameter integer HAS_DRP = 1,
     parameter [3:0] FEC_DEFAULT = `ETHERNET_FLOW_FEC,
     parameter [31:0] BACKEND_INFO = 0,
-    parameter integer HAS_GT_CONTROL = 0
+    parameter integer HAS_GT_CONTROL = 0,
+    parameter [47:0] OWN_ADDRESS_DEFAULT = 48'b0
 )(
     input wire          ACLK,
     input wire          ARESETn,
@@ -211,7 +213,7 @@ always @(posedge ACLK) begin
         fec_mode <= FEC_DEFAULT;
         max_frame <= MAX_FRAME_DEFAULT;
         filter_control <= FILTER_DEFAULT;
-        filter_own_address <= 48'b0;
+        filter_own_address <= OWN_ADDRESS_DEFAULT;
         filter_group_valid <= {FILTER_GROUPS{1'b0}};
         drp_start <= 1'b0;
         drp_write <= 1'b0;

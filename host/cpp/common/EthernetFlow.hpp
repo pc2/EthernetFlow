@@ -647,7 +647,8 @@ private:
 
 // Settings that configure() applies in the order the MAC needs, an unset optional keeps the build default.
 struct Settings {
-    // The own unicast address, also the source of the pause frames, zero leaves the receive filter without one.
+    // The own unicast address, also the source of the pause frames, zero keeps the own address of the build,
+    // which leaves the receive filter without one unless the build sets OWN_ADDRESS_<port>.
     uint64_t address = 0;
     std::vector<uint64_t> groups;
     bool broadcast = true;
@@ -752,7 +753,7 @@ public:
         if (settings.pause_priority) set_pause_priority(*settings.pause_priority);
         if (settings.max_frame) set_max_frame(*settings.max_frame);
         reset_core();
-        set_address(settings.address);
+        if (settings.address != 0) set_address(settings.address);
         set_broadcast(settings.broadcast);
         set_all_groups(settings.all_groups);
         for (uint64_t group : settings.groups) join_group(group);

@@ -11,6 +11,7 @@
 // Received pause frames end here like in the MAC, the port has no transmitter that a pause could stop.
 // The receive address filter works like the kernel's, its settings mirror the filter registers from 0x100 on in the
 // filter buffer, word 0 the control bits, words 1 and 2 the own address and two words per group entry from word 4 on.
+// The kernel writes the filter control and the own address of the build into the buffer before it publishes the configuration.
 
 #include <hls_stream.h>
 #include <ap_int.h>
@@ -39,6 +40,15 @@
 
 #ifndef MAX_FRAME
 #define MAX_FRAME 9216
+#endif
+
+// Own addresses of the ports at reset, zero leaves a port without one.
+#ifndef OWN_ADDRESS_0
+#define OWN_ADDRESS_0 0ull
+#endif
+
+#ifndef OWN_ADDRESS_1
+#define OWN_ADDRESS_1 0ull
 #endif
 
 #define CONFIGURATION_READY (1u << 31)
@@ -136,6 +146,9 @@ void ethernet_flow_sw_emu(
     volatile unsigned int *filter
 ) {
     filter[0] = RX_FILTER ? FILTER_ENABLE : 0;
+    const unsigned long long own_address = instance == 0 ? OWN_ADDRESS_0 : OWN_ADDRESS_1;
+    filter[FILTER_OWN_WORD] = (unsigned int)own_address;
+    filter[FILTER_OWN_WORD + 1] = (unsigned int)(own_address >> 32);
     control[CONTROL_MAX_FRAME] = MAX_FRAME;
     *configuration = CONFIGURATION_READY | (PAUSE_CLASS << PAUSE_CLASS_SHIFT) |
                      (RX_FILTER_GROUPS << FILTER_GROUPS_SHIFT) | (FEC << FEC_SHIFT);

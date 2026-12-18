@@ -72,6 +72,23 @@ ifneq ($(shell [ "$(RX_FILTER_GROUPS)" -ge 1 ] 2>/dev/null && [ "$(RX_FILTER_GRO
   $(error RX_FILTER_GROUPS must be a number from 1 to 64)
 endif
 
+# Own unicast address of each port at reset, for example 0x020000000001, zero leaves the port without one.
+# A port with an address accepts frames for it and sends its pause frames from it without host configuration.
+# The address is a hex number with 0x or a decimal one, it must fit 48 bits and must not be a group address.
+# It becomes twelve hex digits, an invalid address becomes empty.
+own_address = $(shell echo '$(1)' | grep -qxE '0[xX][0-9a-fA-F]{1,12}|0|[1-9][0-9]*' && a=$$(( $(1) )) && \
+                [ "$$a" -lt 281474976710656 ] && [ $$(( (a >> 40) & 1 )) -eq 0 ] && printf '%012x' "$$a")
+OWN_ADDRESS_0 ?= 0
+OWN_ADDRESS_1 ?= 0
+OWN_ADDRESS_HEX_0 := $(call own_address,$(OWN_ADDRESS_0))
+OWN_ADDRESS_HEX_1 := $(call own_address,$(OWN_ADDRESS_1))
+ifeq ($(OWN_ADDRESS_HEX_0),)
+  $(error OWN_ADDRESS_0 must be a unicast address below 2^48 such as 0x020000000001)
+endif
+ifeq ($(OWN_ADDRESS_HEX_1),)
+  $(error OWN_ADDRESS_1 must be a unicast address below 2^48 such as 0x020000000001)
+endif
+
 # Stream width in bytes and FIFO sizes in bytes.
 STREAM_WIDTH := 64
 # The RX FIFO reserves a maximum frame, the count latency and the pending admission beat.
@@ -108,15 +125,21 @@ TX_FIFO_DEPTH_LOG2 := $(shell n=$(TX_FIFO_DEPTH); l=0; while [ $$n -gt 1 ]; do n
 $(BUILD_DIR):
 	mkdir -p $@
 
-$(BUILD_DIR)/ip_creation/cmac_usplus_0/cmac_usplus_0.xci: $(ETHERNET_FLOW_DIR)/integrations/vitis/tcl/create_cmac_ip.tcl | $(BUILD_DIR)
+# The CMAC IP holds the pause source, so a changed own address of its port regenerates it.
+$(BUILD_DIR)/ip_creation/.own_address_%: FORCE
+	mkdir -p $(@D)
+	printf '%s\n' '$(OWN_ADDRESS_HEX_$*)' > $@.tmp
+	if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm -f $@.tmp; fi
+
+$(BUILD_DIR)/ip_creation/cmac_usplus_0/cmac_usplus_0.xci: $(ETHERNET_FLOW_DIR)/integrations/vitis/tcl/create_cmac_ip.tcl $(BUILD_DIR)/ip_creation/.own_address_0 | $(BUILD_DIR)
 	mkdir -p $(BUILD_DIR)/ip_creation
 	rm -rf $(BUILD_DIR)/ip_creation/cmac_usplus_0
-	cd $(BUILD_DIR) && vivado -mode batch -source $< -tclargs $(PART) 0 $(CMAC_CORE_0) $(GT_GROUP_0) $(GT_REF_CLK) $(INIT_CLK) $(CMAC_VERSION)
+	cd $(BUILD_DIR) && vivado -mode batch -source $< -tclargs $(PART) 0 $(CMAC_CORE_0) $(GT_GROUP_0) $(GT_REF_CLK) $(INIT_CLK) $(CMAC_VERSION) 0x$(OWN_ADDRESS_HEX_0)
 
-$(BUILD_DIR)/ip_creation/cmac_usplus_1/cmac_usplus_1.xci: $(ETHERNET_FLOW_DIR)/integrations/vitis/tcl/create_cmac_ip.tcl | $(BUILD_DIR)
+$(BUILD_DIR)/ip_creation/cmac_usplus_1/cmac_usplus_1.xci: $(ETHERNET_FLOW_DIR)/integrations/vitis/tcl/create_cmac_ip.tcl $(BUILD_DIR)/ip_creation/.own_address_1 | $(BUILD_DIR)
 	mkdir -p $(BUILD_DIR)/ip_creation
 	rm -rf $(BUILD_DIR)/ip_creation/cmac_usplus_1
-	cd $(BUILD_DIR) && vivado -mode batch -source $< -tclargs $(PART) 1 $(CMAC_CORE_1) $(GT_GROUP_1) $(GT_REF_CLK) $(INIT_CLK) $(CMAC_VERSION)
+	cd $(BUILD_DIR) && vivado -mode batch -source $< -tclargs $(PART) 1 $(CMAC_CORE_1) $(GT_GROUP_1) $(GT_REF_CLK) $(INIT_CLK) $(CMAC_VERSION) 0x$(OWN_ADDRESS_HEX_1)
 
 # ---------------------------------------------------------------------------
 # Verilog templating and define generation
@@ -143,7 +166,7 @@ $(BUILD_DIR)/rtl/hw_emu/ethernet_flow_1.v: $(ETHERNET_FLOW_DIR)/integrations/vit
 	sed -i 's/@@@instance@@@/1/g' $@
 
 # The define file follows the variables on the command line, not only the Makefile.
-SETTINGS := $(RX_FIFO_DEPTH):$(RX_FIFO_PROG_FULL):$(RX_FIFO_PROG_EMPTY):$(TX_FIFO_DEPTH):$(FEC_MODE):$(MAX_FRAME):$(PAUSE_QUANTA):$(PAUSE_REFRESH):$(PAUSE_CLASS):$(RX_FILTER):$(RX_FILTER_GROUPS)
+SETTINGS := $(RX_FIFO_DEPTH):$(RX_FIFO_PROG_FULL):$(RX_FIFO_PROG_EMPTY):$(TX_FIFO_DEPTH):$(FEC_MODE):$(MAX_FRAME):$(PAUSE_QUANTA):$(PAUSE_REFRESH):$(PAUSE_CLASS):$(RX_FILTER):$(RX_FILTER_GROUPS):$(OWN_ADDRESS_HEX_0):$(OWN_ADDRESS_HEX_1)
 SETTINGS_FILE := $(BUILD_DIR)/rtl/.settings
 
 .PHONY: FORCE
@@ -173,6 +196,8 @@ $(BUILD_DIR)/rtl/ethernet_flow_define.v: $(ETHERNET_FLOW_DIR)/integrations/vitis
 		"\`undef ETHERNET_FLOW_PAUSE_CLASS" \
 		"\`undef ETHERNET_FLOW_RX_FILTER" \
 		"\`undef ETHERNET_FLOW_RX_FILTER_GROUPS" \
+		"\`undef ETHERNET_FLOW_OWN_ADDRESS_0" \
+		"\`undef ETHERNET_FLOW_OWN_ADDRESS_1" \
 		"\`define ETHERNET_FLOW_RX_FIFO_DEPTH $(RX_FIFO_DEPTH)" \
 		"\`define ETHERNET_FLOW_RX_FIFO_DEPTH_LOG2 $(RX_FIFO_DEPTH_LOG2)" \
 		"\`define ETHERNET_FLOW_RX_FIFO_PROG_FULL $(RX_FIFO_PROG_FULL)" \
@@ -185,7 +210,9 @@ $(BUILD_DIR)/rtl/ethernet_flow_define.v: $(ETHERNET_FLOW_DIR)/integrations/vitis
 		"\`define ETHERNET_FLOW_PAUSE_REFRESH 16'd$(PAUSE_REFRESH)" \
 		"\`define ETHERNET_FLOW_PAUSE_CLASS 4'd$(PAUSE_CLASS)" \
 		"\`define ETHERNET_FLOW_RX_FILTER 1'b$(RX_FILTER)" \
-		"\`define ETHERNET_FLOW_RX_FILTER_GROUPS $(RX_FILTER_GROUPS)" > $@
+		"\`define ETHERNET_FLOW_RX_FILTER_GROUPS $(RX_FILTER_GROUPS)" \
+		"\`define ETHERNET_FLOW_OWN_ADDRESS_0 48'h$(OWN_ADDRESS_HEX_0)" \
+		"\`define ETHERNET_FLOW_OWN_ADDRESS_1 48'h$(OWN_ADDRESS_HEX_1)" > $@
 
 $(BUILD_DIR)/rtl/hw/ethernet_flow_define.v: $(BUILD_DIR)/rtl/ethernet_flow_define.v
 	mkdir -p $(BUILD_DIR)/rtl/hw
@@ -287,13 +314,15 @@ ethernet_sw_emu: $(BUILD_DIR)/ethernet_flow_sw_emu.xo
 SW_EMU_LAYOUT_FILE := $(BUILD_DIR)/.ethernet_flow_sw_emu_layout
 
 $(SW_EMU_LAYOUT_FILE): FORCE | $(BUILD_DIR)
-	printf '%s:%s:%s:%s:%s:%s\n' '$(PLATFORM)' '$(FEC_MODE)' '$(MAX_FRAME)' '$(PAUSE_CLASS)' '$(RX_FILTER)' '$(RX_FILTER_GROUPS)' > $@.tmp
+	printf '%s:%s:%s:%s:%s:%s:%s:%s\n' '$(PLATFORM)' '$(FEC_MODE)' '$(MAX_FRAME)' '$(PAUSE_CLASS)' '$(RX_FILTER)' '$(RX_FILTER_GROUPS)' \
+	    '$(OWN_ADDRESS_HEX_0)' '$(OWN_ADDRESS_HEX_1)' > $@.tmp
 	if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm -f $@.tmp; fi
 
 $(BUILD_DIR)/ethernet_flow_sw_emu.xo: $(ETHERNET_FLOW_DIR)/integrations/vitis/hls/ethernet_flow_sw_emu.cpp $(ETHERNET_FLOW_DIR)/include/ethernet_flow_pipe.h $(SW_EMU_LAYOUT_FILE) | $(BUILD_DIR)
 	v++ --compile --platform $(PLATFORM) --target sw_emu --save-temps --debug \
 	    -DFEC=$(FEC_MODE) -DMAX_FRAME=$(MAX_FRAME) -DPAUSE_CLASS=$(PAUSE_CLASS) -DRX_FILTER=$(RX_FILTER) \
-	    -DRX_FILTER_GROUPS=$(RX_FILTER_GROUPS) -I$(ETHERNET_FLOW_DIR)/include \
+	    -DRX_FILTER_GROUPS=$(RX_FILTER_GROUPS) -DOWN_ADDRESS_0=0x$(OWN_ADDRESS_HEX_0)ull -DOWN_ADDRESS_1=0x$(OWN_ADDRESS_HEX_1)ull \
+	    -I$(ETHERNET_FLOW_DIR)/include \
 	    --temp_dir $(BUILD_DIR)/_x_ethernet_flow_sw_emu \
 	    --kernel ethernet_flow_sw_emu --output $@ $<
 
