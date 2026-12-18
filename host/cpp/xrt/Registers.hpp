@@ -159,6 +159,8 @@ private:
     std::vector<uint32_t> filter;
     uint32_t configuration = 0;
     uint32_t filter_default = 0;
+    uint32_t own_default_low = 0;
+    uint32_t own_default_high = 0;
     uint32_t max_frame_default = 0;
     std::map<uint32_t, uint32_t> words;
     std::map<uint32_t, uint16_t> attributes;
@@ -208,6 +210,8 @@ private:
                 filter_bo.sync(XCL_BO_SYNC_BO_FROM_DEVICE);
                 filter_bo.read(filter.data());
                 filter_default = filter[0];
+                own_default_low = filter[(FILTER_OWN_ADDRESS - FILTER_ADDRESS) / 4];
+                own_default_high = filter[(FILTER_OWN_ADDRESS - FILTER_ADDRESS) / 4 + 1];
                 control_bo.sync(XCL_BO_SYNC_BO_FROM_DEVICE);
                 control_bo.read(control);
                 max_frame_default = control[CONTROL_MAX_FRAME];
@@ -231,10 +235,14 @@ private:
         words[DRP_RESET_ADDRESS] = 0;
         filter.assign(FILTER_WORDS, 0);
         filter[0] = filter_default;
+        filter[(FILTER_OWN_ADDRESS - FILTER_ADDRESS) / 4] = own_default_low;
+        filter[(FILTER_OWN_ADDRESS - FILTER_ADDRESS) / 4 + 1] = own_default_high;
         sync_filter();
         control[CONTROL_MAX_FRAME] = max_frame_default;
         sync_control();
-        const uint64_t source = 0x0200000000feull | uint64_t(port_) << 8;
+        // The own address of the build is the pause source like in the CMAC IP.
+        const uint64_t own_default = uint64_t(own_default_high & 0xffffu) << 32 | own_default_low;
+        const uint64_t source = own_default != 0 ? own_default : 0x0200000000feull | uint64_t(port_) << 8;
         const uint64_t pause_destination = 0x0180c2000001ull;
         attributes.clear();
         attributes[ATTRIBUTE_TX_OPCODE_GPP] = 0x0001;

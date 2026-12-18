@@ -238,6 +238,7 @@ The constructor checks the identification and the interface version of the kerne
 - `configure` starts from `reset_configuration`, applies the FEC and the loopback with one core reset, sets the own address as pause source and opens the receive filter last.
 - `reset_configuration` returns every setting to its build default, the registers keep their values between applications otherwise.
 - An unset optional of `Settings` keeps the build default, `pause_priority` takes `PAUSE_GLOBAL` or a priority from 0 to 7.
+- An `address` of zero keeps the own address of the build, so a port built with `OWN_ADDRESS_<port>` filters and pauses with it without host configuration.
 
 ### Addresses
 
@@ -280,6 +281,7 @@ The build stops on values that cannot work, such as a pause threshold above the 
 | `PAUSE_PRIORITY` | `3` | It selects `global` or a PFC priority from 0 to 7 at reset. |
 | `MAX_FRAME` | `9216` | It sets the transmit limit from 64 to 16383 bytes excluding FCS at reset. |
 | `RX_FILTER` | `1` | It enables address filtering at reset, `0` passes every frame. |
+| `OWN_ADDRESS_0`, `OWN_ADDRESS_1` | `0` | They set the own unicast address of port 0 and port 1 at reset, for example `0x020000000001`, which the filter accepts and the pause frames carry as source, `0` leaves the port without one. |
 | `PAUSE_QUANTA` | `65535` | It sets the requested pause duration in units of 512 bit times. |
 | `PAUSE_REFRESH` | `32767` | It sets the repeat interval below `PAUSE_QUANTA` while a pause request remains active. |
 | `RX_FIFO_PROG_FULL` | Depth / 2. | It sets the occupancy in beats that requests pause, leaving room for two maximum frames. |

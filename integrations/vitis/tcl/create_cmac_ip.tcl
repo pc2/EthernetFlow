@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MIT
 #
 
-# argv layout: <part> <instance> <cmac_core> <gt_group> <gt_ref_clk_mhz> <init_clk_mhz> <version>
+# argv layout: <part> <instance> <cmac_core> <gt_group> <gt_ref_clk_mhz> <init_clk_mhz> <version> [<own_address>]
 set_part [lindex $argv 0]
 
 set instance [lindex $argv 1]
@@ -12,6 +12,7 @@ set gt_group [lindex $argv 3]
 set gt_ref_clk [lindex $argv 4]
 set init_clk [lindex $argv 5]
 set version [lindex $argv 6]
+set own_address [lindex $argv 7]
 
 # ----------------------------------------------------------------------------
 # Generate the CMAC IP.
@@ -23,9 +24,13 @@ create_ip -name cmac_usplus \
           -module_name cmac_usplus_$instance \
           -dir ./ip_creation
 
-# Pause frames leave with this locally administered source address until the host sets the address of the port through the DRP.
+# Pause frames leave with the own address of the build, or without one with a locally administered source address,
+# until the host sets the address of the port through the DRP.
 # Switches drop frames with an all zero source address, which is the default of the IP.
 set pause_source [format 0x02000000%02XFE $instance]
+if {$own_address ne "" && $own_address != 0} {
+    set pause_source [format 0x%012llX $own_address]
+}
 
 # Every control and status signal is a port, so the kernel owns the register map.
 # Both pause directions are generated, the received pause frames stop the TX stream

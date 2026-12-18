@@ -883,7 +883,8 @@ cmac_usplus_@@@instance@@@ cmac_usplus_@@@instance@@@_0 (
 );
 `else
 ethernet_flow_cmac_stub #(
-    .INSTANCE(@@@instance@@@)
+    .INSTANCE(@@@instance@@@),
+    .OWN_ADDRESS(`ETHERNET_FLOW_OWN_ADDRESS_@@@instance@@@)
 ) ethernet_flow_cmac_stub_0 (
   .ap_clk                               (ap_clk),
   .gt_txusrclk2                         (tx_clk),
@@ -1251,7 +1252,8 @@ ethernet_flow_configuration ethernet_flow_configuration_0 (
 
 ethernet_flow_control_s_axi #(
     .COUNTER_WORDS      (COUNTER_WORDS),
-    .FILTER_GROUPS      (FILTER_GROUPS)
+    .FILTER_GROUPS      (FILTER_GROUPS),
+    .OWN_ADDRESS_DEFAULT(`ETHERNET_FLOW_OWN_ADDRESS_@@@instance@@@)
 ) axi_control_slave (
   .ACLK                 (ap_clk),
   .ARESETn              (ap_rst_n),

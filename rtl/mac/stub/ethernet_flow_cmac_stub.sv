@@ -18,7 +18,8 @@
 `include "ethernet_flow_define.v"
 
 module ethernet_flow_cmac_stub #(
-    parameter INSTANCE = 0
+    parameter INSTANCE = 0,
+    parameter [47:0] OWN_ADDRESS = 48'h0
 )(
     input  wire         ap_clk,
     output wire         gt_txusrclk2,
@@ -158,7 +159,8 @@ module ethernet_flow_cmac_stub #(
     localparam [63:0] PAUSE_KEEP = {4'h0, 60'hfffffffffffffff};
 
     // Attribute memory of the DRP with the pause frame fields of the IP configuration.
-    localparam [47:0] SOURCE_DEFAULT = 48'h0200000000fe | (48'(INSTANCE) << 8);
+    // Like in the CMAC IP the own address of the build is the pause source, a build without one uses a locally administered address.
+    localparam [47:0] SOURCE_DEFAULT = OWN_ADDRESS != 48'h0 ? OWN_ADDRESS : 48'h0200000000fe | (48'(INSTANCE) << 8);
     reg [15:0] attribute [0:1023];
 
     initial begin

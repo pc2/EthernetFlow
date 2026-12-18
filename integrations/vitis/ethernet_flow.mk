@@ -51,7 +51,8 @@ ETHERNET_FLOW_FRAME_HEADER := $(ETHERNET_FLOW_DIR)/include/EthernetFlowFrame.hpp
 
 # The board file sets the part, the MAC sites, the transceivers and the clocks, so they are no application parameters.
 ETHERNET_FLOW_PARAMETERS := BOARD PLATFORM FEC MAX_FRAME PAUSE_PRIORITY RX_FILTER RX_FILTER_GROUPS \
-                            RX_FIFO_SIZE TX_FIFO_SIZE PAUSE_QUANTA PAUSE_REFRESH RX_FIFO_PROG_FULL RX_FIFO_PROG_EMPTY
+                            RX_FIFO_SIZE TX_FIFO_SIZE PAUSE_QUANTA PAUSE_REFRESH RX_FIFO_PROG_FULL RX_FIFO_PROG_EMPTY \
+                            OWN_ADDRESS_0 OWN_ADDRESS_1
 
 ETHERNET_FLOW_MAKE_ARGS := BUILD_DIR=$(ETHERNET_FLOW_BUILD_DIR) \
                            $(foreach parameter,$(ETHERNET_FLOW_PARAMETERS),$(if $(ETHERNET_FLOW_$(parameter)),$(parameter)=$(ETHERNET_FLOW_$(parameter))))
